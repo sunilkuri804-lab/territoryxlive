@@ -1,0 +1,176 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-sans: 'DM Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #15161b;
+    color: #f8fafc;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono, .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Clean Pump.fun dark charcoal canvas */
+.cyber-grid-bg {
+  background-color: #15161b;
+  background-image:
+    radial-gradient(circle at 15% 8%, rgba(74, 222, 128, 0.06), transparent 34%),
+    radial-gradient(circle at 86% 10%, rgba(250, 204, 21, 0.05), transparent 34%);
+}
+
+/* Pump.fun card surfaces */
+.glass-panel {
+  background: #1c1e26;
+  border: 1px solid #2a2c38;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+
+.glass-panel-dark {
+  background: #1a1b22;
+  border: 1px solid #2e3140;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+}
+
+@keyframes ticker-scroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-ticker {
+  display: flex;
+  width: max-content;
+  animation: ticker-scroll 40s linear infinite;
+}
+
+.animate-ticker:hover {
+  animation-play-state: paused;
+}
+
+@keyframes raid-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.animate-raid-shimmer {
+  animation: raid-shimmer 2.2s ease-in-out infinite;
+}
+
+/* Pump.fun signature live trade bump & shake animations */
+@keyframes pump-shake-buy {
+  0% {
+    transform: translateX(0) scale(1);
+    box-shadow: 0 0 0 rgba(74, 222, 128, 0);
+  }
+  18% {
+    transform: translateX(-4px) scale(1.015);
+    box-shadow: 0 0 26px rgba(74, 222, 128, 0.65);
+  }
+  38% {
+    transform: translateX(4px) scale(1.015);
+  }
+  58% {
+    transform: translateX(-3px) scale(1.01);
+  }
+  78% {
+    transform: translateX(2px);
+  }
+  100% {
+    transform: translateX(0) scale(1);
+    box-shadow: 0 0 0 rgba(74, 222, 128, 0);
+  }
+}
+
+@keyframes pump-shake-sell {
+  0% {
+    transform: translateX(0) scale(1);
+    box-shadow: 0 0 0 rgba(248, 113, 113, 0);
+  }
+  18% {
+    transform: translateX(-4px) scale(1.015);
+    box-shadow: 0 0 26px rgba(248, 113, 113, 0.65);
+  }
+  38% {
+    transform: translateX(4px) scale(1.015);
+  }
+  58% {
+    transform: translateX(-3px) scale(1.01);
+  }
+  78% {
+    transform: translateX(2px);
+  }
+  100% {
+    transform: translateX(0) scale(1);
+    box-shadow: 0 0 0 rgba(248, 113, 113, 0);
+  }
+}
+
+.animate-pump-buy {
+  animation: pump-shake-buy 0.65s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+.animate-pump-sell {
+  animation: pump-shake-sell 0.65s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+@keyframes raid-flash {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0);
+  }
+  50% {
+    box-shadow: 0 0 24px 4px rgba(250, 204, 21, 0.65);
+  }
+}
+
+.animate-raid-flash {
+  animation: raid-flash 1s ease-in-out 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ticker,
+  .animate-raid-shimmer,
+  .animate-pump-buy,
+  .animate-pump-sell,
+  .animate-raid-flash {
+    animation: none;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #15161b;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2f3241;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4ade80;
+}

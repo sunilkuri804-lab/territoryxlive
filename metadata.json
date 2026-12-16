@@ -1,0 +1,8 @@
+{
+  "name": "TerritoryX",
+  "description": "Mobile-first dark-mode Web3 Territory War & Bonding Curve Trading Arena on a 10x10 live map.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
