@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { usePrivy } from '@privy-io/react-auth';
 import {
+  ADMIN_EMAIL,
   ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
@@ -15,7 +16,7 @@ import {
   CreatorRewardEntry,
   PhantomPayoutEntry,
   Plot,
-  ReferralState,
+  SupabaseUserHolding,
   UserHolding,
   WalletState,
 } from './types/territory';
@@ -43,9 +44,12 @@ import {
 } from './utils/solanaSplitTx';
 import {
   buildPriceHistoryFromTrades,
+  ensureAdmin20PercentHoldingInSupabase,
   ensureSeededEmpiresInSupabase,
+  fetchAdminVaultHoldingsFromSupabase,
   fetchEmpiresFromSupabase,
   fetchTradeActivitiesFromSupabase,
+  fetchUserHoldingsFromSupabase,
   isSupabaseConfigured,
   mapTradeRowToActivityAndReward,
   recordCreatorRewardInSupabase,
@@ -53,11 +57,15 @@ import {
   signOutSupabase,
   subscribeToSupabaseLiveSync,
   upsertEmpireInSupabase,
+  upsertUserHoldingInSupabase,
 } from './utils/supabaseClient';
 import {
+  ADMIN_ALLOCATED_PCT,
+  ADMIN_ALLOCATED_SHARES,
   createInitialActivities,
   createInitialAdminLedger,
   createInitialGrid,
+  SEED_CURVE_SHARE_PCT,
 } from './utils/initialState';
 import { AuthGateScreen } from './components/AuthGateScreen';
 import { Header } from './components/Header';
@@ -76,166 +84,28 @@ import { LiveTicker } from './components/LiveTicker';
 
 const FIELD_ROW_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 
-const STORAGE_KEY = 'territoryx_pump_prod_v1';
-
-interface PersistedState {
-  plots: Plot[];
-  activities: ActivityEvent[];
-  adminLedger: AdminLedgerEntry[];
-  creatorRewardLedger: CreatorRewardEntry[];
-  totalTxTaxesUsdt: number;
-  withdrawnUsdt: number;
-  phantomPayouts: PhantomPayoutEntry[];
-  globalVolumeUsdt: number;
-  holdings: Record<string, UserHolding>;
-  referral: ReferralState;
-}
-
 function getTimeLabel(): string {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-function generateReferralCode(): string {
-  return `TX${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 }
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('map');
   const adminWallet = ADMIN_PHANTOM_WALLET;
 
-  const [plots, setPlots] = useState<Plot[]>(() => {
-    if (isSupabaseConfigured) {
-      return createInitialGrid(true);
-    }
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (Array.isArray(parsed.plots) && parsed.plots.length > 0) {
-          return parsed.plots;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return createInitialGrid(false);
-  });
-
-  const [activities, setActivities] = useState<ActivityEvent[]>(() => {
-    if (isSupabaseConfigured) {
-      return createInitialActivities();
-    }
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (Array.isArray(parsed.activities)) return parsed.activities;
-      }
-    } catch {
-      // ignore
-    }
-    return createInitialActivities();
-  });
-
-  const [adminLedger, setAdminLedger] = useState<AdminLedgerEntry[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (Array.isArray(parsed.adminLedger)) return parsed.adminLedger;
-      }
-    } catch {
-      // ignore
-    }
-    return createInitialAdminLedger();
-  });
-
-  const [creatorRewardLedger, setCreatorRewardLedger] = useState<CreatorRewardEntry[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (Array.isArray(parsed.creatorRewardLedger)) return parsed.creatorRewardLedger;
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
-
-  const [totalTxTaxesUsdt, setTotalTxTaxesUsdt] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (typeof parsed.totalTxTaxesUsdt === 'number') return parsed.totalTxTaxesUsdt;
-      }
-    } catch {
-      // ignore
-    }
-    return 0;
-  });
-
-  const [withdrawnUsdt, setWithdrawnUsdt] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (typeof parsed.withdrawnUsdt === 'number') return parsed.withdrawnUsdt;
-      }
-    } catch {
-      // ignore
-    }
-    return 0;
-  });
-
-  const [phantomPayouts, setPhantomPayouts] = useState<PhantomPayoutEntry[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (Array.isArray(parsed.phantomPayouts)) return parsed.phantomPayouts;
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
-
-  const [globalVolumeUsdt, setGlobalVolumeUsdt] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (typeof parsed.globalVolumeUsdt === 'number') return parsed.globalVolumeUsdt;
-      }
-    } catch {
-      // ignore
-    }
-    return 0;
-  });
-
-  const [holdings, setHoldings] = useState<Record<string, UserHolding>>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (parsed.holdings) return parsed.holdings;
-      }
-    } catch {
-      // ignore
-    }
-    return {};
-  });
-
-  const [referral] = useState<ReferralState>(() => ({
-    myCode: generateReferralCode(),
-    appliedReferrerCode: null,
-    referredTradersCount: 0,
-    referredVolumeUsdt: 0,
-    commissionEarnedUsdt: 0,
-  }));
+  // All Empires, 10x10 Field plots, trades, and share holdings live exclusively in Supabase (zero localStorage)
+  const [plots, setPlots] = useState<Plot[]>(() => createInitialGrid(true));
+  const [activities, setActivities] = useState<ActivityEvent[]>(() => createInitialActivities());
+  const [adminLedger, setAdminLedger] = useState<AdminLedgerEntry[]>(() =>
+    createInitialAdminLedger()
+  );
+  const [creatorRewardLedger, setCreatorRewardLedger] = useState<CreatorRewardEntry[]>([]);
+  const [totalTxTaxesUsdt, setTotalTxTaxesUsdt] = useState<number>(0);
+  const [withdrawnUsdt, setWithdrawnUsdt] = useState<number>(0);
+  const [phantomPayouts, setPhantomPayouts] = useState<PhantomPayoutEntry[]>([]);
+  const [globalVolumeUsdt, setGlobalVolumeUsdt] = useState<number>(0);
+  const [holdings, setHoldings] = useState<Record<string, UserHolding>>({});
+  const [adminHoldings, setAdminHoldings] = useState<SupabaseUserHolding[]>([]);
 
   const [wallet, setWallet] = useState<WalletState>(() => loadPersistentWalletSession());
   const {
@@ -418,7 +288,45 @@ export default function App() {
     plotsRef.current = plots;
   }, [plots]);
 
-  // Live Supabase load, auto-seed (15 initial Empires when empty), Realtime sync & polling fallback
+  const isAdmin = useMemo(
+    () => Boolean(wallet.connected && isAdminIdentity(wallet.email, wallet.address)),
+    [wallet.connected, wallet.email, wallet.address]
+  );
+
+  // Purge any legacy localStorage Empires/plots/holdings key so Supabase is the sole source of truth
+  useEffect(() => {
+    try {
+      localStorage.removeItem('territoryx_pump_prod_v1');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Load & sync connected user's share holdings + Admin 20% vault holdings exclusively from Supabase
+  const syncHoldingsFromSupabase = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    if (wallet.connected && wallet.address) {
+      const remoteHoldings = await fetchUserHoldingsFromSupabase(wallet.address);
+      if (remoteHoldings) {
+        setHoldings(remoteHoldings);
+      }
+    } else {
+      setHoldings({});
+    }
+
+    if (isAdmin) {
+      const remoteAdminHoldings = await fetchAdminVaultHoldingsFromSupabase();
+      setAdminHoldings(remoteAdminHoldings);
+    } else {
+      setAdminHoldings([]);
+    }
+  }, [wallet.connected, wallet.address, isAdmin]);
+
+  useEffect(() => {
+    void syncHoldingsFromSupabase();
+  }, [syncHoldingsFromSupabase]);
+
+  // Live Supabase load, auto-seed (15 initial Empires when <15 rows), Realtime sync & polling fallback
   useEffect(() => {
     if (!isSupabaseConfigured) return;
     let active = true;
@@ -458,6 +366,7 @@ export default function App() {
       if (!active || !remoteEmpires) return;
       const txData = await fetchTradeActivitiesFromSupabase(remoteEmpires);
       applyRemoteSnapshot(remoteEmpires, txData);
+      await syncHoldingsFromSupabase();
     };
 
     void initialLoad();
@@ -554,6 +463,41 @@ export default function App() {
           }, 900);
         }
       },
+      onHoldingChange: (incoming) => {
+        if (!active) return;
+        if (wallet.address && incoming.walletAddress === wallet.address) {
+          setHoldings((prev) => {
+            const next = { ...prev };
+            if (incoming.shares <= 0.0001) {
+              delete next[incoming.empireId];
+            } else {
+              next[incoming.empireId] = {
+                plotId: incoming.empireId,
+                shares: incoming.shares,
+                avgEntryPrice: incoming.avgEntryPrice,
+                totalInvestedUsdt: incoming.totalInvestedUsdt,
+              };
+            }
+            return next;
+          });
+        }
+        if (
+          isAdmin &&
+          (incoming.walletAddress === ADMIN_PHANTOM_WALLET ||
+            incoming.userEmail === ADMIN_EMAIL)
+        ) {
+          setAdminHoldings((prev) => {
+            const idx = prev.findIndex((h) => h.id === incoming.id);
+            if (incoming.shares <= 0.0001) {
+              return prev.filter((h) => h.id !== incoming.id);
+            }
+            if (idx === -1) return [incoming, ...prev];
+            const copy = [...prev];
+            copy[idx] = incoming;
+            return copy;
+          });
+        }
+      },
     });
 
     // Periodic background refresh fallback (every 12s) so all browsers remain synced
@@ -562,6 +506,7 @@ export default function App() {
       if (!active || !remoteEmpires || remoteEmpires.length === 0) return;
       const txData = await fetchTradeActivitiesFromSupabase(remoteEmpires);
       applyRemoteSnapshot(remoteEmpires, txData);
+      await syncHoldingsFromSupabase();
     }, 12_000);
 
     return () => {
@@ -569,44 +514,7 @@ export default function App() {
       unsubscribeRealtime();
       window.clearInterval(pollTimer);
     };
-  }, []);
-
-  // Persist user-local state (holdings/ledger); when Supabase is configured, empires & trades live in Supabase
-  useEffect(() => {
-    try {
-      const payload: PersistedState = {
-        plots: isSupabaseConfigured ? [] : plots,
-        activities: isSupabaseConfigured ? [] : activities,
-        adminLedger,
-        creatorRewardLedger: isSupabaseConfigured ? [] : creatorRewardLedger,
-        totalTxTaxesUsdt,
-        withdrawnUsdt,
-        phantomPayouts,
-        globalVolumeUsdt,
-        holdings,
-        referral,
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // ignore
-    }
-  }, [
-    plots,
-    activities,
-    adminLedger,
-    creatorRewardLedger,
-    totalTxTaxesUsdt,
-    withdrawnUsdt,
-    phantomPayouts,
-    globalVolumeUsdt,
-    holdings,
-    referral,
-  ]);
-
-  const isAdmin = useMemo(
-    () => Boolean(wallet.connected && isAdminIdentity(wallet.email, wallet.address)),
-    [wallet.connected, wallet.email, wallet.address]
-  );
+  }, [syncHoldingsFromSupabase, wallet.address, isAdmin]);
 
   // Strict Admin-Only Route & State Guard
   const handleSelectTab = useCallback(
@@ -706,6 +614,7 @@ export default function App() {
     const finalCoord = assignedPlot?.coord || `$${params.ticker}`;
     const finalRow = assignedPlot?.row ?? 0;
     const finalCol = assignedPlot?.col ?? 0;
+    const plotIndex = finalRow * 10 + finalCol;
 
     const now = Date.now();
     const coinId = `coin-${params.ticker.toLowerCase()}-${now}`;
@@ -776,6 +685,7 @@ export default function App() {
     const newCoin: Plot = {
       id: coinId,
       coord: finalCoord,
+      plotIndex,
       row: finalRow,
       col: finalCol,
       claimed: true,
@@ -789,7 +699,7 @@ export default function App() {
       creatorWallet: creatorAddress,
       creatorRewardsEarned: Number(initialCreatorReward.toFixed(6)),
       totalSupply: TOTAL_PLOT_SUPPLY,
-      adminFreeShares: 0,
+      adminFreeShares: ADMIN_ALLOCATED_SHARES,
       circulatingCurveShares: initialCurveShares,
       currentPrice: initialPrice,
       liquidityPoolUsdt: initialLiquidity,
@@ -797,8 +707,8 @@ export default function App() {
       priceHistory: initialHistory,
       capturedCount: 1,
       poolConfigured: true,
-      poolSharePct: 100,
-      creatorKeptPct: 0,
+      poolSharePct: SEED_CURVE_SHARE_PCT,
+      creatorKeptPct: ADMIN_ALLOCATED_PCT,
       initialPriceUsdt: BASE_FLOOR_PRICE_USDT,
       createdAt: now,
       lastTradedAt: now,
@@ -806,18 +716,53 @@ export default function App() {
     };
 
     setPlots((prev) => [newCoin, ...prev]);
-    const persistEmpirePromise = upsertEmpireInSupabase(newCoin);
+
+    // Save Empire to Supabase `empires` table and automatically credit 20% (200,000,000) to Admin in `user_holdings`
+    const persistEmpireAndAdminCreditPromise = upsertEmpireInSupabase(newCoin).then(async (ok) => {
+      if (ok) {
+        await ensureAdmin20PercentHoldingInSupabase(coinId, false);
+        if (isAdmin) {
+          setAdminHoldings((prev) => [
+            {
+              id: `${ADMIN_PHANTOM_WALLET}:${coinId}`,
+              empireId: coinId,
+              walletAddress: ADMIN_PHANTOM_WALLET,
+              userEmail: ADMIN_EMAIL,
+              shares: ADMIN_ALLOCATED_SHARES,
+              avgEntryPrice: BASE_FLOOR_PRICE_USDT,
+              totalInvestedUsdt: 0,
+              updatedAt: now,
+            },
+            ...prev.filter((h) => h.empireId !== coinId),
+          ]);
+        }
+      }
+      return ok;
+    });
 
     if (initialBuy > 0 && creatorTokensBought > 0) {
+      const nextHolding: UserHolding = {
+        plotId: coinId,
+        shares: creatorTokensBought,
+        avgEntryPrice: initialPrice,
+        totalInvestedUsdt: initialBuy,
+      };
       setHoldings((prev) => ({
         ...prev,
-        [coinId]: {
-          plotId: coinId,
-          shares: creatorTokensBought,
-          avgEntryPrice: initialPrice,
-          totalInvestedUsdt: initialBuy,
-        },
+        [coinId]: nextHolding,
       }));
+      void persistEmpireAndAdminCreditPromise.then((ok) => {
+        if (ok) {
+          void upsertUserHoldingInSupabase({
+            empireId: coinId,
+            walletAddress: creatorAddress,
+            userEmail: wallet.email,
+            shares: nextHolding.shares,
+            avgEntryPrice: nextHolding.avgEntryPrice,
+            totalInvestedUsdt: nextHolding.totalInvestedUsdt,
+          });
+        }
+      });
 
       const splitTx = computeAtomicSplitPreview({
         creatorWallet: creatorAddress,
@@ -888,7 +833,7 @@ export default function App() {
       ]);
 
       void Promise.all([
-        persistEmpirePromise,
+        persistEmpireAndAdminCreditPromise,
         executeAtomicUsdtSplitTransfer({
           payerSecretKeyBase58: wallet.embeddedSecretKey,
           creatorWallet: creatorAddress,
@@ -1042,21 +987,30 @@ export default function App() {
       setRecentTradeFlash((curr) => (curr?.nonce === now ? null : curr));
     }, 900);
 
-    setHoldings((prev) => {
-      const existing = prev[buyKey];
-      const prevShares = existing?.shares ?? 0;
-      const prevInvested = existing?.totalInvestedUsdt ?? 0;
-      const totalShares = prevShares + quote.sharesReceived;
-      const totalInvested = prevInvested + grossUsdt;
-      return {
-        ...prev,
-        [buyKey]: {
-          plotId: plot.id,
-          shares: totalShares,
-          avgEntryPrice: totalShares > 0 ? totalInvested / totalShares : quote.newPrice,
-          totalInvestedUsdt: totalInvested,
-        },
-      };
+    const existingHolding = holdings[buyKey];
+    const prevShares = existingHolding?.shares ?? 0;
+    const prevInvested = existingHolding?.totalInvestedUsdt ?? 0;
+    const totalShares = prevShares + quote.sharesReceived;
+    const totalInvested = prevInvested + grossUsdt;
+    const updatedHolding: UserHolding = {
+      plotId: plot.id,
+      shares: totalShares,
+      avgEntryPrice: totalShares > 0 ? totalInvested / totalShares : quote.newPrice,
+      totalInvestedUsdt: totalInvested,
+    };
+
+    setHoldings((prev) => ({
+      ...prev,
+      [buyKey]: updatedHolding,
+    }));
+
+    void upsertUserHoldingInSupabase({
+      empireId: buyKey,
+      walletAddress: wallet.address!,
+      userEmail: wallet.email,
+      shares: updatedHolding.shares,
+      avgEntryPrice: updatedHolding.avgEntryPrice,
+      totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
     });
 
     setTotalTxTaxesUsdt((prev) => Number((prev + quote.adminTaxUsdt).toFixed(4)));
@@ -1270,17 +1224,24 @@ export default function App() {
     }, 900);
 
     if (existing) {
-      setHoldings((prev) => {
-        const remShares = Math.max(0, existing.shares - sharesToSell);
-        const ratioLeft = existing.shares > 0 ? remShares / existing.shares : 0;
-        return {
-          ...prev,
-          [holdingKey]: {
-            ...existing,
-            shares: remShares,
-            totalInvestedUsdt: existing.totalInvestedUsdt * ratioLeft,
-          },
-        };
+      const remShares = Math.max(0, existing.shares - sharesToSell);
+      const ratioLeft = existing.shares > 0 ? remShares / existing.shares : 0;
+      const updatedHolding: UserHolding = {
+        ...existing,
+        shares: remShares,
+        totalInvestedUsdt: existing.totalInvestedUsdt * ratioLeft,
+      };
+      setHoldings((prev) => ({
+        ...prev,
+        [holdingKey]: updatedHolding,
+      }));
+      void upsertUserHoldingInSupabase({
+        empireId: holdingKey,
+        walletAddress: wallet.address!,
+        userEmail: wallet.email,
+        shares: updatedHolding.shares,
+        avgEntryPrice: updatedHolding.avgEntryPrice,
+        totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
       });
     }
 
@@ -1405,6 +1366,8 @@ export default function App() {
     void privyLogout();
     setSelectedPlotId(null);
     setActiveTab('map');
+    setHoldings({});
+    setAdminHoldings([]);
     setWallet({
       connected: false,
       provider: null,
@@ -1462,16 +1425,18 @@ export default function App() {
 
   const handleResetArena = () => {
     if (!isAdmin) return;
-    setPlots([]);
-    setActivities([]);
-    setAdminLedger([]);
-    setCreatorRewardLedger([]);
-    setTotalTxTaxesUsdt(0);
-    setWithdrawnUsdt(0);
-    setPhantomPayouts([]);
-    setGlobalVolumeUsdt(0);
-    setHoldings({});
-    setSelectedPlotId(null);
+    void (async () => {
+      const remoteEmpires = await ensureSeededEmpiresInSupabase();
+      if (remoteEmpires) {
+        setPlots(remoteEmpires);
+        const txData = await fetchTradeActivitiesFromSupabase(remoteEmpires);
+        if (txData) {
+          setActivities(txData.activities);
+          setCreatorRewardLedger(txData.rewards);
+        }
+      }
+      await syncHoldingsFromSupabase();
+    })();
   };
 
   const selectedPlot = useMemo(
@@ -1618,6 +1583,7 @@ export default function App() {
             {activeTab === 'admin' && isAdmin && (
               <AdminVault
                 plots={plots}
+                adminHoldings={adminHoldings}
                 adminWallet={adminWallet}
                 totalTxTaxesUsdt={totalTxTaxesUsdt}
                 withdrawnUsdt={withdrawnUsdt}
@@ -1625,6 +1591,10 @@ export default function App() {
                 phantomPayouts={phantomPayouts}
                 onWithdrawAllToPhantom={handleWithdrawAllToPhantom}
                 onResetArena={handleResetArena}
+                onOpenEmpire={(plot) => {
+                  setActiveTab('map');
+                  handleSelectPlot(plot, 'buy');
+                }}
               />
             )}
           </main>
@@ -1725,6 +1695,7 @@ export default function App() {
           isAdmin={isAdmin}
           onClose={() => setIsAdminTreasuryModalOpen(false)}
           plots={plots}
+          adminHoldings={adminHoldings}
           adminWallet={adminWallet}
           totalTxTaxesUsdt={totalTxTaxesUsdt}
           withdrawnUsdt={withdrawnUsdt}

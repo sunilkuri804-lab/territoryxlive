@@ -26,7 +26,13 @@ import {
   POOL_NET_PCT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
-import { ActivityEvent, Plot, UserHolding, WalletState } from '../types/territory';
+import {
+  ActivityEvent,
+  Plot,
+  SupabaseUserHolding,
+  UserHolding,
+  WalletState,
+} from '../types/territory';
 import {
   calculateBuyQuote,
   calculateSellQuote,
@@ -38,6 +44,7 @@ import {
   getEffectiveSlope,
   shortenAddress,
 } from '../utils/bondingCurve';
+import { fetchAllHoldingsForEmpireFromSupabase } from '../utils/supabaseClient';
 import { EmpireAvatar } from './EmpireAvatar';
 import { SvgPriceChart } from './SvgPriceChart';
 
@@ -116,12 +123,30 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   const [sellSharesStr, setSellSharesStr] = useState<string>('100000');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [floatingPops, setFloatingPops] = useState<ModalFloatingPop[]>([]);
+  const [supabaseHoldings, setSupabaseHoldings] = useState<SupabaseUserHolding[]>([]);
   const carouselActiveRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     setTradeTab(initialTab);
     setFeedbackMsg(null);
   }, [plot?.id, initialTab]);
+
+  useEffect(() => {
+    if (!plot) {
+      setSupabaseHoldings([]);
+      return;
+    }
+    const targetId = plot.empireId || plot.id;
+    let cancelled = false;
+    void fetchAllHoldingsForEmpireFromSupabase(targetId).then((rows) => {
+      if (!cancelled) {
+        setSupabaseHoldings(rows);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [plot?.id, plot?.empireId, plot?.lastTradedAt]);
 
   useEffect(() => {
     if (plot?.id && carouselActiveRef.current) {
@@ -262,38 +287,53 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     const balanceByWallet = new Map<string, number>();
     const targetId = plot.empireId || plot.id;
 
-    // Aggregate real trades in chronological order
-    const coinTrades = activities
-      .filter(
-        (act) =>
-          (act.type === 'BUY' || act.type === 'SELL') &&
-          (act.empireId === targetId ||
-            (act.ticker === plot.ticker && act.coord === plot.coord))
-      )
-      .slice()
-      .sort((a, b) => a.timestamp - b.timestamp);
+    if (supabaseHoldings.length > 0) {
+      // Live balances fetched directly from Supabase `user_holdings`
+      for (const h of supabaseHoldings) {
+        if (h.walletAddress && h.shares > 0.001) {
+          balanceByWallet.set(h.walletAddress, h.shares);
+        }
+      }
+    } else {
+      // Fallback aggregation from live trades if remote `user_holdings` has not been queried yet
+      const coinTrades = activities
+        .filter(
+          (act) =>
+            (act.type === 'BUY' || act.type === 'SELL') &&
+            (act.empireId === targetId ||
+              (act.ticker === plot.ticker && act.coord === plot.coord))
+        )
+        .slice()
+        .sort((a, b) => a.timestamp - b.timestamp);
 
-    for (const tr of coinTrades) {
-      if (!tr.actorWallet || !tr.sharesAmount) continue;
-      const prev = balanceByWallet.get(tr.actorWallet) ?? 0;
-      const next =
-        tr.type === 'BUY'
-          ? prev + tr.sharesAmount
-          : Math.max(0, prev - tr.sharesAmount);
-      balanceByWallet.set(tr.actorWallet, next);
+      for (const tr of coinTrades) {
+        if (!tr.actorWallet || !tr.sharesAmount) continue;
+        const prev = balanceByWallet.get(tr.actorWallet) ?? 0;
+        const next =
+          tr.type === 'BUY'
+            ? prev + tr.sharesAmount
+            : Math.max(0, prev - tr.sharesAmount);
+        balanceByWallet.set(tr.actorWallet, next);
+      }
     }
 
-    // Include 20% Admin Share Allocation when present on seeded/allocated Empires
-    if ((plot.adminFreeShares ?? 0) > 0 && adminWallet) {
-      const prevAdmin = balanceByWallet.get(adminWallet) ?? 0;
-      balanceByWallet.set(adminWallet, prevAdmin + plot.adminFreeShares);
+    // Ensure 20% Admin Share Allocation appears if present on the Empire
+    if ((plot.adminFreeShares ?? 0) > 0 && adminWallet && !balanceByWallet.has(adminWallet)) {
+      balanceByWallet.set(adminWallet, plot.adminFreeShares);
     }
 
-    // Ensure connected user's exact curve holding is synchronized
-    if (wallet.address && userShares > 0) {
-      const adminBonus =
-        wallet.address === adminWallet ? plot.adminFreeShares ?? 0 : 0;
-      balanceByWallet.set(wallet.address, userShares + adminBonus);
+    // Ensure connected user's immediate post-trade share holding is reflected
+    if (wallet.address) {
+      if (wallet.address === adminWallet) {
+        const adminAlloc = plot.adminFreeShares ?? 0;
+        if (userShares + adminAlloc > 0) {
+          balanceByWallet.set(wallet.address, Math.max(userShares + adminAlloc, balanceByWallet.get(wallet.address) ?? 0));
+        }
+      } else if (userShares > 0) {
+        balanceByWallet.set(wallet.address, userShares);
+      } else if (supabaseHoldings.length === 0) {
+        balanceByWallet.delete(wallet.address);
+      }
     }
 
     const holders: TopHolderRow[] = Array.from(balanceByWallet.entries())
@@ -328,7 +368,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       remainingCurveShares,
       holders,
     };
-  }, [plot, activities, wallet.address, userShares, adminWallet]);
+  }, [plot, activities, supabaseHoldings, wallet.address, userShares, adminWallet]);
 
   if (!plot || !plot.claimed) return null;
 

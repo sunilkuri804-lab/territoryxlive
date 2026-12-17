@@ -46,6 +46,21 @@ export function parseFieldCoord(coord: string): { row: number; col: number } | n
   return { row, col };
 }
 
+export function coordFromPlotIndex(plotIndex: number): {
+  coord: string;
+  row: number;
+  col: number;
+} {
+  const safeIdx = Math.max(0, Math.min(99, Math.floor(plotIndex)));
+  const row = Math.floor(safeIdx / 10);
+  const col = safeIdx % 10;
+  return {
+    coord: `${ROW_LABELS[row]}${col + 1}`,
+    row,
+    col,
+  };
+}
+
 export function createSeededEmpires(adminWallet = ADMIN_PHANTOM_WALLET): Plot[] {
   const baseTs = Date.now();
   return INITIAL_15_EMPIRES.map((tpl, index) => {
@@ -53,10 +68,12 @@ export function createSeededEmpires(adminWallet = ADMIN_PHANTOM_WALLET): Plot[] 
       row: Math.floor(index / 10),
       col: index % 10,
     };
+    const plotIndex = parsed.row * 10 + parsed.col;
     const createdAt = baseTs - (INITIAL_15_EMPIRES.length - index) * 60_000;
     return {
       id: tpl.id,
       coord: tpl.coord,
+      plotIndex,
       row: parsed.row,
       col: parsed.col,
       claimed: true,
@@ -99,7 +116,7 @@ export function createSeededEmpires(adminWallet = ADMIN_PHANTOM_WALLET): Plot[] 
 }
 
 export function createInitialGrid(useSupabase = false): Plot[] {
-  return useSupabase ? [] : createSeededEmpires();
+  return useSupabase ? [] : [];
 }
 
 export function createInitialActivities(): ActivityEvent[] {

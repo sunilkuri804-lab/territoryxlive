@@ -1,5 +1,7 @@
 import { createClient, RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import {
+  ADMIN_EMAIL,
+  ADMIN_INITIAL_SHARES,
   ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
@@ -8,14 +10,26 @@ import {
   SUPABASE_URL,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
-import { ActivityEvent, CreatorRewardEntry, Plot, PricePoint } from '../types/territory';
+import {
+  ActivityEvent,
+  CreatorRewardEntry,
+  Plot,
+  PricePoint,
+  SupabaseUserHolding,
+  UserHolding,
+} from '../types/territory';
 import {
   formatShares,
   formatUsdt,
   getEffectiveSlope,
   priceAtCurveShares,
 } from './bondingCurve';
-import { createSeededEmpires, parseFieldCoord } from './initialState';
+import {
+  ADMIN_ALLOCATED_SHARES,
+  coordFromPlotIndex,
+  createSeededEmpires,
+  parseFieldCoord,
+} from './initialState';
 
 function isConfiguredEnv(val: string, placeholderPrefix: string): boolean {
   return Boolean(val && val.trim().length > 0 && !val.startsWith(placeholderPrefix));
@@ -167,14 +181,36 @@ export async function signOutSupabase(): Promise<void> {
   }
 }
 
-const EMPIRES_SELECT_COLUMNS =
+const EMPIRES_BASE_COLUMNS =
   'id, coord, empire_name, ticker, color, logo_url, creator_wallet, creator_rewards_earned, total_supply, admin_free_shares, pool_share_pct, creator_kept_pct, circulating_curve_shares, liquidity_pool_usdt, volume_24h_usdt, current_price, pool_configured, is_genesis, created_at, updated_at';
+
+const EMPIRES_SELECT_COLUMNS = `${EMPIRES_BASE_COLUMNS}, plot_index`;
 
 export function mapSupabaseRowToPlot(row: Record<string, unknown>): Plot {
   const id = String(row.id);
   const ticker = String(row.ticker || 'EMPIRE');
-  const coord = String(row.coord || `$${ticker}`);
-  const parsedCoord = parseFieldCoord(coord);
+  const rawCoord = String(row.coord || `$${ticker}`);
+  const parsedFromCoord = parseFieldCoord(rawCoord);
+  const hasNumericPlotIndex =
+    row.plot_index !== null &&
+    row.plot_index !== undefined &&
+    Number.isFinite(Number(row.plot_index));
+  const rawPlotIndex = hasNumericPlotIndex ? Number(row.plot_index) : undefined;
+  const fromIndex =
+    rawPlotIndex !== undefined && rawPlotIndex >= 0 && rawPlotIndex < 100
+      ? coordFromPlotIndex(rawPlotIndex)
+      : null;
+
+  const coord = parsedFromCoord ? rawCoord.trim().toUpperCase() : fromIndex?.coord ?? rawCoord;
+  const finalRow = parsedFromCoord?.row ?? fromIndex?.row ?? 0;
+  const finalCol = parsedFromCoord?.col ?? fromIndex?.col ?? 0;
+  const plotIndex =
+    rawPlotIndex !== undefined && rawPlotIndex >= 0 && rawPlotIndex < 100
+      ? rawPlotIndex
+      : parsedFromCoord
+        ? parsedFromCoord.row * 10 + parsedFromCoord.col
+        : undefined;
+
   const price = Number(row.current_price || BASE_FLOOR_PRICE_USDT);
   const createdTs = row.created_at
     ? new Date(String(row.created_at)).getTime()
@@ -182,7 +218,7 @@ export function mapSupabaseRowToPlot(row: Record<string, unknown>): Plot {
   const updatedTs = row.updated_at
     ? new Date(String(row.updated_at)).getTime()
     : createdTs;
-  const adminFreeShares = Number(row.admin_free_shares ?? 0);
+  const adminFreeShares = Number(row.admin_free_shares ?? ADMIN_INITIAL_SHARES);
   const poolSharePct =
     row.pool_share_pct != null
       ? Number(row.pool_share_pct)
@@ -199,8 +235,9 @@ export function mapSupabaseRowToPlot(row: Record<string, unknown>): Plot {
   return {
     id,
     coord,
-    row: parsedCoord?.row ?? 0,
-    col: parsedCoord?.col ?? 0,
+    plotIndex,
+    row: finalRow,
+    col: finalCol,
     claimed: true,
     isGenesis: Boolean(row.is_genesis),
     empireId: id,
@@ -309,8 +346,16 @@ export function buildPriceHistoryFromTrades(
   return points;
 }
 
-function serializePlotForSupabase(plot: Plot) {
-  return {
+function serializePlotForSupabase(plot: Plot, includePlotIndex = true) {
+  const parsed = parseFieldCoord(plot.coord);
+  const derivedIndex =
+    plot.plotIndex !== undefined
+      ? plot.plotIndex
+      : parsed
+        ? parsed.row * 10 + parsed.col
+        : plot.row * 10 + plot.col;
+
+  const base = {
     id: plot.empireId || plot.id,
     coord: plot.coord,
     empire_name: plot.empireName,
@@ -320,9 +365,9 @@ function serializePlotForSupabase(plot: Plot) {
     creator_wallet: plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET,
     creator_rewards_earned: plot.creatorRewardsEarned ?? 0,
     total_supply: plot.totalSupply || TOTAL_PLOT_SUPPLY,
-    admin_free_shares: plot.adminFreeShares ?? 0,
-    pool_share_pct: plot.poolSharePct ?? (plot.adminFreeShares > 0 ? 80 : 100),
-    creator_kept_pct: plot.creatorKeptPct ?? (plot.adminFreeShares > 0 ? 20 : 0),
+    admin_free_shares: plot.adminFreeShares ?? ADMIN_INITIAL_SHARES,
+    pool_share_pct: plot.poolSharePct ?? 80,
+    creator_kept_pct: plot.creatorKeptPct ?? 20,
     circulating_curve_shares: plot.circulatingCurveShares ?? 0,
     liquidity_pool_usdt: plot.liquidityPoolUsdt ?? 0,
     volume_24h_usdt: plot.volume24hUsdt ?? 0,
@@ -330,6 +375,14 @@ function serializePlotForSupabase(plot: Plot) {
     pool_configured: plot.poolConfigured !== false,
     is_genesis: Boolean(plot.isGenesis),
     updated_at: new Date(plot.lastTradedAt || Date.now()).toISOString(),
+  };
+
+  if (!includePlotIndex) {
+    return base;
+  }
+  return {
+    ...base,
+    plot_index: derivedIndex,
   };
 }
 
@@ -339,8 +392,16 @@ export async function upsertEmpireInSupabase(plot: Plot): Promise<boolean> {
   try {
     const { error } = await client
       .from('empires')
-      .upsert(serializePlotForSupabase(plot), { onConflict: 'id' });
+      .upsert(serializePlotForSupabase(plot, true), { onConflict: 'id' });
     if (error) {
+      if (error.message.includes('plot_index')) {
+        const retry = await client
+          .from('empires')
+          .upsert(serializePlotForSupabase(plot, false), { onConflict: 'id' });
+        if (!retry.error) return true;
+        console.warn('Supabase empires upsert warning:', retry.error.message);
+        return false;
+      }
       console.warn('Supabase empires upsert warning:', error.message);
       return false;
     }
@@ -355,10 +416,19 @@ export async function fetchEmpiresFromSupabase(): Promise<Plot[] | null> {
   const client = getSupabaseClient();
   if (!client) return null;
   try {
-    const { data, error } = await client
+    let { data, error } = await client
       .from('empires')
       .select(EMPIRES_SELECT_COLUMNS)
       .order('created_at', { ascending: false });
+
+    if (error && error.message.includes('plot_index')) {
+      const fallback = await client
+        .from('empires')
+        .select(EMPIRES_BASE_COLUMNS)
+        .order('created_at', { ascending: false });
+      data = fallback.data as typeof data;
+      error = fallback.error;
+    }
 
     if (error || !Array.isArray(data)) {
       if (error) {
@@ -375,9 +445,42 @@ export async function fetchEmpiresFromSupabase(): Promise<Plot[] | null> {
 }
 
 /**
+ * Credits 20% (200,000,000) of an Empire's supply to Admin (sunilkuri804@gmail.com / VITE_ADMIN_WALLET)
+ * inside the Supabase `user_holdings` table. Uses ignoreDuplicates so existing live balances aren't overwritten.
+ */
+export async function ensureAdmin20PercentHoldingInSupabase(
+  empireId: string,
+  ignoreDuplicates = true
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !empireId) return;
+  try {
+    const { error } = await client.from('user_holdings').upsert(
+      {
+        id: `${ADMIN_PHANTOM_WALLET}:${empireId}`,
+        empire_id: empireId,
+        wallet_address: ADMIN_PHANTOM_WALLET,
+        user_email: ADMIN_EMAIL,
+        shares: ADMIN_ALLOCATED_SHARES,
+        avg_entry_price: BASE_FLOOR_PRICE_USDT,
+        total_invested_usdt: 0,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id', ignoreDuplicates }
+    );
+    if (error) {
+      console.warn('Supabase admin user_holdings credit warning:', error.message);
+    }
+  } catch (err) {
+    console.warn('Supabase admin user_holdings credit failed:', err);
+  }
+}
+
+/**
  * Fetches live Empires from Supabase `empires` table.
  * If the table has fewer than 15 rows, automatically seeds any missing entries from
- * the 15 initial tradeable Empires (1B supply, 20% Admin shares -> VITE_ADMIN_WALLET, $0.00 pool USDT).
+ * the 15 initial tradeable Empires (1B supply, 20% Admin shares -> VITE_ADMIN_WALLET, $0.00 pool USDT),
+ * and ensures Admin 20% (200M) allocations exist in `user_holdings`.
  */
 export async function ensureSeededEmpiresInSupabase(): Promise<Plot[] | null> {
   const client = getSupabaseClient();
@@ -385,39 +488,190 @@ export async function ensureSeededEmpiresInSupabase(): Promise<Plot[] | null> {
 
   const existing = await fetchEmpiresFromSupabase();
   if (!existing) return null;
-  if (existing.length >= 15) return existing;
 
-  if (!seedingInFlight) {
-    seedingInFlight = (async () => {
-      try {
-        const existingIds = new Set(existing.map((e) => e.id));
-        const existingCoords = new Set(existing.map((e) => e.coord));
-        const missingSeeded = createSeededEmpires(ADMIN_PHANTOM_WALLET)
-          .filter((p) => !existingIds.has(p.id) && !existingCoords.has(p.coord))
-          .map((p) => ({
-            ...serializePlotForSupabase(p),
-            created_at: new Date(p.createdAt || Date.now()).toISOString(),
-          }));
+  if (existing.length < 15) {
+    if (!seedingInFlight) {
+      seedingInFlight = (async () => {
+        try {
+          const existingIds = new Set(existing.map((e) => e.id));
+          const existingCoords = new Set(existing.map((e) => e.coord));
+          const seededList = createSeededEmpires(ADMIN_PHANTOM_WALLET);
+          const missingSeeded = seededList.filter(
+            (p) => !existingIds.has(p.id) && !existingCoords.has(p.coord)
+          );
 
-        if (missingSeeded.length > 0) {
-          const { error } = await client
-            .from('empires')
-            .upsert(missingSeeded, { onConflict: 'id', ignoreDuplicates: true });
-          if (error) {
-            console.warn('Supabase initial seed warning:', error.message);
+          if (missingSeeded.length > 0) {
+            const payloadWithIdx = missingSeeded.map((p) => ({
+              ...serializePlotForSupabase(p, true),
+              created_at: new Date(p.createdAt || Date.now()).toISOString(),
+            }));
+            const { error } = await client
+              .from('empires')
+              .upsert(payloadWithIdx, { onConflict: 'id', ignoreDuplicates: true });
+            if (error && error.message.includes('plot_index')) {
+              const payloadBase = missingSeeded.map((p) => ({
+                ...serializePlotForSupabase(p, false),
+                created_at: new Date(p.createdAt || Date.now()).toISOString(),
+              }));
+              await client
+                .from('empires')
+                .upsert(payloadBase, { onConflict: 'id', ignoreDuplicates: true });
+            } else if (error) {
+              console.warn('Supabase initial seed warning:', error.message);
+            }
           }
+
+          // Ensure Admin 20% (200,000,000) shares exist in user_holdings for all seeded Empires
+          const adminHoldingsRows = seededList.map((p) => ({
+            id: `${ADMIN_PHANTOM_WALLET}:${p.id}`,
+            empire_id: p.id,
+            wallet_address: ADMIN_PHANTOM_WALLET,
+            user_email: ADMIN_EMAIL,
+            shares: ADMIN_ALLOCATED_SHARES,
+            avg_entry_price: BASE_FLOOR_PRICE_USDT,
+            total_invested_usdt: 0,
+            updated_at: new Date().toISOString(),
+          }));
+          await client
+            .from('user_holdings')
+            .upsert(adminHoldingsRows, { onConflict: 'id', ignoreDuplicates: true });
+        } catch (err) {
+          console.warn('Supabase initial seed failed:', err);
+        } finally {
+          seedingInFlight = null;
         }
-      } catch (err) {
-        console.warn('Supabase initial seed failed:', err);
-      } finally {
-        seedingInFlight = null;
-      }
-    })();
+      })();
+    }
+
+    await seedingInFlight;
+    const afterSeed = await fetchEmpiresFromSupabase();
+    return afterSeed && afterSeed.length > 0 ? afterSeed : existing;
   }
 
-  await seedingInFlight;
-  const afterSeed = await fetchEmpiresFromSupabase();
-  return afterSeed && afterSeed.length > 0 ? afterSeed : createSeededEmpires(ADMIN_PHANTOM_WALLET);
+  return existing;
+}
+
+function mapSupabaseHoldingRow(row: Record<string, unknown>): SupabaseUserHolding {
+  return {
+    id: String(row.id),
+    empireId: String(row.empire_id),
+    walletAddress: String(row.wallet_address),
+    userEmail: row.user_email ? String(row.user_email) : undefined,
+    shares: Number(row.shares || 0),
+    avgEntryPrice: Number(row.avg_entry_price || BASE_FLOOR_PRICE_USDT),
+    totalInvestedUsdt: Number(row.total_invested_usdt || 0),
+    updatedAt: row.updated_at ? new Date(String(row.updated_at)).getTime() : Date.now(),
+  };
+}
+
+export async function fetchUserHoldingsFromSupabase(
+  walletAddress: string
+): Promise<Record<string, UserHolding> | null> {
+  const client = getSupabaseClient();
+  if (!client || !walletAddress) return null;
+  try {
+    const { data, error } = await client
+      .from('user_holdings')
+      .select('id, empire_id, wallet_address, user_email, shares, avg_entry_price, total_invested_usdt, updated_at')
+      .eq('wallet_address', walletAddress);
+
+    if (error || !Array.isArray(data)) {
+      if (error) console.warn('Supabase user_holdings fetch warning:', error.message);
+      return null;
+    }
+
+    const mapped: Record<string, UserHolding> = {};
+    for (const raw of data) {
+      const h = mapSupabaseHoldingRow(raw as Record<string, unknown>);
+      if (h.shares > 0.0001) {
+        mapped[h.empireId] = {
+          plotId: h.empireId,
+          shares: h.shares,
+          avgEntryPrice: h.avgEntryPrice,
+          totalInvestedUsdt: h.totalInvestedUsdt,
+        };
+      }
+    }
+    return mapped;
+  } catch (err) {
+    console.warn('Supabase user_holdings fetch error:', err);
+    return null;
+  }
+}
+
+export async function fetchAdminVaultHoldingsFromSupabase(): Promise<SupabaseUserHolding[]> {
+  const client = getSupabaseClient();
+  if (!client) return [];
+  try {
+    const { data, error } = await client
+      .from('user_holdings')
+      .select('id, empire_id, wallet_address, user_email, shares, avg_entry_price, total_invested_usdt, updated_at')
+      .or(`wallet_address.eq.${ADMIN_PHANTOM_WALLET},user_email.eq.${ADMIN_EMAIL}`)
+      .order('updated_at', { ascending: false });
+
+    if (error || !Array.isArray(data)) {
+      if (error) console.warn('Supabase admin holdings fetch warning:', error.message);
+      return [];
+    }
+
+    return data
+      .map((row) => mapSupabaseHoldingRow(row as Record<string, unknown>))
+      .filter((h) => h.shares > 0.0001);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchAllHoldingsForEmpireFromSupabase(
+  empireId: string
+): Promise<SupabaseUserHolding[]> {
+  const client = getSupabaseClient();
+  if (!client || !empireId) return [];
+  try {
+    const { data, error } = await client
+      .from('user_holdings')
+      .select('id, empire_id, wallet_address, user_email, shares, avg_entry_price, total_invested_usdt, updated_at')
+      .eq('empire_id', empireId)
+      .gt('shares', 0.001)
+      .order('shares', { ascending: false });
+
+    if (error || !Array.isArray(data)) return [];
+    return data.map((row) => mapSupabaseHoldingRow(row as Record<string, unknown>));
+  } catch {
+    return [];
+  }
+}
+
+export async function upsertUserHoldingInSupabase(params: {
+  empireId: string;
+  walletAddress: string;
+  userEmail?: string;
+  shares: number;
+  avgEntryPrice: number;
+  totalInvestedUsdt: number;
+}): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || !params.walletAddress || !params.empireId) return;
+  try {
+    const { error } = await client.from('user_holdings').upsert(
+      {
+        id: `${params.walletAddress}:${params.empireId}`,
+        empire_id: params.empireId,
+        wallet_address: params.walletAddress,
+        user_email: params.userEmail ?? null,
+        shares: Math.max(0, Number(params.shares.toFixed(4))),
+        avg_entry_price: Number(params.avgEntryPrice.toFixed(8)),
+        total_invested_usdt: Math.max(0, Number(params.totalInvestedUsdt.toFixed(6))),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      console.warn('Supabase user_holdings upsert warning:', error.message);
+    }
+  } catch (err) {
+    console.warn('Supabase user_holdings upsert failed:', err);
+  }
 }
 
 export function mapTradeRowToActivityAndReward(
@@ -566,6 +820,7 @@ export function subscribeToSupabaseLiveSync(callbacks: {
   onEmpireUpsert: (plot: Plot) => void;
   onEmpireDelete: (empireId: string) => void;
   onNewTradeRow: (row: Record<string, unknown>) => void;
+  onHoldingChange?: (holding: SupabaseUserHolding) => void;
 }): () => void {
   const client = getSupabaseClient();
   if (!client) return () => {};
@@ -610,6 +865,17 @@ export function subscribeToSupabaseLiveSync(callbacks: {
       (payload) => {
         if (payload.new) {
           callbacks.onNewTradeRow(payload.new as Record<string, unknown>);
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'user_holdings' },
+      (payload) => {
+        if (payload.new && callbacks.onHoldingChange) {
+          callbacks.onHoldingChange(
+            mapSupabaseHoldingRow(payload.new as Record<string, unknown>)
+          );
         }
       }
     )

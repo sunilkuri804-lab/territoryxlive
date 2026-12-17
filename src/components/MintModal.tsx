@@ -501,6 +501,10 @@ export const MintModal: React.FC<MintModalProps> = ({
                 <span className="text-white font-bold">1,000,000,000 ${previewTicker}</span>
               </div>
               <div className="flex justify-between">
+                <span className="text-slate-400">Bonding Curve / Admin</span>
+                <span className="text-[#4ade80] font-bold">80% Curve (800M) / 20% Admin (200M)</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-slate-400">Creation Fee</span>
                 <span className="text-[#4ade80] font-bold">$0.00 USDT (Free)</span>
               </div>

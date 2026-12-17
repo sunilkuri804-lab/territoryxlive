@@ -55,9 +55,9 @@ export const HowItWorksModal: React.FC<HowItWorksModalProps> = ({
           </div>
 
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            TerritoryX prevents rugs by ensuring every Empire launches fairly on an automatic{' '}
-            <strong className="text-white">1,000,000,000 fixed supply</strong> bonding curve with{' '}
-            <strong className="text-[#4ade80]">$0 creation fee</strong> and automatic placement on the 10x10 Field.
+            TerritoryX prevents rugs by ensuring every Empire launches fairly with{' '}
+            <strong className="text-white">1,000,000,000 fixed supply</strong> (80% automatic bonding curve + 20% Admin allocation),{' '}
+            <strong className="text-[#4ade80]">$0 creation fee</strong>, and automatic placement on the 10x10 Field.
           </p>
 
           <ol className="flex flex-col gap-3 text-xs sm:text-sm text-slate-200 font-mono">

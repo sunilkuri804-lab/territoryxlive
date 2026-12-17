@@ -1,14 +1,16 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Crown, Lock, Send, ShieldCheck, ArrowRight, X } from 'lucide-react';
-import { Plot } from '../types/territory';
-import { formatUsdt, shortenAddress } from '../utils/bondingCurve';
+import { TOTAL_PLOT_SUPPLY } from '../config/constants';
+import { Plot, SupabaseUserHolding } from '../types/territory';
+import { formatShares, formatUsdt, shortenAddress } from '../utils/bondingCurve';
 
 interface AdminTreasuryModalProps {
   isOpen: boolean;
   isAdmin: boolean;
   onClose: () => void;
   plots: Plot[];
+  adminHoldings: SupabaseUserHolding[];
   adminWallet: string;
   totalTxTaxesUsdt: number;
   withdrawnUsdt: number;
@@ -21,6 +23,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
   isAdmin,
   onClose,
   plots,
+  adminHoldings,
   adminWallet,
   totalTxTaxesUsdt,
   withdrawnUsdt,
@@ -34,6 +37,26 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
     0,
     Number((totalTxTaxesUsdt - withdrawnUsdt).toFixed(4))
   );
+
+  const plotMap = new Map(plots.filter((p) => p.claimed).map((p) => [p.empireId || p.id, p]));
+  const totalAdminShares =
+    adminHoldings.length > 0
+      ? adminHoldings.reduce((s, h) => s + h.shares, 0)
+      : plots.reduce((s, p) => s + (p.adminFreeShares ?? 0), 0);
+  const totalAdminShareValueUsdt =
+    adminHoldings.length > 0
+      ? adminHoldings.reduce((s, h) => {
+          const p = plotMap.get(h.empireId);
+          return s + h.shares * (p?.currentPrice ?? h.avgEntryPrice);
+        }, 0)
+      : plots.reduce(
+          (s, p) => s + (p.adminFreeShares ?? 0) * (p.currentPrice || 0),
+          0
+        );
+  const allocatedEmpiresCount =
+    adminHoldings.length > 0
+      ? adminHoldings.length
+      : plots.filter((p) => p.claimed && (p.adminFreeShares ?? 0) > 0).length;
 
   return (
     <AnimatePresence>
@@ -57,7 +80,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.94, y: 8 }}
           transition={{ type: 'spring', damping: 28, stiffness: 360 }}
-          className="relative w-full max-w-md rounded-2xl bg-[#1a1b22] border border-[#facc15]/45 p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.88)] max-h-[90vh] overflow-y-auto flex flex-col gap-4"
+          className="relative w-full max-w-md rounded-3xl bg-[#0a0b0e] border border-[#facc15]/45 p-5 sm:p-6 shadow-[0_24px_80px_rgba(0,0,0,0.92)] max-h-[90vh] overflow-y-auto flex flex-col gap-4"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -77,14 +100,14 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close Admin Treasury modal"
-              className="min-h-[38px] min-w-[38px] rounded-xl bg-[#252732] hover:bg-[#2f3241] border border-[#323646] text-slate-300 flex items-center justify-center shrink-0 transition-colors"
+              className="min-h-[38px] min-w-[38px] rounded-full bg-[#171920] hover:bg-[#1f222c] border border-white/[0.1] text-slate-300 flex items-center justify-center shrink-0 transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3">
+            <div className="rounded-2xl bg-black border border-white/[0.08] p-3">
               <div className="text-[10px] font-mono uppercase text-slate-400">
                 Unclaimed USDT
               </div>
@@ -96,20 +119,20 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3">
+            <div className="rounded-2xl bg-black border border-white/[0.08] p-3">
               <div className="text-[10px] font-mono uppercase text-slate-400">
-                0.7% Admin Fees
+                20% Admin Shares
               </div>
               <div className="mt-1 font-mono text-lg font-extrabold text-[#facc15] tabular-nums">
-                {formatUsdt(totalTxTaxesUsdt, 4)}
+                {formatUsdt(totalAdminShareValueUsdt, 2)}
               </div>
-              <div className="mt-0.5 font-mono text-[10px] text-slate-500">
-                {plots.filter((p) => p.claimed).length} live coins
+              <div className="mt-0.5 font-mono text-[10px] text-slate-500 tabular-nums">
+                {formatShares(totalAdminShares)} ({allocatedEmpiresCount} Empires · {(TOTAL_PLOT_SUPPLY * 0.2 / 1_000_000).toFixed(0)}M each)
               </div>
             </div>
           </div>
 
-          <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3 flex items-center justify-between gap-2 text-xs">
+          <div className="rounded-2xl bg-black border border-white/[0.08] p-3 flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-slate-300 font-mono truncate">
               <Lock className="w-3.5 h-3.5 text-[#facc15] shrink-0" />
               <span className="truncate">{adminWallet}</span>
@@ -127,7 +150,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
               className={`w-full min-h-[44px] px-4 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
                 availableToWithdrawUsdt > 0
                   ? 'bg-[#4ade80] hover:brightness-110 text-[#15161b] shadow-[0_0_20px_rgba(74,222,128,0.3)] active:scale-[0.99]'
-                  : 'bg-[#252732] text-slate-500 border border-[#323646] cursor-not-allowed'
+                  : 'bg-[#171920] text-slate-500 border border-white/[0.08] cursor-not-allowed'
               }`}
             >
               <Send className="w-4 h-4 shrink-0" />
@@ -142,10 +165,10 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
                 onClose();
                 onOpenFullAdminVault();
               }}
-              className="w-full min-h-[42px] px-4 rounded-xl bg-[#252732] hover:bg-[#2f3241] border border-[#323646] text-[#facc15] font-bold text-xs flex items-center justify-center gap-2 transition-all"
+              className="w-full min-h-[42px] px-4 rounded-xl bg-[#171920] hover:bg-[#1f222c] border border-white/[0.1] text-[#facc15] font-bold text-xs flex items-center justify-center gap-2 transition-all"
             >
               <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>Open Full Admin Vault &amp; Ledger</span>
+              <span>Open Full Admin Vault &amp; 20% Holdings</span>
               <ArrowRight className="w-3.5 h-3.5 shrink-0" />
             </button>
           </div>

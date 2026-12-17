@@ -28,7 +28,8 @@ export interface PricePoint {
 
 export interface Plot {
   id: string;
-  coord: string; // e.g., "$PEPE" or short ID
+  coord: string; // e.g., "A1".."J10"
+  plotIndex?: number; // 0..99 slot index on the 10x10 Field
   row: number;
   col: number;
   claimed: boolean;
@@ -43,7 +44,7 @@ export interface Plot {
   creatorWallet: string; // Permanently stored Solana address
   creatorRewardsEarned: number; // Cumulative 0.3% SPL-USDT Creator Rewards earned
   totalSupply: number; // Fixed 1,000,000,000 tokens
-  adminFreeShares: number; // 0 in fair-launch Pump.fun mode
+  adminFreeShares: number; // 200,000,000 (20% credited to Admin in user_holdings)
   circulatingCurveShares: number; // tokens bought along bonding curve
   currentPrice: number; // starts at $0.000004 USDT ($4K MC)
   liquidityPoolUsdt: number;
@@ -117,6 +118,17 @@ export interface UserHolding {
   shares: number;
   avgEntryPrice: number;
   totalInvestedUsdt: number;
+}
+
+export interface SupabaseUserHolding {
+  id: string;
+  empireId: string;
+  walletAddress: string;
+  userEmail?: string;
+  shares: number;
+  avgEntryPrice: number;
+  totalInvestedUsdt: number;
+  updatedAt: number;
 }
 
 export interface HolderBalance {

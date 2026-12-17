@@ -36,8 +36,22 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
     const map = new Map<string, Plot>();
     const usedCoords = new Set<string>();
 
-    // First pass: place Empires that already have a valid A1..J10 coordinate
+    // First pass: place Empires using Supabase plot_index (0..99) or valid A1..J10 coordinate
     for (const emp of claimedList) {
+      if (
+        emp.plotIndex !== undefined &&
+        emp.plotIndex >= 0 &&
+        emp.plotIndex < 100
+      ) {
+        const r = Math.floor(emp.plotIndex / 10);
+        const c = emp.plotIndex % 10;
+        const coordFromIdx = `${ROW_LABELS[r]}${c + 1}`;
+        if (!usedCoords.has(coordFromIdx)) {
+          map.set(coordFromIdx, { ...emp, row: r, col: c, coord: coordFromIdx });
+          usedCoords.add(coordFromIdx);
+          continue;
+        }
+      }
       if (
         emp.row >= 0 &&
         emp.row < 10 &&
