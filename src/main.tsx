@@ -1,6 +1,36 @@
 import './polyfills';
 import { createRoot } from 'react-dom/client';
+import { PrivyProvider } from '@privy-io/react-auth';
+import { PRIVY_APP_ID } from './config/constants';
 import App from './App.tsx';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <PrivyProvider
+    appId={PRIVY_APP_ID}
+    config={{
+      appearance: {
+        theme: 'dark',
+        accentColor: '#4ade80',
+        landingHeader: 'TerritoryX',
+        loginMessage: 'Sign in with Email OTP or Google to enter TerritoryX',
+        walletChainType: 'solana-only',
+        walletList: [],
+      },
+      loginMethods: ['email', 'google'],
+      externalWallets: {
+        disableAllExternalWallets: true,
+        walletConnect: {
+          enabled: false,
+        },
+      },
+      embeddedWallets: {
+        solana: {
+          createOnLogin: 'users-without-wallets',
+        },
+      },
+    }}
+  >
+    <App />
+  </PrivyProvider>
+);

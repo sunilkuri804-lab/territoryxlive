@@ -1,11 +1,14 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
   ADMIN_PHANTOM_WALLET,
+  BASE_FLOOR_PRICE_USDT,
   PRIVY_APP_ID,
   SUPABASE_ANON_KEY,
   SUPABASE_URL,
+  TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
-import { CreatorRewardEntry, Plot, WalletState } from '../types/territory';
+import { ActivityEvent, CreatorRewardEntry, Plot } from '../types/territory';
+import { formatShares, formatUsdt } from './bondingCurve';
 
 function isConfiguredEnv(val: string, placeholderPrefix: string): boolean {
   return Boolean(val && val.trim().length > 0 && !val.startsWith(placeholderPrefix));
@@ -35,8 +38,7 @@ export function getSupabaseClient(): SupabaseClient | null {
 }
 
 /**
- * Syncs Supabase Auth session (24h persistent) when VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY
- * are configured. Returns restored user email / metadata if an active Supabase session exists.
+ * Restores 24h persistent Supabase Auth session when configured.
  */
 export async function restoreSupabaseSession(): Promise<{
   email?: string;
@@ -63,30 +65,72 @@ export async function restoreSupabaseSession(): Promise<{
   }
 }
 
-export async function signInSupabaseEmailOrRecord(
-  email: string,
-  wallet: WalletState
-): Promise<void> {
+export async function sendSupabaseEmailOtp(
+  email: string
+): Promise<{ ok: boolean; error?: string }> {
   const client = getSupabaseClient();
-  if (!client) return;
+  if (!client) {
+    return {
+      ok: false,
+      error: 'Supabase Auth is not configured in environment variables.',
+    };
+  }
   try {
-    await client.auth.signInWithOtp({
+    const { error } = await client.auth.signInWithOtp({
       email,
       options: {
+        shouldCreateUser: true,
         data: {
-          solana_wallet: wallet.address,
           privy_app_id: PRIVY_APP_ID || undefined,
         },
       },
     });
-  } catch {
-    // Non-blocking: local 24h persistent session remains active
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to send verification code.',
+    };
   }
 }
 
-export async function signInSupabaseGoogle(): Promise<boolean> {
+export async function verifySupabaseEmailOtp(
+  email: string,
+  token: string
+): Promise<{ ok: boolean; error?: string }> {
   const client = getSupabaseClient();
-  if (!client) return false;
+  if (!client) {
+    return { ok: false, error: 'Supabase Auth is not configured.' };
+  }
+  try {
+    const { error } = await client.auth.verifyOtp({
+      email,
+      token: token.trim(),
+      type: 'email',
+    });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Invalid verification code.',
+    };
+  }
+}
+
+export async function signInSupabaseGoogle(): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      error: 'Google login requires VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY (with Google provider enabled).',
+    };
+  }
   try {
     const { error } = await client.auth.signInWithOAuth({
       provider: 'google',
@@ -94,9 +138,13 @@ export async function signInSupabaseGoogle(): Promise<boolean> {
         redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
       },
     });
-    return !error;
-  } catch {
-    return false;
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Google OAuth failed.',
+    };
   }
 }
 
@@ -110,22 +158,6 @@ export async function signOutSupabase(): Promise<void> {
   }
 }
 
-export interface SupabaseEmpireRecord {
-  id: string;
-  coord: string;
-  empire_name: string;
-  ticker: string;
-  creator_wallet: string;
-  creator_rewards_earned: number;
-  liquidity_pool_usdt: number;
-  current_price: number;
-  pool_configured: boolean;
-}
-
-/**
- * Permanently persists a newly minted or updated Empire (including creator_wallet)
- * into the Supabase `empires` table when configured.
- */
 export async function upsertEmpireInSupabase(plot: Plot): Promise<void> {
   const client = getSupabaseClient();
   if (!client || !plot.claimed) return;
@@ -138,18 +170,18 @@ export async function upsertEmpireInSupabase(plot: Plot): Promise<void> {
         ticker: plot.ticker,
         color: plot.color,
         logo_url: plot.logoUrl ?? null,
-        creator_wallet: plot.isGenesis
-          ? ADMIN_PHANTOM_WALLET
-          : plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET,
+        creator_wallet: plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET,
         creator_rewards_earned: plot.creatorRewardsEarned ?? 0,
-        total_supply: plot.totalSupply,
-        admin_free_shares: plot.adminFreeShares,
-        pool_share_pct: plot.poolSharePct ?? 98,
-        creator_kept_pct: plot.creatorKeptPct ?? 0,
+        total_supply: TOTAL_PLOT_SUPPLY,
+        admin_free_shares: 0,
+        pool_share_pct: 100,
+        creator_kept_pct: 0,
+        circulating_curve_shares: plot.circulatingCurveShares ?? 0,
         liquidity_pool_usdt: plot.liquidityPoolUsdt,
+        volume_24h_usdt: plot.volume24hUsdt ?? 0,
         current_price: plot.currentPrice,
-        pool_configured: plot.poolConfigured !== false,
-        is_genesis: plot.isGenesis,
+        pool_configured: true,
+        is_genesis: false,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'id' }
@@ -159,65 +191,146 @@ export async function upsertEmpireInSupabase(plot: Plot): Promise<void> {
   }
 }
 
-/**
- * Seeds all 15 Genesis Empires into Supabase `empires` with creator_wallet = ADMIN_PHANTOM_WALLET.
- */
-export async function seedGenesisEmpiresInSupabase(plots: Plot[]): Promise<void> {
-  const client = getSupabaseClient();
-  if (!client) return;
-  const genesisRows = plots
-    .filter((p) => p.claimed && p.isGenesis)
-    .map((p) => ({
-      id: p.empireId || p.id,
-      coord: p.coord,
-      empire_name: p.empireName,
-      ticker: p.ticker,
-      color: p.color,
-      logo_url: p.logoUrl ?? null,
-      creator_wallet: ADMIN_PHANTOM_WALLET,
-      creator_rewards_earned: p.creatorRewardsEarned ?? 0,
-      total_supply: p.totalSupply,
-      admin_free_shares: p.adminFreeShares,
-      pool_share_pct: p.poolSharePct ?? 98,
-      creator_kept_pct: p.creatorKeptPct ?? 0,
-      liquidity_pool_usdt: p.liquidityPoolUsdt,
-      current_price: p.currentPrice,
-      pool_configured: true,
-      is_genesis: true,
-    }));
-
-  if (genesisRows.length === 0) return;
-  try {
-    await client.from('empires').upsert(genesisRows, {
-      onConflict: 'id',
-      ignoreDuplicates: true,
-    });
-  } catch {
-    // Safe fallback
-  }
-}
-
-export async function fetchEmpiresFromSupabase(): Promise<SupabaseEmpireRecord[] | null> {
+export async function fetchEmpiresFromSupabase(): Promise<Plot[] | null> {
   const client = getSupabaseClient();
   if (!client) return null;
   try {
     const { data, error } = await client
       .from('empires')
       .select(
-        'id, coord, empire_name, ticker, creator_wallet, creator_rewards_earned, liquidity_pool_usdt, current_price, pool_configured'
-      );
+        'id, coord, empire_name, ticker, color, logo_url, creator_wallet, creator_rewards_earned, total_supply, circulating_curve_shares, liquidity_pool_usdt, volume_24h_usdt, current_price, created_at, updated_at'
+      )
+      .order('created_at', { ascending: false });
+
     if (error || !Array.isArray(data)) return null;
-    return data.map((row) => ({
-      id: String(row.id),
-      coord: String(row.coord),
-      empire_name: String(row.empire_name),
-      ticker: String(row.ticker),
-      creator_wallet: String(row.creator_wallet || ADMIN_PHANTOM_WALLET),
-      creator_rewards_earned: Number(row.creator_rewards_earned || 0),
-      liquidity_pool_usdt: Number(row.liquidity_pool_usdt || 0),
-      current_price: Number(row.current_price || 0.02),
-      pool_configured: Boolean(row.pool_configured),
-    }));
+
+    return data.map((row) => {
+      const id = String(row.id);
+      const price = Number(row.current_price || BASE_FLOOR_PRICE_USDT);
+      const createdTs = row.created_at ? new Date(String(row.created_at)).getTime() : Date.now();
+      const updatedTs = row.updated_at ? new Date(String(row.updated_at)).getTime() : createdTs;
+      return {
+        id,
+        coord: String(row.coord || `$${String(row.ticker)}`),
+        row: 0,
+        col: 0,
+        claimed: true,
+        isGenesis: false,
+        empireId: id,
+        empireName: String(row.empire_name),
+        ticker: String(row.ticker),
+        color: String(row.color || '#4ade80'),
+        logoUrl: row.logo_url ? String(row.logo_url) : undefined,
+        ownerWallet: String(row.creator_wallet || ''),
+        creatorWallet: String(row.creator_wallet || ''),
+        creatorRewardsEarned: Number(row.creator_rewards_earned || 0),
+        totalSupply: Number(row.total_supply || TOTAL_PLOT_SUPPLY),
+        adminFreeShares: 0,
+        circulatingCurveShares: Number(row.circulating_curve_shares || 0),
+        currentPrice: price,
+        liquidityPoolUsdt: Number(row.liquidity_pool_usdt || 0),
+        volume24hUsdt: Number(row.volume_24h_usdt || 0),
+        priceHistory: [
+          {
+            timestamp: createdTs,
+            price: BASE_FLOOR_PRICE_USDT,
+            label: 'Launch',
+            open: BASE_FLOOR_PRICE_USDT,
+            high: price,
+            low: BASE_FLOOR_PRICE_USDT,
+            close: price,
+            volumeUsdt: Number(row.liquidity_pool_usdt || 0),
+            tradeSide: 'mint',
+          },
+        ],
+        capturedCount: 1,
+        poolConfigured: true,
+        poolSharePct: 100,
+        creatorKeptPct: 0,
+        initialPriceUsdt: BASE_FLOOR_PRICE_USDT,
+        createdAt: createdTs,
+        lastTradedAt: updatedTs,
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchTradeActivitiesFromSupabase(
+  plots: Plot[]
+): Promise<{ activities: ActivityEvent[]; rewards: CreatorRewardEntry[] } | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  try {
+    const { data, error } = await client
+      .from('creator_reward_txs')
+      .select(
+        'id, empire_id, trade_type, trade_usdt_amount, shares_amount, admin_fee_usdt, creator_reward_usdt, pool_usdt, creator_wallet, trader_wallet, tx_signature, on_chain_submitted, created_at'
+      )
+      .order('created_at', { ascending: false })
+      .limit(80);
+    if (error || !Array.isArray(data)) return null;
+
+    const plotMap = new Map(plots.map((p) => [p.empireId || p.id, p]));
+    const activities: ActivityEvent[] = [];
+    const rewards: CreatorRewardEntry[] = [];
+
+    for (const row of data) {
+      const empireId = String(row.empire_id);
+      const plot = plotMap.get(empireId);
+      const ts = row.created_at ? new Date(String(row.created_at)).getTime() : Date.now();
+      const tradeType = String(row.trade_type) === 'SELL' ? 'SELL' : 'BUY';
+      const usdtAmount = Number(row.trade_usdt_amount || 0);
+      const sharesAmount = Number(row.shares_amount || 0);
+      const ticker = plot?.ticker || 'COIN';
+      const empireName = plot?.empireName || empireId;
+      const coord = plot?.coord || `$${ticker}`;
+
+      activities.push({
+        id: String(row.id),
+        type: tradeType,
+        timestamp: ts,
+        empireId,
+        coord,
+        empireName,
+        ticker,
+        color: plot?.color || '#4ade80',
+        usdtAmount,
+        sharesAmount,
+        adminFeeUsdt: Number(row.admin_fee_usdt || 0),
+        creatorRewardUsdt: Number(row.creator_reward_usdt || 0),
+        poolUsdt: Number(row.pool_usdt || 0),
+        creatorWallet: String(row.creator_wallet || ''),
+        actorWallet: String(row.trader_wallet || ''),
+        txSignature: String(row.tx_signature || ''),
+        onChainSubmitted: Boolean(row.on_chain_submitted),
+        summary:
+          tradeType === 'BUY'
+            ? `Bought ${formatShares(sharesAmount)} $${ticker} for ${formatUsdt(usdtAmount)}`
+            : `Sold ${formatShares(sharesAmount)} $${ticker} for ${formatUsdt(usdtAmount)}`,
+      });
+
+      rewards.push({
+        id: String(row.id),
+        timestamp: ts,
+        empireId,
+        empireName,
+        ticker,
+        coord,
+        tradeType,
+        tradeUsdtAmount: usdtAmount,
+        rewardUsdt: Number(row.creator_reward_usdt || 0),
+        adminFeeUsdt: Number(row.admin_fee_usdt || 0),
+        poolUsdt: Number(row.pool_usdt || 0),
+        creatorWallet: String(row.creator_wallet || ''),
+        traderWallet: String(row.trader_wallet || ''),
+        txSignature: String(row.tx_signature || ''),
+        onChainSubmitted: Boolean(row.on_chain_submitted),
+      });
+    }
+
+    return { activities, rewards };
   } catch {
     return null;
   }
@@ -227,7 +340,10 @@ export async function recordCreatorRewardInSupabase(
   entry: CreatorRewardEntry,
   updatedCreatorRewardsTotal: number,
   updatedLiquidityPoolUsdt: number,
-  updatedCurrentPrice: number
+  updatedCurrentPrice: number,
+  sharesAmount = 0,
+  updatedCurveShares = 0,
+  updatedVolume24h = 0
 ): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
@@ -237,6 +353,7 @@ export async function recordCreatorRewardInSupabase(
       empire_id: entry.empireId,
       trade_type: entry.tradeType,
       trade_usdt_amount: entry.tradeUsdtAmount,
+      shares_amount: sharesAmount,
       admin_fee_usdt: entry.adminFeeUsdt,
       creator_reward_usdt: entry.rewardUsdt,
       pool_usdt: entry.poolUsdt,
@@ -252,10 +369,12 @@ export async function recordCreatorRewardInSupabase(
         creator_rewards_earned: updatedCreatorRewardsTotal,
         liquidity_pool_usdt: updatedLiquidityPoolUsdt,
         current_price: updatedCurrentPrice,
+        circulating_curve_shares: updatedCurveShares,
+        volume_24h_usdt: updatedVolume24h,
         updated_at: new Date().toISOString(),
       })
       .eq('id', entry.empireId);
   } catch {
-    // Non-blocking local persistence remains intact
+    // Non-blocking
   }
 }

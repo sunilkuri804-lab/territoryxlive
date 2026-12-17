@@ -1,5 +1,5 @@
 import React from 'react';
-import { Swords, ArrowUpRight, ArrowDownRight, Sparkles, Sliders } from 'lucide-react';
+import { Swords, ArrowUpRight, ArrowDownRight, Sparkles } from 'lucide-react';
 import { ActivityEvent } from '../types/territory';
 
 interface LiveTickerProps {
@@ -26,23 +26,11 @@ export const LiveTicker: React.FC<LiveTickerProps> = ({ events }) => {
           Icon: ArrowDownRight,
         };
       case 'MINT':
-        return {
-          label: 'MINT',
-          cls: 'text-[#15161b] bg-[#facc15] border-[#facc15]',
-          Icon: Sparkles,
-        };
-      case 'POOL':
-        return {
-          label: 'POOL',
-          cls: 'text-[#4ade80] bg-[#4ade80]/15 border-[#4ade80]/45',
-          Icon: Sliders,
-        };
-      case 'RAID':
       default:
         return {
-          label: 'RAID',
-          cls: 'text-[#facc15] bg-[#facc15]/15 border-[#facc15]/45',
-          Icon: Swords,
+          label: 'LAUNCH',
+          cls: 'text-[#15161b] bg-[#facc15] border-[#facc15]',
+          Icon: Sparkles,
         };
     }
   };

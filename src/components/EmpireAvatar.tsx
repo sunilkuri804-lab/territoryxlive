@@ -6,7 +6,7 @@ interface EmpireAvatarProps {
   color: string;
   logoUrl?: string;
   iconId?: string;
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
   shape?: 'circle' | 'hex' | 'square';
 }
 
@@ -180,13 +180,15 @@ export const EmpireAvatar: React.FC<EmpireAvatarProps> = ({
   const [imgError, setImgError] = useState(false);
 
   const sizeClass =
-    size === 'sm'
-      ? 'w-8 h-8'
-      : size === 'lg'
-        ? 'w-14 h-14'
-        : size === 'xl'
-          ? 'w-20 h-20 sm:w-24 sm:h-24'
-          : 'w-10 h-10';
+    size === 'full'
+      ? 'w-full h-full'
+      : size === 'sm'
+        ? 'w-8 h-8'
+        : size === 'lg'
+          ? 'w-14 h-14'
+          : size === 'xl'
+            ? 'w-20 h-20 sm:w-24 sm:h-24'
+            : 'w-10 h-10';
 
   const shapeClass =
     shape === 'square'

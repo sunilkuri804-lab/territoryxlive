@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
+    "@privy-io/react-auth": "^3.53.1",
     "@solana/spl-token": "^0.4.15",
     "@solana/web3.js": "^3.2.1",
     "@supabase/supabase-js": "^2.120.1",

@@ -1,18 +1,22 @@
 import React from 'react';
-import { Flame, PlusCircle, Trophy, ShieldCheck } from 'lucide-react';
+import { Flame, Grid2X2, PlusCircle, ShieldCheck, Wallet } from 'lucide-react';
 import { ActiveTab } from '../types/territory';
 
 interface BottomNavDockProps {
   activeTab: ActiveTab;
+  isWalletOpen: boolean;
   onSelectTab: (tab: ActiveTab) => void;
   onTriggerCreate: () => void;
+  onTriggerWallet: () => void;
   isAdmin: boolean;
 }
 
 export const BottomNavDock: React.FC<BottomNavDockProps> = ({
   activeTab,
+  isWalletOpen,
   onSelectTab,
   onTriggerCreate,
+  onTriggerWallet,
   isAdmin,
 }) => {
   const navItems = [
@@ -20,7 +24,7 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
       id: 'map' as const,
       label: 'Arena',
       icon: Flame,
-      active: activeTab === 'map',
+      active: activeTab === 'map' && !isWalletOpen,
       onClick: () => onSelectTab('map'),
       activeStyle: 'bg-[#4ade80] text-[#15161b]',
     },
@@ -33,20 +37,28 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
       activeStyle: 'bg-[#facc15] text-[#15161b]',
     },
     {
-      id: 'leaderboard' as const,
-      label: 'Leaderboard',
-      icon: Trophy,
-      active: activeTab === 'leaderboard',
-      onClick: () => onSelectTab('leaderboard'),
+      id: 'field' as const,
+      label: 'Field',
+      icon: Grid2X2,
+      active: activeTab === 'field' && !isWalletOpen,
+      onClick: () => onSelectTab('field'),
+      activeStyle: 'bg-[#4ade80] text-[#15161b]',
+    },
+    {
+      id: 'wallet' as const,
+      label: 'Wallet',
+      icon: Wallet,
+      active: isWalletOpen,
+      onClick: onTriggerWallet,
       activeStyle: 'bg-[#4ade80] text-[#15161b]',
     },
     ...(isAdmin
       ? [
           {
             id: 'admin' as const,
-            label: 'Admin Vault',
+            label: 'Admin',
             icon: ShieldCheck,
-            active: activeTab === 'admin',
+            active: activeTab === 'admin' && !isWalletOpen,
             onClick: () => onSelectTab('admin'),
             activeStyle: 'bg-[#facc15] text-[#15161b]',
           },
@@ -57,11 +69,11 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
   return (
     <nav
       aria-label="Primary Navigation"
-      className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-lg"
+      className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-xl"
     >
       <div
         className={`bg-[#1c1e26]/95 backdrop-blur-md rounded-2xl p-1.5 grid gap-1 shadow-[0_16px_45px_rgba(0,0,0,0.75)] border border-[#2f3241] ${
-          isAdmin ? 'grid-cols-4' : 'grid-cols-3'
+          isAdmin ? 'grid-cols-5' : 'grid-cols-4'
         }`}
       >
         {navItems.map((item) => {

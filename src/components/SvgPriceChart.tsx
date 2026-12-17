@@ -37,19 +37,15 @@ function normalizeHistory(raw: PricePoint[], floorPrice: number): NormalizedCand
   for (let i = 0; i < raw.length; i++) {
     const pt = raw[i];
     const prevClose = i > 0 ? out[i - 1].close : pt.open ?? pt.price;
-    const open = Number((pt.open ?? prevClose).toFixed(6));
-    const close = Number((pt.close ?? pt.price).toFixed(6));
+    const open = Number((pt.open ?? prevClose).toFixed(8));
+    const close = Number((pt.close ?? pt.price).toFixed(8));
     const spread = Math.abs(close - open);
     const wickPad = Math.max(floorPrice * 0.015, spread * 0.28);
-    const high = Number((pt.high ?? Math.max(open, close) + wickPad).toFixed(6));
+    const high = Number((pt.high ?? Math.max(open, close) + wickPad).toFixed(8));
     const low = Number(
-      (pt.low ?? Math.max(floorPrice * 0.75, Math.min(open, close) - wickPad * 0.85)).toFixed(6)
+      (pt.low ?? Math.max(floorPrice * 0.75, Math.min(open, close) - wickPad * 0.85)).toFixed(8)
     );
-    const fallbackVol = Math.max(
-      12,
-      Math.round(85 + spread * 24000 + ((i * 37) % 140))
-    );
-    const volumeUsdt = pt.volumeUsdt !== undefined ? pt.volumeUsdt : fallbackVol;
+    const volumeUsdt = pt.volumeUsdt !== undefined ? pt.volumeUsdt : 0;
     out.push({
       timestamp: pt.timestamp,
       label: pt.label,
@@ -71,35 +67,25 @@ function buildTimeframeCandles(
   floorPrice: number
 ): NormalizedCandle[] {
   if (normalized.length === 0) return [];
-  const tickStep = Math.max(1e-7, floorPrice * 0.015);
+  const tickStep = Math.max(1e-8, floorPrice * 0.015);
 
   if (tf === '1m') {
-    // Focus on the most recent action + smooth 1m lead-in candles
     const tail = normalized.slice(-16);
-    if (tail.length >= 12) return tail;
+    if (tail.length >= 2 || tail.length === 0) return tail;
     const first = tail[0];
-    const needed = 12 - tail.length;
-    const lead: NormalizedCandle[] = [];
-    let cursor = first.open;
-    for (let i = needed; i >= 1; i--) {
-      const ts = first.timestamp - i * 60_000;
-      const delta = (i % 3 === 0 ? -1 : 1) * tickStep;
-      const next = Math.max(floorPrice, Number((cursor + delta).toFixed(6)));
-      const o = cursor;
-      const c = i === 1 ? first.open : next;
-      lead.push({
-        timestamp: ts,
-        label: new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        open: o,
-        high: Number((Math.max(o, c) + tickStep).toFixed(6)),
-        low: Number(Math.max(floorPrice, Math.min(o, c) - tickStep * 0.7).toFixed(6)),
-        close: c,
-        volumeUsdt: 40 + (i * 23) % 90,
-        isBull: c >= o,
-      });
-      cursor = c;
-    }
-    return [...lead, ...tail];
+    return [
+      {
+        timestamp: first.timestamp - 60_000,
+        label: 'Open',
+        open: floorPrice,
+        high: Math.max(floorPrice, first.open),
+        low: floorPrice,
+        close: first.open,
+        volumeUsdt: 0,
+        isBull: true,
+      },
+      first,
+    ];
   }
 
   if (tf === '5m') {
@@ -111,89 +97,10 @@ function buildTimeframeCandles(
   }
 
   if (tf === '1H') {
-    const base = normalized.slice(-24);
-    const first = base[0];
-    const earlyA = Math.max(
-      floorPrice,
-      Number((floorPrice + (first.open - floorPrice) * 0.55).toFixed(6))
-    );
-    const earlyB = Math.max(
-      floorPrice,
-      Number((floorPrice + (first.open - floorPrice) * 0.78).toFixed(6))
-    );
-    const precursor: NormalizedCandle[] = [
-      {
-        timestamp: first.timestamp - 3 * 3600_000,
-        label: '-3h',
-        open: floorPrice,
-        high: Number((earlyA + tickStep * 1.5).toFixed(6)),
-        low: floorPrice,
-        close: earlyA,
-        volumeUsdt: 185,
-        isBull: earlyA >= floorPrice,
-      },
-      {
-        timestamp: first.timestamp - 2 * 3600_000,
-        label: '-2h',
-        open: earlyA,
-        high: Number((Math.max(earlyA, earlyB) + tickStep * 1.8).toFixed(6)),
-        low: Number(Math.max(floorPrice, Math.min(earlyA, earlyB) - tickStep).toFixed(6)),
-        close: earlyB,
-        volumeUsdt: 240,
-        isBull: earlyB >= earlyA,
-      },
-      {
-        timestamp: first.timestamp - 3600_000,
-        label: '-1h',
-        open: earlyB,
-        high: Number((Math.max(earlyB, first.open) + tickStep * 1.5).toFixed(6)),
-        low: Number(Math.max(floorPrice, Math.min(earlyB, first.open) - tickStep).toFixed(6)),
-        close: first.open,
-        volumeUsdt: 210,
-        isBull: first.open >= earlyB,
-      },
-    ];
-    return [...precursor, ...base];
+    return normalized.slice(-24);
   }
 
-  // ALL: Mint baseline through full recorded history
-  const first = normalized[0];
-  const mid1 = Math.max(
-    floorPrice,
-    Number((floorPrice + (first.open - floorPrice) * 0.32).toFixed(6))
-  );
-  const mid2 = Math.max(
-    floorPrice,
-    Number((floorPrice + (first.open - floorPrice) * 0.68).toFixed(6))
-  );
-
-  const hasMint = first.tradeSide === 'mint' || first.label === 'Mint';
-  if (hasMint) return normalized;
-
-  return [
-    {
-      timestamp: first.timestamp - 24 * 3600_000,
-      label: 'Mint',
-      open: floorPrice,
-      high: Number((floorPrice + tickStep * 2.5).toFixed(6)),
-      low: floorPrice,
-      close: mid1,
-      volumeUsdt: 120,
-      tradeSide: 'mint',
-      isBull: true,
-    },
-    {
-      timestamp: first.timestamp - 12 * 3600_000,
-      label: '-12h',
-      open: mid1,
-      high: Number((mid2 + tickStep * 2).toFixed(6)),
-      low: Number(Math.max(floorPrice, mid1 - tickStep).toFixed(6)),
-      close: mid2,
-      volumeUsdt: 260,
-      isBull: mid2 >= mid1,
-    },
-    ...normalized,
-  ];
+  return normalized;
 }
 
 export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false }) => {
@@ -263,15 +170,15 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
   const highs = candles.map((c) => c.high);
   const rawMin = Math.min(...lows);
   const rawMax = Math.max(...highs);
-  const minSpread = Math.max(1e-7, floorPrice * 0.14);
+  const minSpread = Math.max(1e-8, floorPrice * 0.14);
   const spread = Math.max(minSpread, rawMax - rawMin);
   const minP = Math.max(floorPrice * 0.72, rawMin - spread * 0.14);
   const maxP = rawMax + spread * 0.18;
 
   const priceToY = (p: number) =>
-    padTop + (1 - (p - minP) / Math.max(1e-9, maxP - minP)) * priceHeight;
+    padTop + (1 - (p - minP) / Math.max(1e-12, maxP - minP)) * priceHeight;
 
-  const maxVol = Math.max(10, ...candles.map((c) => c.volumeUsdt));
+  const maxVol = Math.max(1, ...candles.map((c) => c.volumeUsdt));
   const slotW = chartW / Math.max(1, candles.length);
   const candleW = Math.max(4, Math.min(13, slotW * 0.62));
 
@@ -497,11 +404,11 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
             </div>
             {chartMode === 'candles' && (
               <div className="mt-1 grid grid-cols-2 gap-x-2.5 gap-y-0.5 text-[9px] text-slate-300 tabular-nums">
-                <span>O: {hoveredCandle.open.toFixed(4)}</span>
-                <span>H: {hoveredCandle.high.toFixed(4)}</span>
-                <span>L: {hoveredCandle.low.toFixed(4)}</span>
+                <span>O: {formatSharePrice(hoveredCandle.open)}</span>
+                <span>H: {formatSharePrice(hoveredCandle.high)}</span>
+                <span>L: {formatSharePrice(hoveredCandle.low)}</span>
                 <span className={hoveredCandle.isBull ? 'text-[#4ade80]' : 'text-[#f87171]'}>
-                  C: {hoveredCandle.close.toFixed(4)}
+                  C: {formatSharePrice(hoveredCandle.close)}
                 </span>
               </div>
             )}
@@ -786,11 +693,11 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
               y={Math.max(padTop - 8, Math.min(priceBottom - 10, lastCandle.closeY - 9)) + 12}
               textAnchor="middle"
               fill="#15161b"
-              fontSize="9"
+              fontSize="8"
               fontWeight="800"
               fontFamily="JetBrains Mono, monospace"
             >
-              ${lastCandle.close.toFixed(4)}
+              {formatSharePrice(lastCandle.close)}
             </text>
           </g>
 
@@ -839,11 +746,11 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                 y={Math.max(padTop - 8, Math.min(priceBottom - 10, hoveredCandle.closeY - 8.5)) + 11.5}
                 textAnchor="middle"
                 fill="#ffffff"
-                fontSize="8.5"
+                fontSize="8"
                 fontWeight="700"
                 fontFamily="JetBrains Mono, monospace"
               >
-                ${hoveredCandle.close.toFixed(4)}
+                {formatSharePrice(hoveredCandle.close)}
               </text>
             </g>
           )}

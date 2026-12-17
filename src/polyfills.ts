@@ -16,4 +16,32 @@ if (typeof window !== 'undefined') {
   if (!w.Buffer) {
     w.Buffer = Buffer;
   }
+
+  // Ensure strict-mode libraries creating objects inheriting from window
+  // (e.g. F.prototype = window; this.fetch = false) do not throw when
+  // window.fetch is exposed as a getter-only accessor by an iframe sandbox.
+  try {
+    const desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+    if (desc && desc.get && !desc.set && desc.configurable) {
+      const getter = desc.get;
+      Object.defineProperty(window, 'fetch', {
+        configurable: true,
+        enumerable: desc.enumerable ?? true,
+        get: getter,
+        set(val: unknown) {
+          if (this && this !== window) {
+            Object.defineProperty(this, 'fetch', {
+              value: val,
+              writable: true,
+              enumerable: true,
+              configurable: true,
+            });
+          }
+        },
+      });
+    }
+  } catch {
+    // ignore non-configurable fetch environments
+  }
 }
+

@@ -59,9 +59,9 @@ export function computeAtomicSplitPreview(params: {
 
 /**
  * Builds and WebCrypto Ed25519-signs an atomic Solana SPL-USDT Transaction with 3 transfer instructions:
- *   1) 0.5% USDT -> ADMIN_PHANTOM_WALLET
- *   2) 0.5% USDT -> Empire's creator_wallet
- *   3) 99.0% USDT -> Empire Liquidity Pool Vault
+ *   1) 0.7% USDT -> ADMIN_PHANTOM_WALLET
+ *   2) 0.3% USDT -> Coin's creator_wallet
+ *   3) 99.0% USDT -> Bonding Curve Pool Vault
  * Uses lazy imports after ensuring globalThis.Buffer is defined so browser ESM never throws ReferenceError.
  */
 export async function executeAtomicUsdtSplitTransfer(params: {

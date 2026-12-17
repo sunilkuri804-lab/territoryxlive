@@ -47,7 +47,7 @@ export const MiniSparkline: React.FC<MiniSparklineProps> = ({
   const prices = points.map((p) => p.price);
   const minP = Math.min(...prices);
   const maxP = Math.max(...prices);
-  const range = Math.max(0.001, maxP - minP);
+  const range = Math.max(1e-9, maxP - minP);
 
   const coords = points.map((pt, i) => {
     const x = padLeft + (i / (points.length - 1)) * chartW;

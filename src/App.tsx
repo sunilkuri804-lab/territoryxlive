@@ -1,14 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { usePrivy } from '@privy-io/react-auth';
 import {
-  ADMIN_INITIAL_SHARE_PCT,
   ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
+  BONDING_CURVE_CAP_SHARES,
   isAdminIdentity,
-  MINT_FEE_USDT,
-  RAID_ABSORB_PCT,
-  RAID_INTERVAL_SECONDS,
-  REFERRAL_COMMISSION_PCT,
   TOTAL_PLOT_SUPPLY,
 } from './config/constants';
 import {
@@ -18,13 +15,11 @@ import {
   CreatorRewardEntry,
   PhantomPayoutEntry,
   Plot,
-  RaidOutcome,
   ReferralState,
   UserHolding,
   WalletState,
 } from './types/territory';
 import {
-  absorbLiquidityIntoCurve,
   calculateBuyQuote,
   calculateSellQuote,
   formatShares,
@@ -34,22 +29,23 @@ import {
 } from './utils/bondingCurve';
 import {
   clearWalletSession,
-  createPrivyEmbeddedWallet,
+  createPrivyEmbeddedWalletAsync,
   generateSolanaTxSignature,
   hasBackedUpWalletKey,
   loadPersistentWalletSession,
   markWalletKeyBackedUp,
   saveWalletSession,
 } from './utils/embeddedWallet';
+import { fetchSolanaMainnetUsdtBalance } from './utils/solanaBalance';
 import {
   computeAtomicSplitPreview,
   executeAtomicUsdtSplitTransfer,
 } from './utils/solanaSplitTx';
 import {
   fetchEmpiresFromSupabase,
+  fetchTradeActivitiesFromSupabase,
   recordCreatorRewardInSupabase,
   restoreSupabaseSession,
-  seedGenesisEmpiresInSupabase,
   signOutSupabase,
   upsertEmpireInSupabase,
 } from './utils/supabaseClient';
@@ -58,29 +54,30 @@ import {
   createInitialAdminLedger,
   createInitialGrid,
 } from './utils/initialState';
+import { AuthGateScreen } from './components/AuthGateScreen';
 import { Header } from './components/Header';
+import { HowItWorksModal } from './components/HowItWorksModal';
 import { WarMap } from './components/WarMap';
 import { TradePanel } from './components/TradePanel';
 import { MintModal } from './components/MintModal';
-import { CreatePoolModal } from './components/CreatePoolModal';
 import { WalletModal } from './components/WalletModal';
 import { BackupKeyModal } from './components/BackupKeyModal';
 import { ProfileWalletDrawer } from './components/ProfileWalletDrawer';
 import { AdminVault } from './components/AdminVault';
 import { AdminTreasuryModal } from './components/AdminTreasuryModal';
-import { LeaderboardView } from './components/LeaderboardView';
-import { ReferralModal } from './components/ReferralModal';
-import { LiveTicker } from './components/LiveTicker';
+import { EmpireFieldGrid } from './components/EmpireFieldGrid';
 import { BottomNavDock } from './components/BottomNavDock';
+import { LiveTicker } from './components/LiveTicker';
 
-const STORAGE_KEY = 'territoryx_arena_v2';
+const FIELD_ROW_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+
+const STORAGE_KEY = 'territoryx_pump_prod_v1';
 
 interface PersistedState {
   plots: Plot[];
   activities: ActivityEvent[];
   adminLedger: AdminLedgerEntry[];
   creatorRewardLedger: CreatorRewardEntry[];
-  totalMintFeesUsdt: number;
   totalTxTaxesUsdt: number;
   withdrawnUsdt: number;
   phantomPayouts: PhantomPayoutEntry[];
@@ -107,17 +104,8 @@ export default function App() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (Array.isArray(parsed.plots) && parsed.plots.length === 100) {
-          return parsed.plots.map((p) => ({
-            ...p,
-            iconId: p.claimed && p.isGenesis && !p.iconId ? p.ticker.toLowerCase() : p.iconId,
-            ownerWallet: p.isGenesis ? ADMIN_PHANTOM_WALLET : p.ownerWallet || '',
-            creatorWallet: p.isGenesis
-              ? ADMIN_PHANTOM_WALLET
-              : p.creatorWallet || p.ownerWallet || '',
-            creatorRewardsEarned:
-              typeof p.creatorRewardsEarned === 'number' ? p.creatorRewardsEarned : 0,
-          }));
+        if (Array.isArray(parsed.plots)) {
+          return parsed.plots;
         }
       }
     } catch {
@@ -131,9 +119,7 @@ export default function App() {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (Array.isArray(parsed.activities) && parsed.activities.length > 0) {
-          return parsed.activities;
-        }
+        if (Array.isArray(parsed.activities)) return parsed.activities;
       }
     } catch {
       // ignore
@@ -167,19 +153,6 @@ export default function App() {
     return [];
   });
 
-  const [totalMintFeesUsdt, setTotalMintFeesUsdt] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (typeof parsed.totalMintFeesUsdt === 'number') return parsed.totalMintFeesUsdt;
-      }
-    } catch {
-      // ignore
-    }
-    return 0;
-  });
-
   const [totalTxTaxesUsdt, setTotalTxTaxesUsdt] = useState<number>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -190,7 +163,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    return 2.13;
+    return 0;
   });
 
   const [withdrawnUsdt, setWithdrawnUsdt] = useState<number>(() => {
@@ -229,7 +202,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    return createInitialGrid().reduce((acc, p) => acc + p.volume24hUsdt, 0);
+    return 0;
   });
 
   const [holdings, setHoldings] = useState<Record<string, UserHolding>>(() => {
@@ -245,59 +218,48 @@ export default function App() {
     return {};
   });
 
-  const [referral, setReferral] = useState<ReferralState>(() => {
-    let base: ReferralState = {
-      myCode: generateReferralCode(),
-      appliedReferrerCode: null,
-      referredTradersCount: 0,
-      referredVolumeUsdt: 0,
-      commissionEarnedUsdt: 0,
-    };
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (parsed.referral) base = parsed.referral;
-      }
-      const params = new URLSearchParams(window.location.search);
-      const urlRef = params.get('ref');
-      if (urlRef && urlRef.trim() && urlRef.trim().toUpperCase() !== base.myCode) {
-        base.appliedReferrerCode = urlRef.trim().toUpperCase();
-      }
-    } catch {
-      // ignore
-    }
-    return base;
-  });
+  const [referral] = useState<ReferralState>(() => ({
+    myCode: generateReferralCode(),
+    appliedReferrerCode: null,
+    referredTradersCount: 0,
+    referredVolumeUsdt: 0,
+    commissionEarnedUsdt: 0,
+  }));
 
-  // Load 24-hour persistent wallet session (Privy embedded Solana)
   const [wallet, setWallet] = useState<WalletState>(() => loadPersistentWalletSession());
+  const {
+    ready: privyReady,
+    authenticated: privyAuthenticated,
+    user: privyUser,
+    logout: privyLogout,
+  } = usePrivy();
 
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
   const [tradeInitialTab, setTradeInitialTab] = useState<'buy' | 'sell'>('buy');
-  const [mintTargetPlotId, setMintTargetPlotId] = useState<string | null>(null);
-  const [createPoolPlotId, setCreatePoolPlotId] = useState<string | null>(null);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [targetFieldPlot, setTargetFieldPlot] = useState<{
+    coord: string;
+    row: number;
+    col: number;
+  } | null>(null);
+  const [isHowItWorksOpen, setIsHowItWorksOpen] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
   const [isProfileDrawerOpen, setIsProfileDrawerOpen] = useState(false);
-  const [profileInitialTab, setProfileInitialTab] = useState<'held' | 'created'>('held');
-  const [isReferralModalOpen, setIsReferralModalOpen] = useState(false);
+  const [profileInitialAction, setProfileInitialAction] = useState<'none' | 'deposit'>('none');
   const [isAdminTreasuryModalOpen, setIsAdminTreasuryModalOpen] = useState(false);
 
-  const [raidCountdownSec, setRaidCountdownSec] = useState<number>(RAID_INTERVAL_SECONDS);
-  const [lastRaid, setLastRaid] = useState<RaidOutcome | null>(null);
-  const [recentlyFlippedIds, setRecentlyFlippedIds] = useState<string[]>([]);
   const [recentTradeFlash, setRecentTradeFlash] = useState<{
     empireKey: string;
     side: 'buy' | 'sell';
     nonce: number;
   } | null>(null);
   const [arcadePopups, setArcadePopups] = useState<
-    Array<{ id: number; text: string; subtext: string; tone: 'buy' | 'sell' | 'mint' | 'pool' }>
+    Array<{ id: number; text: string; subtext: string; tone: 'buy' | 'sell' | 'mint' }>
   >([]);
 
   const spawnArcadePopup = useCallback(
-    (text: string, subtext: string, tone: 'buy' | 'sell' | 'mint' | 'pool') => {
+    (text: string, subtext: string, tone: 'buy' | 'sell' | 'mint') => {
       const id = Date.now() + Math.random();
       setArcadePopups((prev) => [...prev.slice(-3), { id, text, subtext, tone }]);
       setTimeout(() => {
@@ -307,39 +269,132 @@ export default function App() {
     []
   );
 
-  // Persist 24h wallet session on every balance/auth update
+  // Sync live Solana Mainnet SPL-USDT balance for active wallet
+  const refreshWalletBalanceFromRpc = useCallback(async (): Promise<{
+    balance: number;
+    syncedFromRpc: boolean;
+  }> => {
+    if (!wallet.connected || !wallet.address) {
+      return { balance: 0, syncedFromRpc: false };
+    }
+    const res = await fetchSolanaMainnetUsdtBalance(wallet.address);
+    if (res.syncedFromRpc) {
+      setWallet((prev) =>
+        prev.connected && prev.address === wallet.address
+          ? { ...prev, usdtBalance: res.balance }
+          : prev
+      );
+    }
+    return res;
+  }, [wallet.connected, wallet.address]);
+
+  // Persist 24h wallet session
   useEffect(() => {
     saveWalletSession(wallet);
   }, [wallet]);
 
-  // Show one-time Private Key Backup modal whenever a new embedded wallet is generated
+  // Sync live Solana SPL-USDT balance when wallet connects
+  useEffect(() => {
+    if (!wallet.connected || !wallet.address) return;
+    let active = true;
+    fetchSolanaMainnetUsdtBalance(wallet.address).then((res) => {
+      if (!active || !res.syncedFromRpc) return;
+      setWallet((prev) =>
+        prev.connected && prev.address === wallet.address
+          ? { ...prev, usdtBalance: res.balance }
+          : prev
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [wallet.connected, wallet.address]);
+
+  // Show one-time Backup Private Key modal on first wallet creation
   useEffect(() => {
     if (wallet.connected && wallet.address && !hasBackedUpWalletKey(wallet.address)) {
       setIsBackupModalOpen(true);
     }
   }, [wallet.connected, wallet.address]);
 
-  // Restore Supabase 24h persistent session when env vars are configured
+  // Hydrate authenticated @privy-io/react-auth user & Solana embedded wallet
+  useEffect(() => {
+    if (!privyReady || !privyAuthenticated || !privyUser) return;
+    let active = true;
+
+    const hydratePrivyUser = async () => {
+      const email =
+        privyUser.email?.address ||
+        privyUser.google?.email ||
+        `${privyUser.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}@privy.local`;
+      const method: 'email' | 'google' = privyUser.google ? 'google' : 'email';
+      const displayName =
+        privyUser.google?.name ||
+        email.split('@')[0] ||
+        'Trader';
+
+      const linkedSolanaAccount = privyUser.linkedAccounts?.find(
+        (acct) =>
+          acct.type === 'wallet' &&
+          'chainType' in acct &&
+          acct.chainType === 'solana' &&
+          'address' in acct
+      ) as { address?: string } | undefined;
+
+      const privySolAddress = linkedSolanaAccount?.address;
+
+      const embedded = await createPrivyEmbeddedWalletAsync({
+        method,
+        email,
+        displayName,
+        privyUserId: privyUser.id,
+        privyWalletAddress: privySolAddress,
+      });
+
+      const bal = await fetchSolanaMainnetUsdtBalance(embedded.address);
+      if (!active) return;
+
+      setWallet((prev) => {
+        if (
+          prev.connected &&
+          prev.email === embedded.email &&
+          prev.address === embedded.address &&
+          prev.usdtBalance === bal.balance
+        ) {
+          return prev;
+        }
+        return {
+          ...embedded,
+          usdtBalance: bal.balance,
+        };
+      });
+    };
+
+    void hydratePrivyUser();
+    return () => {
+      active = false;
+    };
+  }, [privyReady, privyAuthenticated, privyUser]);
+
+  // Restore 24h persistent Supabase Auth session (Google OAuth redirect or OTP fallback)
   useEffect(() => {
     let active = true;
-    restoreSupabaseSession().then((sbUser) => {
-      if (!active || !sbUser) return;
-      setWallet((prev) => {
-        if (prev.connected && prev.email === sbUser.email) return prev;
-        if (prev.connected && sbUser.email) {
-          return {
-            ...prev,
-            email: sbUser.email,
-            displayName: sbUser.displayName ?? prev.displayName,
-            authMethod: sbUser.authMethod ?? prev.authMethod,
-          };
-        }
-        return createPrivyEmbeddedWallet({
-          method: sbUser.authMethod ?? 'email',
-          email: sbUser.email ?? 'trader@territoryx.app',
-          displayName: sbUser.displayName,
-          initialUsdt: 2500,
-        });
+    restoreSupabaseSession().then(async (sbUser) => {
+      if (!active || !sbUser || !sbUser.email) return;
+      const existing = loadPersistentWalletSession();
+      if (existing.connected && existing.email === sbUser.email && existing.address) {
+        return;
+      }
+      const created = await createPrivyEmbeddedWalletAsync({
+        method: sbUser.authMethod ?? 'email',
+        email: sbUser.email,
+        displayName: sbUser.displayName,
+      });
+      const bal = await fetchSolanaMainnetUsdtBalance(created.address);
+      if (!active) return;
+      setWallet({
+        ...created,
+        usdtBalance: bal.balance,
       });
     });
     return () => {
@@ -347,41 +402,45 @@ export default function App() {
     };
   }, []);
 
-  // Seed 15 Genesis Empires in Supabase (with creator_wallet = ADMIN_PHANTOM_WALLET) & sync rewards
+  // Load real coins and trade history from Supabase if configured
   useEffect(() => {
     let active = true;
-    const syncEmpires = async () => {
-      await seedGenesisEmpiresInSupabase(plots);
-      const remoteEmpires = await fetchEmpiresFromSupabase();
-      if (!active || !remoteEmpires || remoteEmpires.length === 0) return;
-      const remoteMap = new Map(remoteEmpires.map((r) => [r.id, r]));
-      setPlots((prev) =>
-        prev.map((p) => {
-          if (!p.claimed) return p;
-          const remote = remoteMap.get(p.empireId || p.id);
-          if (!remote) return p;
-          return {
-            ...p,
-            creatorWallet: p.isGenesis
-              ? ADMIN_PHANTOM_WALLET
-              : remote.creator_wallet || p.creatorWallet || p.ownerWallet,
-            creatorRewardsEarned: Math.max(
-              p.creatorRewardsEarned ?? 0,
-              remote.creator_rewards_earned ?? 0
-            ),
-          };
-        })
-      );
+    const syncFromSupabase = async () => {
+      const remoteCoins = await fetchEmpiresFromSupabase();
+      if (!active || !remoteCoins) return;
+      if (remoteCoins.length > 0) {
+        setPlots((prev) => {
+          const localMap = new Map(prev.map((p) => [p.empireId || p.id, p]));
+          const merged = remoteCoins.map((rc) => {
+            const loc = localMap.get(rc.id);
+            return loc && loc.priceHistory.length > rc.priceHistory.length
+              ? {
+                  ...rc,
+                  priceHistory: loc.priceHistory,
+                }
+              : rc;
+          });
+          return merged;
+        });
+
+        const txData = await fetchTradeActivitiesFromSupabase(remoteCoins);
+        if (active && txData) {
+          if (txData.activities.length > 0) {
+            setActivities(txData.activities);
+          }
+          if (txData.rewards.length > 0) {
+            setCreatorRewardLedger(txData.rewards);
+          }
+        }
+      }
     };
-    void syncEmpires();
+    void syncFromSupabase();
     return () => {
       active = false;
     };
-    // Run once on initial mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist arena state
+  // Persist local state
   useEffect(() => {
     try {
       const payload: PersistedState = {
@@ -389,7 +448,6 @@ export default function App() {
         activities,
         adminLedger,
         creatorRewardLedger,
-        totalMintFeesUsdt,
         totalTxTaxesUsdt,
         withdrawnUsdt,
         phantomPayouts,
@@ -406,7 +464,6 @@ export default function App() {
     activities,
     adminLedger,
     creatorRewardLedger,
-    totalMintFeesUsdt,
     totalTxTaxesUsdt,
     withdrawnUsdt,
     phantomPayouts,
@@ -420,7 +477,7 @@ export default function App() {
     [wallet.connected, wallet.email, wallet.address]
   );
 
-  // Strictly block non-admin users from accessing Admin Vault route, modal, or URL
+  // Strict Admin-Only Route & State Guard
   const handleSelectTab = useCallback(
     (tab: ActiveTab) => {
       if (tab === 'admin' && !isAdmin) {
@@ -475,484 +532,284 @@ export default function App() {
     };
   }, [isAdmin]);
 
-  // Credit all 2% Admin Shares into Admin's main Wallet -> Empires Held view
-  const effectiveHoldings = useMemo(() => {
-    if (!isAdmin) return holdings;
-    const merged: Record<string, UserHolding> = { ...holdings };
-    const seen = new Set<string>();
-    for (const p of plots) {
-      if (!p.claimed || p.adminFreeShares <= 0) continue;
-      const key = p.empireId || p.id;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const existing = merged[key];
-      merged[key] = {
-        plotId: existing?.plotId ?? p.id,
-        shares: (existing?.shares ?? 0) + p.adminFreeShares,
-        avgEntryPrice: existing?.avgEntryPrice ?? BASE_FLOOR_PRICE_USDT,
-        totalInvestedUsdt: existing?.totalInvestedUsdt ?? 0,
-        adminShares: p.adminFreeShares,
-      };
+  const handleSelectPlot = (plot: Plot, initialTab: 'buy' | 'sell' = 'buy') => {
+    if (!plot.claimed) return;
+    setTradeInitialTab(initialTab);
+    setSelectedPlotId(plot.id);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-    return merged;
-  }, [isAdmin, holdings, plots]);
+  };
 
-  const triggerRaid = useCallback(() => {
-    setPlots((prevPlots) => {
-      const uniqueEmpires = new Map<string, Plot>();
-      for (const p of prevPlots) {
-        if (p.claimed && p.poolConfigured !== false) {
-          const key = p.empireId || p.id;
-          if (!uniqueEmpires.has(key)) uniqueEmpires.set(key, p);
+  // Instant 1-Step Creation (1B Fixed Supply, $0 Fee, Optional Initial Buy, 10x10 Field Plot)
+  const handleCreateCoin = (params: {
+    name: string;
+    ticker: string;
+    color: string;
+    logoUrl?: string;
+    initialBuyUsdt: number;
+    targetPlot?: { coord: string; row: number; col: number } | null;
+  }): { ok: boolean; error?: string } => {
+    if (!wallet.connected || !wallet.address) {
+      return { ok: false, error: 'Log in with Google or Email first.' };
+    }
+
+    const initialBuy = Math.max(0, Number(params.initialBuyUsdt) || 0);
+    if (initialBuy > 0 && initialBuy > wallet.usdtBalance) {
+      return { ok: false, error: 'Insufficient SPL-USDT balance for initial buy.' };
+    }
+
+    const usedCoords = new Set(plots.filter((p) => p.claimed).map((p) => p.coord));
+    let assignedPlot = params.targetPlot ?? null;
+    if (!assignedPlot || usedCoords.has(assignedPlot.coord)) {
+      for (let i = 0; i < 100; i++) {
+        const r = Math.floor(i / 10);
+        const c = i % 10;
+        const coord = `${FIELD_ROW_LABELS[r]}${c + 1}`;
+        if (!usedCoords.has(coord)) {
+          assignedPlot = { coord, row: r, col: c };
+          break;
         }
       }
-      const ranked = Array.from(uniqueEmpires.values()).sort(
-        (a, b) => b.volume24hUsdt - a.volume24hUsdt
+    }
+    const finalCoord = assignedPlot?.coord || `$${params.ticker}`;
+    const finalRow = assignedPlot?.row ?? 0;
+    const finalCol = assignedPlot?.col ?? 0;
+
+    const now = Date.now();
+    const coinId = `coin-${params.ticker.toLowerCase()}-${now}`;
+    const creatorAddress = wallet.address;
+    const slope = getEffectiveSlope(BASE_FLOOR_PRICE_USDT, BONDING_CURVE_CAP_SHARES);
+
+    let initialPrice = BASE_FLOOR_PRICE_USDT;
+    let initialCurveShares = 0;
+    let initialLiquidity = 0;
+    let initialCreatorReward = 0;
+    let initialAdminFee = 0;
+    let creatorTokensBought = 0;
+
+    if (initialBuy > 0) {
+      const quote = calculateBuyQuote(
+        initialBuy,
+        0,
+        false,
+        BONDING_CURVE_CAP_SHARES,
+        BASE_FLOOR_PRICE_USDT,
+        slope
       );
-      if (ranked.length < 2) return prevPlots;
+      initialPrice = quote.newPrice;
+      initialCurveShares = quote.newCurveShares;
+      initialLiquidity = Number(quote.netCurveUsdt.toFixed(4));
+      initialCreatorReward = quote.creatorRewardUsdt;
+      initialAdminFee = quote.adminTaxUsdt;
+      creatorTokensBought = quote.sharesReceived;
 
-      const winner = ranked[0];
-      const loser = ranked[1];
+      // Deduct initial buy USDT and credit self-creator 0.3% reward
+      setWallet((prev) => ({
+        ...prev,
+        usdtBalance: Number(
+          Math.max(0, prev.usdtBalance - initialBuy + initialCreatorReward).toFixed(4)
+        ),
+      }));
+    }
 
-      const winnerSupply = winner.totalSupply || TOTAL_PLOT_SUPPLY;
-      const winnerPoolShares = Math.round(((winner.poolSharePct ?? 98) / 100) * winnerSupply);
-      const winnerFloor =
-        winner.initialPriceUsdt && winner.initialPriceUsdt > 0
-          ? winner.initialPriceUsdt
-          : BASE_FLOOR_PRICE_USDT;
-      const winnerSlope = getEffectiveSlope(winnerFloor, winnerPoolShares);
+    const initialHistory = [
+      {
+        timestamp: now - 1000,
+        price: BASE_FLOOR_PRICE_USDT,
+        label: 'Launch',
+        open: BASE_FLOOR_PRICE_USDT,
+        high: initialPrice,
+        low: BASE_FLOOR_PRICE_USDT,
+        close: initialPrice,
+        volumeUsdt: initialBuy,
+        tradeSide: 'mint' as const,
+      },
+      ...(initialBuy > 0
+        ? [
+            {
+              timestamp: now,
+              price: initialPrice,
+              label: getTimeLabel(),
+              open: BASE_FLOOR_PRICE_USDT,
+              high: initialPrice,
+              low: BASE_FLOOR_PRICE_USDT,
+              close: initialPrice,
+              volumeUsdt: initialBuy,
+              tradeSide: 'buy' as const,
+            },
+          ]
+        : []),
+    ];
 
-      const loserFloor =
-        loser.initialPriceUsdt && loser.initialPriceUsdt > 0
-          ? loser.initialPriceUsdt
-          : BASE_FLOOR_PRICE_USDT;
+    const newCoin: Plot = {
+      id: coinId,
+      coord: finalCoord,
+      row: finalRow,
+      col: finalCol,
+      claimed: true,
+      isGenesis: false,
+      empireId: coinId,
+      empireName: params.name,
+      ticker: params.ticker,
+      color: params.color,
+      logoUrl: params.logoUrl,
+      ownerWallet: creatorAddress,
+      creatorWallet: creatorAddress,
+      creatorRewardsEarned: Number(initialCreatorReward.toFixed(6)),
+      totalSupply: TOTAL_PLOT_SUPPLY,
+      adminFreeShares: 0,
+      circulatingCurveShares: initialCurveShares,
+      currentPrice: initialPrice,
+      liquidityPoolUsdt: initialLiquidity,
+      volume24hUsdt: initialBuy,
+      priceHistory: initialHistory,
+      capturedCount: 1,
+      poolConfigured: true,
+      poolSharePct: 100,
+      creatorKeptPct: 0,
+      initialPriceUsdt: BASE_FLOOR_PRICE_USDT,
+      createdAt: now,
+      lastTradedAt: now,
+      lastTradeSide: initialBuy > 0 ? 'buy' : undefined,
+    };
 
-      const absorbedUsdt = Math.max(5, loser.liquidityPoolUsdt * RAID_ABSORB_PCT);
-      const { newCurveShares, newPrice } = absorbLiquidityIntoCurve(
-        absorbedUsdt,
-        winner.circulatingCurveShares,
-        winnerFloor,
-        winnerSlope
-      );
+    setPlots((prev) => [newCoin, ...prev]);
+    void upsertEmpireInSupabase(newCoin);
 
-      const newWinnerLiquidity = Number((winner.liquidityPoolUsdt + absorbedUsdt).toFixed(2));
-      const newLoserLiquidity = Number(
-        Math.max(0, loser.liquidityPoolUsdt - absorbedUsdt).toFixed(2)
-      );
-      const loserDippedPrice = Math.max(
-        loserFloor,
-        Number((loser.currentPrice * 0.94).toFixed(6))
-      );
-
-      const now = Date.now();
-      const winnerOpen = winner.currentPrice;
-      const winnerClose = Number(newPrice.toFixed(6));
-      const winnerPad = Math.max(1e-6, winnerFloor * 0.02);
-      const updatedWinnerHistory = [
-        ...winner.priceHistory.slice(-47),
-        {
-          timestamp: now,
-          price: winnerClose,
-          label: getTimeLabel(),
-          open: winnerOpen,
-          high: Number((Math.max(winnerOpen, winnerClose) + winnerPad).toFixed(6)),
-          low: Number(Math.max(winnerFloor, Math.min(winnerOpen, winnerClose) - winnerPad * 0.5).toFixed(6)),
-          close: winnerClose,
-          volumeUsdt: Number(absorbedUsdt.toFixed(2)),
-          tradeSide: 'raid' as const,
+    if (initialBuy > 0 && creatorTokensBought > 0) {
+      setHoldings((prev) => ({
+        ...prev,
+        [coinId]: {
+          plotId: coinId,
+          shares: creatorTokensBought,
+          avgEntryPrice: initialPrice,
+          totalInvestedUsdt: initialBuy,
         },
-      ];
-      const loserOpen = loser.currentPrice;
-      const loserPad = Math.max(1e-6, loserFloor * 0.02);
-      const updatedLoserHistory = [
-        ...loser.priceHistory.slice(-47),
-        {
-          timestamp: now,
-          price: loserDippedPrice,
-          label: getTimeLabel(),
-          open: loserOpen,
-          high: Number((Math.max(loserOpen, loserDippedPrice) + loserPad * 0.5).toFixed(6)),
-          low: Number(Math.max(loserFloor, Math.min(loserOpen, loserDippedPrice) - loserPad).toFixed(6)),
-          close: loserDippedPrice,
-          volumeUsdt: Number(absorbedUsdt.toFixed(2)),
-          tradeSide: 'raid' as const,
-        },
-      ];
+      }));
 
-      const nextPlots = prevPlots.map((p) => {
-        if (p.empireId === winner.empireId) {
-          return {
-            ...p,
-            circulatingCurveShares: newCurveShares,
-            currentPrice: newPrice,
-            liquidityPoolUsdt: newWinnerLiquidity,
-            volume24hUsdt: Number((p.volume24hUsdt + absorbedUsdt).toFixed(2)),
-            priceHistory: updatedWinnerHistory,
-            capturedCount: p.capturedCount + 1,
-            lastRaidAt: now,
-          };
-        }
-        if (p.empireId === loser.empireId) {
-          return {
-            ...p,
-            currentPrice: loserDippedPrice,
-            liquidityPoolUsdt: newLoserLiquidity,
-            priceHistory: updatedLoserHistory,
-            lastRaidAt: now,
-          };
-        }
-        return p;
+      const splitTx = computeAtomicSplitPreview({
+        creatorWallet: creatorAddress,
+        adminWallet,
+        totalUsdt: initialBuy,
       });
 
-      const outcome: RaidOutcome = {
-        id: `raid-${now}`,
-        timestamp: now,
-        winnerId: winner.id,
-        winnerName: winner.empireName,
-        winnerCoord: winner.coord,
-        winnerColor: winner.color,
-        loserId: loser.id,
-        loserName: loser.empireName,
-        loserCoord: loser.coord,
-        absorbedUsdt,
-        winnerNewPrice: newPrice,
-        flippedCoord: loser.coord,
-      };
+      setTotalTxTaxesUsdt((prev) => Number((prev + initialAdminFee).toFixed(4)));
+      setGlobalVolumeUsdt((prev) => Number((prev + initialBuy).toFixed(2)));
 
-      setLastRaid(outcome);
-      setRecentlyFlippedIds([winner.id, loser.id]);
-      setTimeout(() => setRecentlyFlippedIds([]), 4000);
+      setAdminLedger((prev) => [
+        {
+          id: `led-init-${now}`,
+          source: 'TX_TAX',
+          timestamp: now,
+          usdtAmount: initialAdminFee,
+          plotCoord: finalCoord,
+          empireName: params.name,
+          fromWallet: creatorAddress,
+          routedTo: adminWallet,
+          txSignature: splitTx.txSignature,
+        },
+        ...prev,
+      ]);
+
+      const rewardEntry: CreatorRewardEntry = {
+        id: `cr-init-${now}`,
+        timestamp: now,
+        empireId: coinId,
+        empireName: params.name,
+        ticker: params.ticker,
+        coord: finalCoord,
+        tradeType: 'BUY',
+        tradeUsdtAmount: initialBuy,
+        rewardUsdt: initialCreatorReward,
+        adminFeeUsdt: initialAdminFee,
+        poolUsdt: initialLiquidity,
+        creatorWallet: creatorAddress,
+        traderWallet: creatorAddress,
+        txSignature: splitTx.txSignature,
+        onChainSubmitted: splitTx.onChainSubmitted,
+      };
+      setCreatorRewardLedger((prev) => [rewardEntry, ...prev.slice(0, 99)]);
 
       setActivities((prev) => [
         {
-          id: `act-raid-${now}`,
-          type: 'RAID',
+          id: `act-init-buy-${now}`,
+          type: 'BUY',
           timestamp: now,
-          empireId: winner.empireId || winner.id,
-          coord: loser.coord,
-          empireName: winner.empireName,
-          ticker: winner.ticker,
-          color: winner.color,
-          usdtAmount: absorbedUsdt,
-          actorWallet: winner.ownerWallet,
-          txSignature: generateSolanaTxSignature(),
-          summary: `⚔️ ${winner.empireName} raided ${loser.empireName} & stole ${formatUsdt(
-            absorbedUsdt
-          )} (10% pool)`,
+          empireId: coinId,
+          coord: finalCoord,
+          empireName: params.name,
+          ticker: params.ticker,
+          color: params.color,
+          usdtAmount: initialBuy,
+          sharesAmount: creatorTokensBought,
+          adminFeeUsdt: initialAdminFee,
+          creatorRewardUsdt: initialCreatorReward,
+          poolUsdt: initialLiquidity,
+          creatorWallet: creatorAddress,
+          actorWallet: creatorAddress,
+          txSignature: splitTx.txSignature,
+          summary: `${shortenAddress(creatorAddress)} launched & bought ${formatShares(
+            creatorTokensBought
+          )} $${params.ticker} for ${formatUsdt(initialBuy)}`,
         },
         ...prev.slice(0, 59),
       ]);
 
-      return nextPlots;
-    });
-
-    setRaidCountdownSec(RAID_INTERVAL_SECONDS);
-  }, []);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setRaidCountdownSec((prev) => {
-        if (prev <= 1) {
-          triggerRaid();
-          return RAID_INTERVAL_SECONDS;
-        }
-        return prev - 1;
+      void executeAtomicUsdtSplitTransfer({
+        payerSecretKeyBase58: wallet.embeddedSecretKey,
+        creatorWallet: creatorAddress,
+        adminWallet,
+        totalUsdt: initialBuy,
+        isBuy: true,
+      }).then((signedRes) => {
+        const signedEntry: CreatorRewardEntry = {
+          ...rewardEntry,
+          txSignature: signedRes.txSignature,
+          onChainSubmitted: signedRes.onChainSubmitted,
+        };
+        void recordCreatorRewardInSupabase(
+          signedEntry,
+          initialCreatorReward,
+          initialLiquidity,
+          initialPrice,
+          creatorTokensBought,
+          initialCurveShares,
+          initialBuy
+        );
       });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [triggerRaid]);
 
-  const handleSelectPlot = (plot: Plot, initialTab: 'buy' | 'sell' = 'buy') => {
-    if (!plot.claimed) {
-      setMintTargetPlotId(plot.id);
-    } else if (plot.poolConfigured === false) {
-      if (wallet.address && plot.ownerWallet === wallet.address) {
-        setCreatePoolPlotId(plot.id);
-      }
+      spawnArcadePopup(
+        `+${formatShares(creatorTokensBought)} $${params.ticker}`,
+        `Launched · -${formatUsdt(initialBuy)} USDT`,
+        'buy'
+      );
     } else {
-      setTradeInitialTab(initialTab);
-      setSelectedPlotId(plot.id);
-      if (typeof window !== 'undefined') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-    }
-  };
+      setActivities((prev) => [
+        {
+          id: `act-launch-${now}`,
+          type: 'MINT',
+          timestamp: now,
+          empireId: coinId,
+          coord: finalCoord,
+          empireName: params.name,
+          ticker: params.ticker,
+          color: params.color,
+          usdtAmount: 0,
+          creatorWallet: creatorAddress,
+          actorWallet: creatorAddress,
+          summary: `${shortenAddress(creatorAddress)} launched ${params.name} ($${params.ticker}) on ${finalCoord}`,
+        },
+        ...prev.slice(0, 59),
+      ]);
 
-  const handleOpenMintPicker = () => {
-    const firstUnclaimed = plots.find((p) => !p.claimed);
-    if (firstUnclaimed) {
-      setActiveTab('map');
-      setMintTargetPlotId(firstUnclaimed.id);
-    }
-  };
-
-  const handleMintPlot = (
-    plotId: string,
-    name: string,
-    ticker: string,
-    color: string,
-    logoUrl?: string,
-    customTotalSupply?: number
-  ): boolean => {
-    if (!wallet.connected || !wallet.address || wallet.usdtBalance < MINT_FEE_USDT) {
-      return false;
+      spawnArcadePopup(`$${params.ticker} LIVE`, `Plot ${finalCoord} · 1B Supply`, 'mint');
     }
 
-    const target = plots.find((p) => p.id === plotId);
-    if (!target || target.claimed) return false;
-
-    const supply =
-      customTotalSupply && customTotalSupply >= 10_000
-        ? Math.min(1_000_000_000, Math.floor(customTotalSupply))
-        : TOTAL_PLOT_SUPPLY;
-    const adminShares = Math.round(supply * ADMIN_INITIAL_SHARE_PCT);
-    const creatorTotalShares = Math.max(0, supply - adminShares);
-    const now = Date.now();
-    const initialHistory = [
-      {
-        timestamp: now - 1800_000,
-        price: BASE_FLOOR_PRICE_USDT,
-        label: 'Mint',
-        open: BASE_FLOOR_PRICE_USDT,
-        high: BASE_FLOOR_PRICE_USDT,
-        low: BASE_FLOOR_PRICE_USDT,
-        close: BASE_FLOOR_PRICE_USDT,
-        volumeUsdt: MINT_FEE_USDT,
-        tradeSide: 'mint' as const,
-      },
-      {
-        timestamp: now,
-        price: BASE_FLOOR_PRICE_USDT,
-        label: getTimeLabel(),
-        open: BASE_FLOOR_PRICE_USDT,
-        high: BASE_FLOOR_PRICE_USDT,
-        low: BASE_FLOOR_PRICE_USDT,
-        close: BASE_FLOOR_PRICE_USDT,
-        volumeUsdt: 0,
-      },
-    ];
-
-    setWallet((prev) => ({
-      ...prev,
-      usdtBalance: Number((prev.usdtBalance - MINT_FEE_USDT).toFixed(2)),
-    }));
-
-    const mintedPlotObj: Plot = {
-      ...target,
-      claimed: true,
-      isGenesis: false,
-      empireId: target.id,
-      empireName: name,
-      ticker,
-      color,
-      logoUrl,
-      ownerWallet: wallet.address!,
-      creatorWallet: wallet.address!,
-      creatorRewardsEarned: 0,
-      totalSupply: supply,
-      adminFreeShares: adminShares,
-      circulatingCurveShares: 0,
-      currentPrice: BASE_FLOOR_PRICE_USDT,
-      liquidityPoolUsdt: 0,
-      volume24hUsdt: MINT_FEE_USDT,
-      priceHistory: initialHistory,
-      capturedCount: 1,
-      poolConfigured: false,
-      poolSharePct: 0,
-      creatorKeptPct: 98,
-    };
-
-    setPlots((prev) => prev.map((p) => (p.id === plotId ? mintedPlotObj : p)));
-    void upsertEmpireInSupabase(mintedPlotObj);
-
-    // Deposit all 98% Creator Shares directly into Creator's In-Built Wallet
-    setHoldings((prev) => ({
-      ...prev,
-      [plotId]: {
-        plotId,
-        shares: creatorTotalShares,
-        avgEntryPrice: BASE_FLOOR_PRICE_USDT,
-        totalInvestedUsdt: 0,
-      },
-    }));
-
-    setTotalMintFeesUsdt((prev) => Number((prev + MINT_FEE_USDT).toFixed(2)));
-    setGlobalVolumeUsdt((prev) => Number((prev + MINT_FEE_USDT).toFixed(2)));
-
-    setAdminLedger((prev) => [
-      {
-        id: `led-mint-${now}`,
-        source: 'MINT_FEE',
-        timestamp: now,
-        usdtAmount: MINT_FEE_USDT,
-        plotCoord: target.coord,
-        empireName: name,
-        fromWallet: wallet.address!,
-        routedTo: adminWallet,
-      },
-      ...prev,
-    ]);
-
-    setActivities((prev) => [
-      {
-        id: `act-mint-${now}`,
-        type: 'MINT',
-        timestamp: now,
-        empireId: plotId,
-        coord: target.coord,
-        empireName: name,
-        ticker,
-        color,
-        usdtAmount: MINT_FEE_USDT,
-        sharesAmount: creatorTotalShares,
-        creatorWallet: wallet.address!,
-        actorWallet: wallet.address!,
-        txSignature: generateSolanaTxSignature(),
-        summary: `${shortenAddress(wallet.address)} minted ${name} ($${ticker}) — 98% shares deposited to wallet`,
-      },
-      ...prev.slice(0, 59),
-    ]);
-
-    spawnArcadePopup(`+${formatShares(creatorTotalShares)} $${ticker}`, 'Deposited to Wallet (Unlisted)', 'mint');
-
-    return true;
-  };
-
-  // Step 2: Deposit USDT & Launch Pool from Creator's In-Built Wallet -> LIVE on Arena Feed
-  const handleLaunchLiquidityPool = (
-    plotId: string,
-    poolSharePct: number,
-    initialUsdt: number
-  ): { ok: boolean; error?: string } => {
-    if (!wallet.connected || !wallet.address) {
-      return { ok: false, error: 'Connect your wallet first.' };
-    }
-    const plot = plots.find((p) => p.id === plotId);
-    if (!plot || !plot.claimed) {
-      return { ok: false, error: 'Empire not found.' };
-    }
-    if (plot.poolConfigured !== false) {
-      return { ok: false, error: 'Liquidity pool is already live.' };
-    }
-    if (!Number.isFinite(initialUsdt) || initialUsdt <= 0) {
-      return { ok: false, error: 'Enter a valid Initial USDT Liquidity amount.' };
-    }
-    if (initialUsdt > wallet.usdtBalance) {
-      return { ok: false, error: 'Insufficient USDT balance in your In-Built Wallet.' };
-    }
-
-    const plotSupply = plot.totalSupply || TOTAL_PLOT_SUPPLY;
-    const maxCreatorPct = Math.round((1 - ADMIN_INITIAL_SHARE_PCT) * 100); // 98%
-    const clampedPoolPct = Math.max(10, Math.min(maxCreatorPct, poolSharePct));
-    const creatorKeptPct = maxCreatorPct - clampedPoolPct;
-
-    const poolShares = Math.round((clampedPoolPct / 100) * plotSupply);
-    const creatorKeptShares = Math.max(
-      0,
-      plotSupply - plot.adminFreeShares - poolShares
-    );
-
-    if (poolShares <= 0) {
-      return { ok: false, error: 'Pool shares must be greater than zero.' };
-    }
-
-    const startingPrice = Number((initialUsdt / poolShares).toFixed(8));
-    const now = Date.now();
-    const launchPad = Math.max(1e-7, startingPrice * 0.02);
-
-    const launchHistory = [
-      {
-        timestamp: now - 60_000,
-        price: startingPrice,
-        label: 'Mint',
-        open: startingPrice,
-        high: Number((startingPrice + launchPad).toFixed(6)),
-        low: startingPrice,
-        close: startingPrice,
-        volumeUsdt: Number(initialUsdt.toFixed(2)),
-        tradeSide: 'mint' as const,
-      },
-      {
-        timestamp: now,
-        price: startingPrice,
-        label: getTimeLabel(),
-        open: startingPrice,
-        high: Number((startingPrice + launchPad).toFixed(6)),
-        low: startingPrice,
-        close: startingPrice,
-        volumeUsdt: Number(initialUsdt.toFixed(2)),
-        tradeSide: 'buy' as const,
-      },
-    ];
-
-    setWallet((prev) => ({
-      ...prev,
-      usdtBalance: Number((prev.usdtBalance - initialUsdt).toFixed(2)),
-    }));
-
-    const updatedPoolPlot: Plot = {
-      ...plot,
-      poolConfigured: true,
-      poolSharePct: clampedPoolPct,
-      creatorKeptPct,
-      liquidityPoolUsdt: Number(initialUsdt.toFixed(2)),
-      currentPrice: startingPrice,
-      initialPriceUsdt: startingPrice,
-      volume24hUsdt: Number((plot.volume24hUsdt + initialUsdt).toFixed(2)),
-      priceHistory: launchHistory,
-      lastTradedAt: now,
-      lastTradeSide: 'buy',
-    };
-
-    setPlots((prev) =>
-      prev.map((p) => (p.empireId === plot.empireId ? updatedPoolPlot : p))
-    );
-    void upsertEmpireInSupabase(updatedPoolPlot);
-
-    const key = plot.empireId || plot.id;
-    setHoldings((prev) => ({
-      ...prev,
-      [key]: {
-        plotId: plot.id,
-        shares: creatorKeptShares,
-        avgEntryPrice: startingPrice,
-        totalInvestedUsdt: 0,
-      },
-    }));
-
-    setGlobalVolumeUsdt((prev) => Number((prev + initialUsdt).toFixed(2)));
-
-    setActivities((prev) => [
-      {
-        id: `act-pool-${now}`,
-        type: 'POOL',
-        timestamp: now,
-        empireId: key,
-        coord: plot.coord,
-        empireName: plot.empireName,
-        ticker: plot.ticker,
-        color: plot.color,
-        usdtAmount: initialUsdt,
-        sharesAmount: poolShares,
-        actorWallet: wallet.address!,
-        txSignature: generateSolanaTxSignature(),
-        summary: `Launched ${clampedPoolPct}% Pool with ${formatUsdt(initialUsdt)} USDT on ${plot.empireName} ($${plot.ticker})`,
-      },
-      ...prev.slice(0, 59),
-    ]);
-
-    spawnArcadePopup(
-      `POOL LIVE · ${formatUsdt(initialUsdt)}`,
-      `${plot.empireName} ($${plot.ticker})`,
-      'pool'
-    );
-
-    setCreatePoolPlotId(null);
-    setIsProfileDrawerOpen(false);
+    setTargetFieldPlot(null);
     setActiveTab('map');
     setTradeInitialTab('buy');
-    setSelectedPlotId(plot.id);
-
+    setSelectedPlotId(coinId);
     return { ok: true };
   };
 
@@ -962,20 +819,18 @@ export default function App() {
     }
 
     const plot = plots.find((p) => p.id === plotId);
-    if (!plot || !plot.claimed || plot.poolConfigured === false) return;
+    if (!plot || !plot.claimed) return;
 
-    const plotSupply = plot.totalSupply || TOTAL_PLOT_SUPPLY;
-    const poolTotalShares = Math.round(((plot.poolSharePct ?? 98) / 100) * plotSupply);
-    const maxAvail = Math.max(0, poolTotalShares - plot.circulatingCurveShares);
+    const maxAvail = Math.max(0, BONDING_CURVE_CAP_SHARES - plot.circulatingCurveShares);
     const baseFloor =
       plot.initialPriceUsdt && plot.initialPriceUsdt > 0
         ? plot.initialPriceUsdt
         : BASE_FLOOR_PRICE_USDT;
-    const slope = getEffectiveSlope(baseFloor, poolTotalShares);
+    const slope = getEffectiveSlope(baseFloor, BONDING_CURVE_CAP_SHARES);
     const quote = calculateBuyQuote(
       grossUsdt,
       plot.circulatingCurveShares,
-      Boolean(referral.appliedReferrerCode),
+      false,
       maxAvail,
       baseFloor,
       slope
@@ -983,9 +838,8 @@ export default function App() {
 
     if (quote.sharesReceived <= 0) return;
 
-    const resolvedCreatorWallet = plot.isGenesis
-      ? ADMIN_PHANTOM_WALLET
-      : plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET;
+    const resolvedCreatorWallet =
+      plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET;
 
     const splitTx = computeAtomicSplitPreview({
       creatorWallet: resolvedCreatorWallet,
@@ -995,14 +849,14 @@ export default function App() {
 
     const now = Date.now();
     const buyKey = plot.empireId || plot.id;
-    const newLiquidity = Number((plot.liquidityPoolUsdt + quote.netCurveUsdt).toFixed(2));
+    const newLiquidity = Number((plot.liquidityPoolUsdt + quote.netCurveUsdt).toFixed(4));
     const newVolume = Number((plot.volume24hUsdt + grossUsdt).toFixed(2));
     const newCreatorRewardsTotal = Number(
       ((plot.creatorRewardsEarned ?? 0) + quote.creatorRewardUsdt).toFixed(6)
     );
     const buyOpen = plot.currentPrice;
-    const buyClose = Number(quote.newPrice.toFixed(6));
-    const wickPad = Math.max(1e-6, baseFloor * 0.02);
+    const buyClose = Number(quote.newPrice.toFixed(8));
+    const wickPad = Math.max(1e-8, baseFloor * 0.02);
     const newHistory = [
       ...plot.priceHistory.slice(-47),
       {
@@ -1010,8 +864,8 @@ export default function App() {
         price: buyClose,
         label: getTimeLabel(),
         open: buyOpen,
-        high: Number((Math.max(buyOpen, buyClose) + wickPad).toFixed(6)),
-        low: Number(Math.max(baseFloor, Math.min(buyOpen, buyClose) - wickPad * 0.5).toFixed(6)),
+        high: Number((Math.max(buyOpen, buyClose) + wickPad).toFixed(8)),
+        low: Number(Math.max(baseFloor, Math.min(buyOpen, buyClose) - wickPad * 0.5).toFixed(8)),
         close: buyClose,
         volumeUsdt: Number(grossUsdt.toFixed(2)),
         tradeSide: 'buy' as const,
@@ -1032,7 +886,7 @@ export default function App() {
 
     setPlots((prev) =>
       prev.map((p) =>
-        p.empireId === plot.empireId
+        (p.empireId || p.id) === buyKey
           ? {
               ...p,
               creatorWallet: resolvedCreatorWallet,
@@ -1132,7 +986,7 @@ export default function App() {
         onChainSubmitted: splitTx.onChainSubmitted,
         summary: `Bought ${formatShares(quote.sharesReceived)} $${plot.ticker} for ${formatUsdt(
           grossUsdt
-        )} on ${plot.coord}`,
+        )}`,
       },
       ...prev.slice(0, 59),
     ]);
@@ -1172,7 +1026,10 @@ export default function App() {
         signedEntry,
         newCreatorRewardsTotal,
         newLiquidity,
-        quote.newPrice
+        quote.newPrice,
+        quote.sharesReceived,
+        quote.newCurveShares,
+        newVolume
       );
     });
 
@@ -1185,46 +1042,32 @@ export default function App() {
 
   const handleSell = (plotId: string, sharesToSell: number) => {
     const plot = plots.find((p) => p.id === plotId);
-    if (
-      !plot ||
-      !plot.claimed ||
-      plot.poolConfigured === false ||
-      !wallet.connected ||
-      !wallet.address
-    ) {
+    if (!plot || !plot.claimed || !wallet.connected || !wallet.address) {
       return;
     }
 
     const holdingKey = plot.empireId || plot.id;
     const existing = holdings[holdingKey];
     const userOwnedShares = existing?.shares ?? 0;
-    const adminOwnedShares = isAdmin ? plot.adminFreeShares : 0;
-    const totalAvailableShares = userOwnedShares + adminOwnedShares;
-    if (sharesToSell <= 0 || sharesToSell > totalAvailableShares) return;
+    if (sharesToSell <= 0 || sharesToSell > userOwnedShares) return;
 
-    const sellFromUser = Math.min(userOwnedShares, sharesToSell);
-    const sellFromAdmin = Math.max(0, sharesToSell - sellFromUser);
-
-    const plotSupply = plot.totalSupply || TOTAL_PLOT_SUPPLY;
-    const poolTotalShares = Math.round(((plot.poolSharePct ?? 98) / 100) * plotSupply);
     const baseFloor =
       plot.initialPriceUsdt && plot.initialPriceUsdt > 0
         ? plot.initialPriceUsdt
         : BASE_FLOOR_PRICE_USDT;
-    const slope = getEffectiveSlope(baseFloor, poolTotalShares);
+    const slope = getEffectiveSlope(baseFloor, BONDING_CURVE_CAP_SHARES);
 
     const quote = calculateSellQuote(
       sharesToSell,
       plot.circulatingCurveShares,
       plot.liquidityPoolUsdt,
-      Boolean(referral.appliedReferrerCode),
+      false,
       baseFloor,
       slope
     );
 
-    const resolvedCreatorWallet = plot.isGenesis
-      ? ADMIN_PHANTOM_WALLET
-      : plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET;
+    const resolvedCreatorWallet =
+      plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET;
 
     const splitTx = computeAtomicSplitPreview({
       creatorWallet: resolvedCreatorWallet,
@@ -1234,15 +1077,15 @@ export default function App() {
 
     const now = Date.now();
     const newLiquidity = Number(
-      Math.max(0, plot.liquidityPoolUsdt - quote.grossPayoutUsdt).toFixed(2)
+      Math.max(0, plot.liquidityPoolUsdt - quote.grossPayoutUsdt).toFixed(4)
     );
     const newVolume = Number((plot.volume24hUsdt + quote.grossPayoutUsdt).toFixed(2));
     const newCreatorRewardsTotal = Number(
       ((plot.creatorRewardsEarned ?? 0) + quote.creatorRewardUsdt).toFixed(6)
     );
     const sellOpen = plot.currentPrice;
-    const sellClose = Number(quote.newPrice.toFixed(6));
-    const wickPad = Math.max(1e-6, baseFloor * 0.02);
+    const sellClose = Number(quote.newPrice.toFixed(8));
+    const wickPad = Math.max(1e-8, baseFloor * 0.02);
     const newHistory = [
       ...plot.priceHistory.slice(-47),
       {
@@ -1250,8 +1093,8 @@ export default function App() {
         price: sellClose,
         label: getTimeLabel(),
         open: sellOpen,
-        high: Number((Math.max(sellOpen, sellClose) + wickPad * 0.7).toFixed(6)),
-        low: Number(Math.max(baseFloor, Math.min(sellOpen, sellClose) - wickPad).toFixed(6)),
+        high: Number((Math.max(sellOpen, sellClose) + wickPad * 0.7).toFixed(8)),
+        low: Number(Math.max(baseFloor, Math.min(sellOpen, sellClose) - wickPad).toFixed(8)),
         close: sellClose,
         volumeUsdt: Number(quote.grossPayoutUsdt.toFixed(2)),
         tradeSide: 'sell' as const,
@@ -1270,12 +1113,11 @@ export default function App() {
 
     setPlots((prev) =>
       prev.map((p) =>
-        p.empireId === plot.empireId
+        (p.empireId || p.id) === holdingKey
           ? {
               ...p,
               creatorWallet: resolvedCreatorWallet,
               creatorRewardsEarned: newCreatorRewardsTotal,
-              adminFreeShares: Math.max(0, p.adminFreeShares - sellFromAdmin),
               circulatingCurveShares: quote.newCurveShares,
               currentPrice: quote.newPrice,
               liquidityPoolUsdt: newLiquidity,
@@ -1288,15 +1130,14 @@ export default function App() {
       )
     );
 
-    const sellKey = plot.empireId || plot.id;
-    setRecentTradeFlash({ empireKey: sellKey, side: 'sell', nonce: now });
+    setRecentTradeFlash({ empireKey: holdingKey, side: 'sell', nonce: now });
     setTimeout(() => {
       setRecentTradeFlash((curr) => (curr?.nonce === now ? null : curr));
     }, 900);
 
-    if (sellFromUser > 0 && existing) {
+    if (existing) {
       setHoldings((prev) => {
-        const remShares = Math.max(0, existing.shares - sellFromUser);
+        const remShares = Math.max(0, existing.shares - sharesToSell);
         const ratioLeft = existing.shares > 0 ? remShares / existing.shares : 0;
         return {
           ...prev,
@@ -1370,7 +1211,7 @@ export default function App() {
         onChainSubmitted: splitTx.onChainSubmitted,
         summary: `Sold ${formatShares(sharesToSell)} $${plot.ticker} for ${formatUsdt(
           quote.netPayoutUsdt
-        )} on ${plot.coord}`,
+        )}`,
       },
       ...prev.slice(0, 59),
     ]);
@@ -1410,7 +1251,10 @@ export default function App() {
         signedEntry,
         newCreatorRewardsTotal,
         newLiquidity,
-        quote.newPrice
+        quote.newPrice,
+        sharesToSell,
+        quote.newCurveShares,
+        newVolume
       );
     });
 
@@ -1424,6 +1268,9 @@ export default function App() {
   const handleDisconnectWallet = () => {
     clearWalletSession();
     void signOutSupabase();
+    void privyLogout();
+    setSelectedPlotId(null);
+    setActiveTab('map');
     setWallet({
       connected: false,
       provider: null,
@@ -1433,58 +1280,34 @@ export default function App() {
     });
   };
 
-  const handleDepositUsdt = (amount: number) => {
-    setWallet((prev) => ({
-      ...prev,
-      usdtBalance: Number((prev.usdtBalance + amount).toFixed(2)),
-    }));
-  };
-
   const handleWithdrawUsdt = (toAddress: string, amount: number) => {
-    if (!toAddress || toAddress.length < 16) {
+    if (!toAddress || toAddress.length < 32) {
       return { ok: false, error: 'Enter a valid destination Solana wallet address.' };
     }
     if (amount <= 0) {
       return { ok: false, error: 'Enter a valid USDT amount.' };
     }
     if (amount > wallet.usdtBalance) {
-      return { ok: false, error: 'Insufficient USDT balance.' };
+      return { ok: false, error: 'Insufficient SPL-USDT balance.' };
     }
     setWallet((prev) => ({
       ...prev,
-      usdtBalance: Number((prev.usdtBalance - amount).toFixed(2)),
+      usdtBalance: Number((prev.usdtBalance - amount).toFixed(4)),
     }));
     return { ok: true };
-  };
-
-  const handleSimulateReferredTrade = () => {
-    const tradeAmount = 200;
-    const commission = tradeAmount * REFERRAL_COMMISSION_PCT;
-    setReferral((prev) => ({
-      ...prev,
-      referredTradersCount: prev.referredTradersCount + 1,
-      referredVolumeUsdt: prev.referredVolumeUsdt + tradeAmount,
-      commissionEarnedUsdt: Number((prev.commissionEarnedUsdt + commission).toFixed(2)),
-    }));
-    if (wallet.connected) {
-      setWallet((prev) => ({
-        ...prev,
-        usdtBalance: Number((prev.usdtBalance + commission).toFixed(2)),
-      }));
-    }
   };
 
   const handleWithdrawAllToPhantom = () => {
     if (!isAdmin) return;
     const available = Math.max(
       0,
-      Number((totalMintFeesUsdt + totalTxTaxesUsdt - withdrawnUsdt).toFixed(2))
+      Number((totalTxTaxesUsdt - withdrawnUsdt).toFixed(4))
     );
     if (available <= 0) return;
 
     const now = Date.now();
     const txSignature = generateSolanaTxSignature();
-    setWithdrawnUsdt((prev) => Number((prev + available).toFixed(2)));
+    setWithdrawnUsdt((prev) => Number((prev + available).toFixed(4)));
     setPhantomPayouts((prev) => [
       {
         id: `ph-withdraw-${now}`,
@@ -1497,135 +1320,24 @@ export default function App() {
       ...prev,
     ]);
     spawnArcadePopup(
-      `+${formatUsdt(available)} PHANTOM`,
+      `+${formatUsdt(available, 4)} PHANTOM`,
       `Sent to ${shortenAddress(adminWallet)}`,
       'buy'
     );
   };
 
-  const handleSellAdminSharesToPhantom = (plotId: string) => {
-    if (!isAdmin) return;
-    const plot = plots.find((p) => p.id === plotId);
-    if (!plot || !plot.claimed || plot.adminFreeShares <= 0 || plot.liquidityPoolUsdt <= 0) {
-      return;
-    }
-
-    const sharesToSell = plot.adminFreeShares;
-    const plotSupply = plot.totalSupply || TOTAL_PLOT_SUPPLY;
-    const poolTotalShares = Math.round(((plot.poolSharePct ?? 98) / 100) * plotSupply);
-    const baseFloor =
-      plot.initialPriceUsdt && plot.initialPriceUsdt > 0
-        ? plot.initialPriceUsdt
-        : BASE_FLOOR_PRICE_USDT;
-    const slope = getEffectiveSlope(baseFloor, poolTotalShares);
-    const quote = calculateSellQuote(
-      sharesToSell,
-      plot.circulatingCurveShares,
-      plot.liquidityPoolUsdt,
-      false,
-      baseFloor,
-      slope
-    );
-    if (quote.grossPayoutUsdt <= 0) return;
-
-    const now = Date.now();
-    const txSignature = generateSolanaTxSignature();
-    const newLiquidity = Number(
-      Math.max(0, plot.liquidityPoolUsdt - quote.grossPayoutUsdt).toFixed(2)
-    );
-    const newVolume = Number((plot.volume24hUsdt + quote.grossPayoutUsdt).toFixed(2));
-    const wickPad = Math.max(1e-6, baseFloor * 0.02);
-    const newHistory = [
-      ...plot.priceHistory.slice(-47),
-      {
-        timestamp: now,
-        price: Number(quote.newPrice.toFixed(6)),
-        label: getTimeLabel(),
-        open: plot.currentPrice,
-        high: Number((Math.max(plot.currentPrice, quote.newPrice) + wickPad * 0.7).toFixed(6)),
-        low: Number(Math.max(baseFloor, Math.min(plot.currentPrice, quote.newPrice) - wickPad).toFixed(6)),
-        close: Number(quote.newPrice.toFixed(6)),
-        volumeUsdt: Number(quote.grossPayoutUsdt.toFixed(2)),
-        tradeSide: 'sell' as const,
-      },
-    ];
-
-    setPlots((prev) =>
-      prev.map((p) =>
-        p.empireId === plot.empireId
-          ? {
-              ...p,
-              adminFreeShares: 0,
-              circulatingCurveShares: quote.newCurveShares,
-              currentPrice: quote.newPrice,
-              liquidityPoolUsdt: newLiquidity,
-              volume24hUsdt: newVolume,
-              priceHistory: newHistory,
-              lastTradedAt: now,
-              lastTradeSide: 'sell',
-            }
-          : p
-      )
-    );
-
-    setGlobalVolumeUsdt((prev) => Number((prev + quote.grossPayoutUsdt).toFixed(2)));
-    setPhantomPayouts((prev) => [
-      {
-        id: `ph-sell-${now}`,
-        timestamp: now,
-        kind: 'SELL_SHARES',
-        usdtAmount: quote.grossPayoutUsdt,
-        sharesSold: sharesToSell,
-        empireName: plot.empireName,
-        ticker: plot.ticker,
-        toAddress: adminWallet,
-        txSignature,
-      },
-      ...prev,
-    ]);
-
-    setActivities((prev) => [
-      {
-        id: `act-admin-sell-${now}`,
-        type: 'SELL',
-        timestamp: now,
-        empireId: plot.empireId || plot.id,
-        coord: plot.coord,
-        empireName: plot.empireName,
-        ticker: plot.ticker,
-        color: plot.color,
-        usdtAmount: quote.grossPayoutUsdt,
-        sharesAmount: sharesToSell,
-        actorWallet: adminWallet,
-        txSignature,
-        summary: `Admin liquidated 2% $${plot.ticker} (${formatUsdt(quote.grossPayoutUsdt)}) → Phantom`,
-      },
-      ...prev.slice(0, 59),
-    ]);
-
-    spawnArcadePopup(
-      `+${formatUsdt(quote.grossPayoutUsdt)} PHANTOM`,
-      `Sold 2% $${plot.ticker}`,
-      'sell'
-    );
-  };
-
   const handleResetArena = () => {
     if (!isAdmin) return;
-    const freshGrid = createInitialGrid();
-    setPlots(freshGrid);
-    setActivities(createInitialActivities());
-    setAdminLedger(createInitialAdminLedger());
+    setPlots([]);
+    setActivities([]);
+    setAdminLedger([]);
     setCreatorRewardLedger([]);
-    setTotalMintFeesUsdt(0);
-    setTotalTxTaxesUsdt(2.13);
+    setTotalTxTaxesUsdt(0);
     setWithdrawnUsdt(0);
     setPhantomPayouts([]);
-    setGlobalVolumeUsdt(freshGrid.reduce((acc, p) => acc + p.volume24hUsdt, 0));
+    setGlobalVolumeUsdt(0);
     setHoldings({});
-    setLastRaid(null);
     setSelectedPlotId(null);
-    setRaidCountdownSec(RAID_INTERVAL_SECONDS);
   };
 
   const selectedPlot = useMemo(
@@ -1633,39 +1345,45 @@ export default function App() {
     [plots, selectedPlotId]
   );
 
-  const mintTargetPlot = useMemo(
-    () => plots.find((p) => p.id === mintTargetPlotId) ?? null,
-    [plots, mintTargetPlotId]
-  );
-
-  const createPoolTargetPlot = useMemo(
-    () => plots.find((p) => p.id === createPoolPlotId) ?? null,
-    [plots, createPoolPlotId]
-  );
-
-  const unclaimedPlots = useMemo(
-    () => plots.filter((p) => !p.claimed),
-    [plots]
-  );
-
   const rankedEmpires = useMemo(() => {
     const unique = new Map<string, Plot>();
     for (const p of plots) {
-      if (p.claimed && p.poolConfigured !== false) {
+      if (p.claimed) {
         const key = p.empireId || p.id;
         if (!unique.has(key)) unique.set(key, p);
       }
     }
-    return Array.from(unique.values()).sort((a, b) => b.volume24hUsdt - a.volume24hUsdt);
+    return Array.from(unique.values()).sort(
+      (a, b) =>
+        b.currentPrice * (b.totalSupply || TOTAL_PLOT_SUPPLY) -
+        a.currentPrice * (a.totalSupply || TOTAL_PLOT_SUPPLY)
+    );
   }, [plots]);
 
-  const isEmpireDetailOpen = Boolean(
-    selectedPlot && selectedPlot.claimed && selectedPlot.poolConfigured !== false
-  );
+  const isCoinDetailOpen = Boolean(selectedPlot && selectedPlot.claimed);
+
+  // Strict Auth Gate: Block arena access until authenticated via Privy Email OTP or Google
+  if (!wallet.connected) {
+    return (
+      <AuthGateScreen
+        onAuthenticatedViaSupabaseOtp={async (email) => {
+          const embedded = await createPrivyEmbeddedWalletAsync({
+            method: 'email',
+            email,
+            displayName: email.split('@')[0],
+          });
+          const bal = await fetchSolanaMainnetUsdtBalance(embedded.address);
+          setWallet({
+            ...embedded,
+            usdtBalance: bal.balance,
+          });
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#15161b] cyber-grid-bg text-slate-100">
-      {/* Global Arcade Floating Pop-up Feedback (+Shares / +$USDT) */}
       <div className="pointer-events-none fixed top-[74px] left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-1.5">
         <AnimatePresence>
           {arcadePopups.map((pop) => (
@@ -1680,9 +1398,7 @@ export default function App() {
                   ? 'bg-[#4ade80] border-emerald-100 text-[#15161b] shadow-[0_0_24px_rgba(74,222,128,0.5)]'
                   : pop.tone === 'sell'
                     ? 'bg-[#f87171] border-red-100 text-[#15161b] shadow-[0_0_24px_rgba(248,113,113,0.5)]'
-                    : pop.tone === 'pool'
-                      ? 'bg-[#facc15] border-yellow-100 text-[#15161b] shadow-[0_0_24px_rgba(250,204,21,0.5)]'
-                      : 'bg-[#4ade80] border-emerald-100 text-[#15161b] shadow-[0_0_24px_rgba(74,222,128,0.5)]'
+                    : 'bg-[#facc15] border-yellow-100 text-[#15161b] shadow-[0_0_24px_rgba(250,204,21,0.5)]'
               }`}
             >
               <span>{pop.text}</span>
@@ -1692,8 +1408,7 @@ export default function App() {
         </AnimatePresence>
       </div>
 
-      {isEmpireDetailOpen && selectedPlot ? (
-        /* Dedicated Full-Screen Scrollable Empire Detail Page */
+      {isCoinDetailOpen && selectedPlot ? (
         <TradePanel
           plot={selectedPlot}
           allEmpires={rankedEmpires}
@@ -1707,63 +1422,59 @@ export default function App() {
           }}
           onClose={() => setSelectedPlotId(null)}
           wallet={wallet}
-          holding={effectiveHoldings[selectedPlot.empireId || selectedPlot.id]}
+          holding={holdings[selectedPlot.empireId || selectedPlot.id]}
           adminWallet={adminWallet}
-          hasActiveReferrer={Boolean(referral.appliedReferrerCode)}
           onBuy={handleBuy}
           onSell={handleSell}
           onOpenWalletModal={() => setIsLoginModalOpen(true)}
-          onOpenProfileDrawer={() => {
-            setProfileInitialTab('held');
+          onOpenProfileDrawer={(initialAction = 'none') => {
+            setProfileInitialAction(initialAction);
             setIsProfileDrawerOpen(true);
           }}
         />
       ) : (
         <div className="pb-28">
           <Header
-            globalVolumeUsdt={globalVolumeUsdt}
             wallet={wallet}
             isAdmin={isAdmin}
+            onOpenHowItWorks={() => setIsHowItWorksOpen(true)}
             onOpenLoginModal={() => setIsLoginModalOpen(true)}
-            onOpenProfileDrawer={() => {
-              setProfileInitialTab('held');
+            onOpenProfileDrawer={(initialAction = 'none') => {
+              setProfileInitialAction(initialAction);
               setIsProfileDrawerOpen(true);
             }}
-            onOpenReferralModal={() => setIsReferralModalOpen(true)}
             onOpenAdminTreasury={() => {
               if (isAdmin) setIsAdminTreasuryModalOpen(true);
             }}
           />
 
-          <main className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-3.5 pb-4 flex flex-col gap-4">
+          <main className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-4 pb-6 flex flex-col gap-5">
             <LiveTicker events={activities} />
 
             {activeTab === 'map' && (
               <WarMap
                 plots={plots}
+                activities={activities}
                 selectedPlotId={selectedPlotId}
                 onSelectPlot={handleSelectPlot}
-                onOpenMintPicker={handleOpenMintPicker}
-                raidCountdownSec={raidCountdownSec}
-                onSimulateRaid={triggerRaid}
-                lastRaid={lastRaid}
-                recentlyFlippedIds={recentlyFlippedIds}
+                onOpenMintPicker={() => {
+                  setTargetFieldPlot(null);
+                  setIsCreateModalOpen(true);
+                }}
                 recentTradeFlash={recentTradeFlash}
                 wallet={wallet}
-                holdings={effectiveHoldings}
+                holdings={holdings}
               />
             )}
 
-            {activeTab === 'leaderboard' && (
-              <LeaderboardView
+            {activeTab === 'field' && (
+              <EmpireFieldGrid
                 plots={plots}
-                holdings={effectiveHoldings}
-                wallet={wallet}
-                onInspectPlot={(plot) => {
-                  setActiveTab('map');
-                  handleSelectPlot(plot, 'buy');
+                onOpenTradePage={(plot) => handleSelectPlot(plot, 'buy')}
+                onCreateOnPlot={(coord, row, col) => {
+                  setTargetFieldPlot({ coord, row, col });
+                  setIsCreateModalOpen(true);
                 }}
-                onOpenWalletModal={() => setIsLoginModalOpen(true)}
               />
             )}
 
@@ -1771,13 +1482,11 @@ export default function App() {
               <AdminVault
                 plots={plots}
                 adminWallet={adminWallet}
-                totalMintFeesUsdt={totalMintFeesUsdt}
                 totalTxTaxesUsdt={totalTxTaxesUsdt}
                 withdrawnUsdt={withdrawnUsdt}
                 ledger={adminLedger}
                 phantomPayouts={phantomPayouts}
                 onWithdrawAllToPhantom={handleWithdrawAllToPhantom}
-                onSellAdminSharesToPhantom={handleSellAdminSharesToPhantom}
                 onResetArena={handleResetArena}
               />
             )}
@@ -1785,40 +1494,48 @@ export default function App() {
 
           <BottomNavDock
             activeTab={activeTab}
-            onSelectTab={handleSelectTab}
-            onTriggerCreate={handleOpenMintPicker}
+            isWalletOpen={isProfileDrawerOpen}
+            onSelectTab={(tab) => {
+              setIsProfileDrawerOpen(false);
+              handleSelectTab(tab);
+            }}
+            onTriggerCreate={() => {
+              setTargetFieldPlot(null);
+              setIsCreateModalOpen(true);
+            }}
+            onTriggerWallet={() => {
+              setProfileInitialAction('none');
+              setIsProfileDrawerOpen(true);
+            }}
             isAdmin={isAdmin}
           />
         </div>
       )}
 
-      <MintModal
-        plot={mintTargetPlot}
-        plots={plots}
-        unclaimedPlots={unclaimedPlots}
-        onSelectPlotId={(id) => setMintTargetPlotId(id)}
-        onClose={() => setMintTargetPlotId(null)}
-        wallet={wallet}
-        adminWallet={adminWallet}
-        onMintPlot={handleMintPlot}
-        onOpenWalletCreatedEmpires={() => {
-          setMintTargetPlotId(null);
-          setProfileInitialTab('created');
-          setIsProfileDrawerOpen(true);
+      <HowItWorksModal
+        isOpen={isHowItWorksOpen}
+        onClose={() => setIsHowItWorksOpen(false)}
+        onStartNewCoin={() => {
+          setTargetFieldPlot(null);
+          setIsCreateModalOpen(true);
         }}
-        onOpenCreatePoolForPlot={(plotId) => {
-          setMintTargetPlotId(null);
-          setCreatePoolPlotId(plotId);
-        }}
-        onOpenWalletModal={() => setIsLoginModalOpen(true)}
       />
 
-      <CreatePoolModal
-        plot={createPoolTargetPlot}
+      <MintModal
+        isOpen={isCreateModalOpen}
+        onClose={() => {
+          setIsCreateModalOpen(false);
+          setTargetFieldPlot(null);
+        }}
         wallet={wallet}
         adminWallet={adminWallet}
-        onClose={() => setCreatePoolPlotId(null)}
-        onLaunchLiquidityPool={handleLaunchLiquidityPool}
+        targetPlot={targetFieldPlot}
+        onCreateCoin={handleCreateCoin}
+        onOpenWalletModal={() => setIsLoginModalOpen(true)}
+        onOpenDepositModal={() => {
+          setProfileInitialAction('deposit');
+          setIsProfileDrawerOpen(true);
+        }}
       />
 
       <WalletModal
@@ -1845,31 +1562,24 @@ export default function App() {
       <ProfileWalletDrawer
         isOpen={isProfileDrawerOpen}
         isAdmin={isAdmin}
-        initialTab={profileInitialTab}
-        onClose={() => setIsProfileDrawerOpen(false)}
+        initialTab="held"
+        initialAction={profileInitialAction}
+        onClose={() => {
+          setIsProfileDrawerOpen(false);
+          setProfileInitialAction('none');
+        }}
         wallet={wallet}
         plots={plots}
-        holdings={effectiveHoldings}
+        holdings={holdings}
         creatorRewardLedger={creatorRewardLedger}
         onDisconnect={handleDisconnectWallet}
-        onDepositUsdt={handleDepositUsdt}
+        onRefreshBalance={refreshWalletBalanceFromRpc}
         onWithdrawUsdt={handleWithdrawUsdt}
         onTradeEmpire={(plot, tab) => {
           setActiveTab('map');
           handleSelectPlot(plot, tab);
         }}
-        onOpenCreatePool={(plotId) => setCreatePoolPlotId(plotId)}
-        onOpenMintModal={handleOpenMintPicker}
-      />
-
-      <ReferralModal
-        isOpen={isReferralModalOpen}
-        onClose={() => setIsReferralModalOpen(false)}
-        referral={referral}
-        onApplyReferrerCode={(code) =>
-          setReferral((prev) => ({ ...prev, appliedReferrerCode: code }))
-        }
-        onSimulateReferredTrade={handleSimulateReferredTrade}
+        onOpenMintModal={() => setIsCreateModalOpen(true)}
       />
 
       {isAdmin && (
@@ -1879,7 +1589,6 @@ export default function App() {
           onClose={() => setIsAdminTreasuryModalOpen(false)}
           plots={plots}
           adminWallet={adminWallet}
-          totalMintFeesUsdt={totalMintFeesUsdt}
           totalTxTaxesUsdt={totalTxTaxesUsdt}
           withdrawnUsdt={withdrawnUsdt}
           onWithdrawAllToPhantom={handleWithdrawAllToPhantom}

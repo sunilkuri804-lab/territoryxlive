@@ -1,21 +1,23 @@
--- TerritoryX Supabase Persistence Schema
--- Stores permanent creator_wallet ownership and cumulative 0.5% SPL-USDT Creator Rewards.
+-- TerritoryX Pump.fun Production Persistence Schema
+-- Fixed 1,000,000,000 Supply | $0 Creation Fee | 0.3% Creator Reward + 0.7% Admin Fee
 
 CREATE TABLE IF NOT EXISTS public.empires (
   id TEXT PRIMARY KEY,
   coord TEXT NOT NULL,
   empire_name TEXT NOT NULL,
   ticker TEXT NOT NULL,
-  color TEXT NOT NULL DEFAULT '#10B981',
+  color TEXT NOT NULL DEFAULT '#4ade80',
   logo_url TEXT,
   creator_wallet TEXT NOT NULL,
   creator_rewards_earned NUMERIC(20, 6) NOT NULL DEFAULT 0,
-  total_supply BIGINT NOT NULL DEFAULT 1000000,
-  admin_free_shares BIGINT NOT NULL DEFAULT 20000,
-  pool_share_pct NUMERIC(5, 2) NOT NULL DEFAULT 98,
+  total_supply BIGINT NOT NULL DEFAULT 1000000000,
+  admin_free_shares BIGINT NOT NULL DEFAULT 0,
+  pool_share_pct NUMERIC(5, 2) NOT NULL DEFAULT 100,
   creator_kept_pct NUMERIC(5, 2) NOT NULL DEFAULT 0,
+  circulating_curve_shares NUMERIC(24, 4) NOT NULL DEFAULT 0,
   liquidity_pool_usdt NUMERIC(20, 6) NOT NULL DEFAULT 0,
-  current_price NUMERIC(20, 8) NOT NULL DEFAULT 0.02,
+  volume_24h_usdt NUMERIC(20, 6) NOT NULL DEFAULT 0,
+  current_price NUMERIC(20, 8) NOT NULL DEFAULT 0.000004,
   pool_configured BOOLEAN NOT NULL DEFAULT TRUE,
   is_genesis BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -29,6 +31,7 @@ CREATE TABLE IF NOT EXISTS public.creator_reward_txs (
   empire_id TEXT NOT NULL REFERENCES public.empires(id) ON DELETE CASCADE,
   trade_type TEXT NOT NULL CHECK (trade_type IN ('BUY', 'SELL')),
   trade_usdt_amount NUMERIC(20, 6) NOT NULL,
+  shares_amount NUMERIC(24, 4) NOT NULL DEFAULT 0,
   admin_fee_usdt NUMERIC(20, 6) NOT NULL,
   creator_reward_usdt NUMERIC(20, 6) NOT NULL,
   pool_usdt NUMERIC(20, 6) NOT NULL,

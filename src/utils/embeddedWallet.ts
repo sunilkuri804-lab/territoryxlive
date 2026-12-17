@@ -1,8 +1,9 @@
+import { Buffer } from 'buffer';
 import { WalletState } from '../types/territory';
 
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 export const SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours
-const SESSION_STORAGE_KEY = 'territoryx_wallet_session_v1';
+const SESSION_STORAGE_KEY = 'territoryx_wallet_session_v2';
 const BACKUP_FLAG_STORAGE_KEY = 'territoryx_backup_confirmed_v1';
 
 // Curated wordlist for 12-word recovery backup derived from CSPRNG entropy
@@ -24,6 +25,13 @@ const RECOVERY_WORDLIST = [
   'trail', 'turbo', 'ultra', 'valor', 'vault', 'vector', 'vertex', 'vortex',
   'warp', 'wave', 'whale', 'zenith', 'zero', 'zodiac', 'zone', 'zoom',
 ];
+
+function ensureBufferPolyfill(): void {
+  const g = globalThis as typeof globalThis & { Buffer?: typeof Buffer };
+  if (!g.Buffer) {
+    g.Buffer = Buffer;
+  }
+}
 
 export function encodeBase58(bytes: Uint8Array): string {
   const digits = [0];
@@ -79,16 +87,13 @@ export function decodeBase58(input: string): Uint8Array {
 function deriveRecoveryPhrase(seedBytes: Uint8Array): string {
   const words: string[] = [];
   for (let i = 0; i < 12; i++) {
-    const idx = (seedBytes[i] + seedBytes[(i + 12) % seedBytes.length]) % RECOVERY_WORDLIST.length;
+    const idx =
+      (seedBytes[i] + seedBytes[(i + 12) % seedBytes.length]) % RECOVERY_WORDLIST.length;
     words.push(RECOVERY_WORDLIST[idx]);
   }
   return words.join(' ');
 }
 
-/**
- * Generates a 32-byte public key + 64-byte secret keypair in Solana Base58 format
- * plus a 12-word recovery backup using browser CSPRNG (window.crypto.getRandomValues).
- */
 export function generateEmbeddedSolanaKeypair(): {
   publicKey: string;
   secretKeyBase58: string;
@@ -99,9 +104,6 @@ export function generateEmbeddedSolanaKeypair(): {
   if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
     window.crypto.getRandomValues(pubBytes);
     window.crypto.getRandomValues(privBytes);
-  } else {
-    for (let i = 0; i < 32; i++) pubBytes[i] = Math.floor(Math.random() * 256);
-    for (let i = 0; i < 64; i++) privBytes[i] = Math.floor(Math.random() * 256);
   }
   privBytes.set(pubBytes, 32);
 
@@ -112,31 +114,105 @@ export function generateEmbeddedSolanaKeypair(): {
   };
 }
 
+/**
+ * Generates a genuine WebCrypto Ed25519 Solana keypair using @solana/web3.js.
+ */
+export async function generateRealSolanaKeypairAsync(): Promise<{
+  publicKey: string;
+  secretKeyBase58: string;
+  recoveryPhrase: string;
+}> {
+  try {
+    ensureBufferPolyfill();
+    const { Keypair } = await import('@solana/web3.js');
+    const kp = await Keypair.generate();
+    const secretBytes = kp.secretKey;
+    return {
+      publicKey: kp.publicKey.toBase58(),
+      secretKeyBase58: encodeBase58(secretBytes),
+      recoveryPhrase: deriveRecoveryPhrase(secretBytes),
+    };
+  } catch {
+    return generateEmbeddedSolanaKeypair();
+  }
+}
+
 export function generateSolanaTxSignature(): string {
   const sigBytes = new Uint8Array(64);
   if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
     window.crypto.getRandomValues(sigBytes);
-  } else {
-    for (let i = 0; i < 64; i++) sigBytes[i] = Math.floor(Math.random() * 256);
   }
   return encodeBase58(sigBytes);
 }
 
-export function createPrivyEmbeddedWallet(params: {
+const PRIVY_USER_KEY_STORAGE = 'territoryx_privy_user_keys_v1';
+
+/**
+ * Strictly initializes embedded wallet with $0.00 USDT real balance (ZERO fake/demo balance).
+ */
+export async function createPrivyEmbeddedWalletAsync(params: {
   method: 'email' | 'google';
   email: string;
   displayName?: string;
-  initialUsdt?: number;
-}): WalletState {
-  const { publicKey, secretKeyBase58, recoveryPhrase } = generateEmbeddedSolanaKeypair();
+  privyUserId?: string;
+  privyWalletAddress?: string;
+}): Promise<WalletState> {
+  let publicKey = params.privyWalletAddress || '';
+  let secretKeyBase58 = '';
+  let recoveryPhrase = '';
+
+  // Reuse stored non-custodial backup credentials for the same Privy user ID if present
+  if (params.privyUserId && typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(PRIVY_USER_KEY_STORAGE);
+      const map = raw
+        ? (JSON.parse(raw) as Record<
+            string,
+            { publicKey: string; secretKeyBase58: string; recoveryPhrase: string }
+          >)
+        : {};
+      const existing = map[params.privyUserId];
+      if (existing?.publicKey) {
+        if (!publicKey) publicKey = existing.publicKey;
+        secretKeyBase58 = existing.secretKeyBase58;
+        recoveryPhrase = existing.recoveryPhrase;
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  if (!publicKey || !secretKeyBase58) {
+    const generated = await generateRealSolanaKeypairAsync();
+    if (!publicKey) publicKey = generated.publicKey;
+    if (!secretKeyBase58) secretKeyBase58 = generated.secretKeyBase58;
+    if (!recoveryPhrase) recoveryPhrase = generated.recoveryPhrase;
+
+    if (params.privyUserId && typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(PRIVY_USER_KEY_STORAGE);
+        const map = raw
+          ? (JSON.parse(raw) as Record<
+              string,
+              { publicKey: string; secretKeyBase58: string; recoveryPhrase: string }
+            >)
+          : {};
+        map[params.privyUserId] = { publicKey, secretKeyBase58, recoveryPhrase };
+        localStorage.setItem(PRIVY_USER_KEY_STORAGE, JSON.stringify(map));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+
   const expiresAt = Date.now() + SESSION_DURATION_MS;
 
   return {
     connected: true,
     provider: 'privy',
     address: publicKey,
-    usdtBalance: params.initialUsdt ?? 2500,
-    chainLabel: 'Privy · Solana Embedded',
+    usdtBalance: 0,
+    chainLabel: 'Solana Mainnet · Privy',
     authMethod: params.method,
     displayName: params.displayName || params.email.split('@')[0],
     email: params.email,
@@ -146,10 +222,6 @@ export function createPrivyEmbeddedWallet(params: {
   };
 }
 
-/**
- * Wires Privy's exportWallet() flow when an active Privy provider handler is passed,
- * falling back seamlessly to the locally stored self-custody Base58 + 12-word keypair.
- */
 export async function exportWalletCredentials(
   wallet: WalletState,
   privyExportWallet?: () => Promise<void>

@@ -23,12 +23,12 @@ export interface PricePoint {
   low?: number;
   close?: number;
   volumeUsdt?: number;
-  tradeSide?: 'buy' | 'sell' | 'raid' | 'mint';
+  tradeSide?: 'buy' | 'sell' | 'mint';
 }
 
 export interface Plot {
-  id: string; // e.g., "r3-c4"
-  coord: string; // e.g., "E4"
+  id: string;
+  coord: string; // e.g., "$PEPE" or short ID
   row: number;
   col: number;
   claimed: boolean;
@@ -40,26 +40,26 @@ export interface Plot {
   logoUrl?: string;
   iconId?: string;
   ownerWallet: string;
-  creatorWallet: string; // Permanently stored Solana address (ADMIN_PHANTOM_WALLET for Genesis)
-  creatorRewardsEarned: number; // Cumulative 0.5% SPL-USDT Creator Rewards earned
-  totalSupply: number; // 1,000,000 shares
-  adminFreeShares: number; // 20,000 shares (2%)
-  circulatingCurveShares: number; // shares bought along bonding curve above base
-  currentPrice: number; // starts at $0.02 USDT
+  creatorWallet: string; // Permanently stored Solana address
+  creatorRewardsEarned: number; // Cumulative 0.3% SPL-USDT Creator Rewards earned
+  totalSupply: number; // Fixed 1,000,000,000 tokens
+  adminFreeShares: number; // 0 in fair-launch Pump.fun mode
+  circulatingCurveShares: number; // tokens bought along bonding curve
+  currentPrice: number; // starts at $0.000004 USDT ($4K MC)
   liquidityPoolUsdt: number;
   volume24hUsdt: number;
   priceHistory: PricePoint[];
   capturedCount: number;
-  lastRaidAt?: number;
   poolConfigured?: boolean;
-  poolSharePct?: number; // % of total supply allocated to bonding curve pool
-  creatorKeptPct?: number; // % of total supply kept by creator
-  initialPriceUsdt?: number; // Starting share price (Initial USDT / Pool Shares)
+  poolSharePct?: number;
+  creatorKeptPct?: number;
+  initialPriceUsdt?: number;
+  createdAt?: number;
   lastTradedAt?: number;
   lastTradeSide?: 'buy' | 'sell';
 }
 
-export type ActivityType = 'BUY' | 'SELL' | 'MINT' | 'RAID' | 'POOL';
+export type ActivityType = 'BUY' | 'SELL' | 'MINT';
 
 export interface ActivityEvent {
   id: string;
@@ -91,8 +91,8 @@ export interface CreatorRewardEntry {
   coord: string;
   tradeType: 'BUY' | 'SELL';
   tradeUsdtAmount: number;
-  rewardUsdt: number; // 0.5% Creator Reward
-  adminFeeUsdt: number; // 0.5% Admin Fee
+  rewardUsdt: number; // 0.3% Creator Reward
+  adminFeeUsdt: number; // 0.7% Admin Fee
   poolUsdt: number; // 99.0% Pool
   creatorWallet: string;
   traderWallet: string;
@@ -102,9 +102,9 @@ export interface CreatorRewardEntry {
 
 export interface AdminLedgerEntry {
   id: string;
-  source: 'MINT_FEE' | 'TX_TAX';
+  source: 'TX_TAX';
   timestamp: number;
-  usdtAmount: number;
+  usdtAmount: number; // 0.7% Admin Fee
   plotCoord: string;
   empireName: string;
   fromWallet: string;
@@ -117,34 +117,22 @@ export interface UserHolding {
   shares: number;
   avgEntryPrice: number;
   totalInvestedUsdt: number;
-  adminShares?: number;
+}
+
+export interface HolderBalance {
+  wallet: string;
+  shares: number;
 }
 
 export interface PhantomPayoutEntry {
   id: string;
   timestamp: number;
-  kind: 'WITHDRAW_USDT' | 'SELL_SHARES';
+  kind: 'WITHDRAW_USDT';
   usdtAmount: number;
-  sharesSold?: number;
   empireName?: string;
   ticker?: string;
   toAddress: string;
   txSignature: string;
-}
-
-export interface RaidOutcome {
-  id: string;
-  timestamp: number;
-  winnerId: string;
-  winnerName: string;
-  winnerCoord: string;
-  winnerColor: string;
-  loserId: string;
-  loserName: string;
-  loserCoord: string;
-  absorbedUsdt: number;
-  winnerNewPrice: number;
-  flippedCoord: string;
 }
 
 export interface ReferralState {
@@ -155,4 +143,4 @@ export interface ReferralState {
   commissionEarnedUsdt: number;
 }
 
-export type ActiveTab = 'map' | 'leaderboard' | 'admin';
+export type ActiveTab = 'map' | 'field' | 'admin';

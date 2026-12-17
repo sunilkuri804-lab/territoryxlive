@@ -2,7 +2,7 @@ import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Crown, Lock, Send, ShieldCheck, ArrowRight, X } from 'lucide-react';
 import { Plot } from '../types/territory';
-import { formatShares, formatUsdt, shortenAddress } from '../utils/bondingCurve';
+import { formatUsdt, shortenAddress } from '../utils/bondingCurve';
 
 interface AdminTreasuryModalProps {
   isOpen: boolean;
@@ -10,7 +10,6 @@ interface AdminTreasuryModalProps {
   onClose: () => void;
   plots: Plot[];
   adminWallet: string;
-  totalMintFeesUsdt: number;
   totalTxTaxesUsdt: number;
   withdrawnUsdt: number;
   onWithdrawAllToPhantom: () => void;
@@ -23,7 +22,6 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
   onClose,
   plots,
   adminWallet,
-  totalMintFeesUsdt,
   totalTxTaxesUsdt,
   withdrawnUsdt,
   onWithdrawAllToPhantom,
@@ -32,24 +30,9 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
   // Strict defense-in-depth: never render Admin Treasury modal unless verified Admin
   if (!isOpen || !isAdmin) return null;
 
-  const uniqueEmpires = new Map<string, Plot>();
-  for (const p of plots) {
-    if (p.claimed && p.adminFreeShares > 0) {
-      const key = p.empireId || p.id;
-      if (!uniqueEmpires.has(key)) uniqueEmpires.set(key, p);
-    }
-  }
-  const holdingsList = Array.from(uniqueEmpires.values());
-  const totalSharesHeld = holdingsList.reduce((sum, p) => sum + p.adminFreeShares, 0);
-  const totalSharesValue = holdingsList.reduce(
-    (sum, p) => sum + p.adminFreeShares * p.currentPrice,
-    0
-  );
-
-  const totalRevenueUsdt = totalMintFeesUsdt + totalTxTaxesUsdt;
   const availableToWithdrawUsdt = Math.max(
     0,
-    Number((totalRevenueUsdt - withdrawnUsdt).toFixed(2))
+    Number((totalTxTaxesUsdt - withdrawnUsdt).toFixed(4))
   );
 
   return (
@@ -106,40 +89,22 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
                 Unclaimed USDT
               </div>
               <div className="mt-1 font-mono text-lg font-extrabold text-[#4ade80] tabular-nums">
-                {formatUsdt(availableToWithdrawUsdt)}
+                {formatUsdt(availableToWithdrawUsdt, 4)}
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-slate-500">
-                Withdrawn: {formatUsdt(withdrawnUsdt)}
+                Withdrawn: {formatUsdt(withdrawnUsdt, 4)}
               </div>
             </div>
 
             <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3">
               <div className="text-[10px] font-mono uppercase text-slate-400">
-                2% Admin Shares
+                0.7% Admin Fees
               </div>
               <div className="mt-1 font-mono text-lg font-extrabold text-[#facc15] tabular-nums">
-                {formatUsdt(totalSharesValue)}
+                {formatUsdt(totalTxTaxesUsdt, 4)}
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-slate-500">
-                {formatShares(totalSharesHeld)} shares ({holdingsList.length} plots)
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3">
-              <div className="text-[10px] font-mono uppercase text-slate-400">
-                5 USDT Mint Fees
-              </div>
-              <div className="mt-1 font-mono text-sm font-bold text-white tabular-nums">
-                {formatUsdt(totalMintFeesUsdt)}
-              </div>
-            </div>
-
-            <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3">
-              <div className="text-[10px] font-mono uppercase text-slate-400">
-                0.5% Admin Fees
-              </div>
-              <div className="mt-1 font-mono text-sm font-bold text-white tabular-nums">
-                {formatUsdt(totalTxTaxesUsdt)}
+                {plots.filter((p) => p.claimed).length} live coins
               </div>
             </div>
           </div>
@@ -167,7 +132,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
             >
               <Send className="w-4 h-4 shrink-0" />
               <span>
-                Withdraw All USDT to Phantom · {formatUsdt(availableToWithdrawUsdt)}
+                Withdraw to Phantom · {formatUsdt(availableToWithdrawUsdt, 4)}
               </span>
             </button>
 
