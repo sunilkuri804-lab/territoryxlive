@@ -42,11 +42,16 @@ import {
   executeAtomicUsdtSplitTransfer,
 } from './utils/solanaSplitTx';
 import {
+  buildPriceHistoryFromTrades,
+  ensureSeededEmpiresInSupabase,
   fetchEmpiresFromSupabase,
   fetchTradeActivitiesFromSupabase,
+  isSupabaseConfigured,
+  mapTradeRowToActivityAndReward,
   recordCreatorRewardInSupabase,
   restoreSupabaseSession,
   signOutSupabase,
+  subscribeToSupabaseLiveSync,
   upsertEmpireInSupabase,
 } from './utils/supabaseClient';
 import {
@@ -100,21 +105,27 @@ export default function App() {
   const adminWallet = ADMIN_PHANTOM_WALLET;
 
   const [plots, setPlots] = useState<Plot[]>(() => {
+    if (isSupabaseConfigured) {
+      return createInitialGrid(true);
+    }
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedState>;
-        if (Array.isArray(parsed.plots)) {
+        if (Array.isArray(parsed.plots) && parsed.plots.length > 0) {
           return parsed.plots;
         }
       }
     } catch {
       // ignore
     }
-    return createInitialGrid();
+    return createInitialGrid(false);
   });
 
   const [activities, setActivities] = useState<ActivityEvent[]>(() => {
+    if (isSupabaseConfigured) {
+      return createInitialActivities();
+    }
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
@@ -402,52 +413,172 @@ export default function App() {
     };
   }, []);
 
-  // Load real coins and trade history from Supabase if configured
+  const plotsRef = React.useRef<Plot[]>(plots);
   useEffect(() => {
-    let active = true;
-    const syncFromSupabase = async () => {
-      const remoteCoins = await fetchEmpiresFromSupabase();
-      if (!active || !remoteCoins) return;
-      if (remoteCoins.length > 0) {
-        setPlots((prev) => {
-          const localMap = new Map(prev.map((p) => [p.empireId || p.id, p]));
-          const merged = remoteCoins.map((rc) => {
-            const loc = localMap.get(rc.id);
-            return loc && loc.priceHistory.length > rc.priceHistory.length
-              ? {
-                  ...rc,
-                  priceHistory: loc.priceHistory,
-                }
-              : rc;
-          });
-          return merged;
-        });
+    plotsRef.current = plots;
+  }, [plots]);
 
-        const txData = await fetchTradeActivitiesFromSupabase(remoteCoins);
-        if (active && txData) {
-          if (txData.activities.length > 0) {
-            setActivities(txData.activities);
-          }
-          if (txData.rewards.length > 0) {
-            setCreatorRewardLedger(txData.rewards);
-          }
-        }
+  // Live Supabase load, auto-seed (15 initial Empires when empty), Realtime sync & polling fallback
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let active = true;
+
+    const applyRemoteSnapshot = (
+      remoteEmpires: Plot[],
+      txData: { activities: ActivityEvent[]; rewards: CreatorRewardEntry[] } | null
+    ) => {
+      if (!active) return;
+      const remoteActivities = txData?.activities ?? [];
+
+      setPlots((prev) => {
+        const localMap = new Map(prev.map((p) => [p.empireId || p.id, p]));
+        return remoteEmpires.map((rc) => {
+          const loc = localMap.get(rc.id);
+          const rebuiltHistory = buildPriceHistoryFromTrades(rc, remoteActivities);
+          const bestHistory =
+            loc && loc.priceHistory.length > rebuiltHistory.length
+              ? loc.priceHistory
+              : rebuiltHistory;
+          return {
+            ...rc,
+            priceHistory: bestHistory,
+            lastTradeSide: loc?.lastTradeSide,
+          };
+        });
+      });
+
+      if (txData) {
+        setActivities(txData.activities);
+        setCreatorRewardLedger(txData.rewards);
       }
     };
-    void syncFromSupabase();
+
+    const initialLoad = async () => {
+      const remoteEmpires = await ensureSeededEmpiresInSupabase();
+      if (!active || !remoteEmpires) return;
+      const txData = await fetchTradeActivitiesFromSupabase(remoteEmpires);
+      applyRemoteSnapshot(remoteEmpires, txData);
+    };
+
+    void initialLoad();
+
+    const unsubscribeRealtime = subscribeToSupabaseLiveSync({
+      onEmpireUpsert: (incomingPlot) => {
+        if (!active) return;
+        setPlots((prev) => {
+          const idx = prev.findIndex(
+            (p) => (p.empireId || p.id) === (incomingPlot.empireId || incomingPlot.id)
+          );
+          if (idx === -1) {
+            return [incomingPlot, ...prev];
+          }
+          const existing = prev[idx];
+          const updated = [...prev];
+          updated[idx] = {
+            ...incomingPlot,
+            priceHistory:
+              existing.priceHistory.length > incomingPlot.priceHistory.length
+                ? existing.priceHistory
+                : incomingPlot.priceHistory,
+            lastTradeSide: existing.lastTradeSide,
+          };
+          return updated;
+        });
+      },
+      onEmpireDelete: (empireId) => {
+        if (!active) return;
+        setPlots((prev) => prev.filter((p) => (p.empireId || p.id) !== empireId));
+      },
+      onNewTradeRow: (row) => {
+        if (!active) return;
+        const plotMap = new Map(plotsRef.current.map((p) => [p.empireId || p.id, p]));
+        const { activity, reward } = mapTradeRowToActivityAndReward(row, plotMap);
+
+        setActivities((prev) => {
+          if (prev.some((a) => a.id === activity.id)) return prev;
+          return [activity, ...prev.slice(0, 99)];
+        });
+        setCreatorRewardLedger((prev) => {
+          if (prev.some((r) => r.id === reward.id)) return prev;
+          return [reward, ...prev.slice(0, 99)];
+        });
+
+        const key = activity.empireId || '';
+        if (key) {
+          const side = activity.type === 'SELL' ? 'sell' : 'buy';
+          const nonce = activity.timestamp || Date.now();
+          setPlots((prev) =>
+            prev.map((p) => {
+              if ((p.empireId || p.id) !== key) return p;
+              const alreadyHasCandle = p.priceHistory.some(
+                (pt) => Math.abs(pt.timestamp - nonce) < 1500 && pt.tradeSide === side
+              );
+              if (alreadyHasCandle) {
+                return { ...p, lastTradeSide: side, lastTradedAt: nonce };
+              }
+              const prevClose =
+                p.priceHistory[p.priceHistory.length - 1]?.close ?? p.currentPrice;
+              const nextClose = p.currentPrice;
+              const baseFloor = p.initialPriceUsdt || BASE_FLOOR_PRICE_USDT;
+              const wickPad = Math.max(1e-8, baseFloor * 0.02);
+              const d = new Date(nonce);
+              const label = `${String(d.getHours()).padStart(2, '0')}:${String(
+                d.getMinutes()
+              ).padStart(2, '0')}`;
+              return {
+                ...p,
+                lastTradeSide: side,
+                lastTradedAt: nonce,
+                priceHistory: [
+                  ...p.priceHistory.slice(-47),
+                  {
+                    timestamp: nonce,
+                    price: nextClose,
+                    label,
+                    open: prevClose,
+                    high: Number((Math.max(prevClose, nextClose) + wickPad).toFixed(8)),
+                    low: Number(
+                      Math.max(baseFloor, Math.min(prevClose, nextClose) - wickPad * 0.5).toFixed(8)
+                    ),
+                    close: nextClose,
+                    volumeUsdt: Number((activity.usdtAmount || 0).toFixed(2)),
+                    tradeSide: side,
+                  },
+                ],
+              };
+            })
+          );
+          setRecentTradeFlash({ empireKey: key, side, nonce });
+          setTimeout(() => {
+            setRecentTradeFlash((curr) => (curr?.nonce === nonce ? null : curr));
+          }, 900);
+        }
+      },
+    });
+
+    // Periodic background refresh fallback (every 12s) so all browsers remain synced
+    const pollTimer = window.setInterval(async () => {
+      const remoteEmpires = await fetchEmpiresFromSupabase();
+      if (!active || !remoteEmpires || remoteEmpires.length === 0) return;
+      const txData = await fetchTradeActivitiesFromSupabase(remoteEmpires);
+      applyRemoteSnapshot(remoteEmpires, txData);
+    }, 12_000);
+
     return () => {
       active = false;
+      unsubscribeRealtime();
+      window.clearInterval(pollTimer);
     };
   }, []);
 
-  // Persist local state
+  // Persist user-local state (holdings/ledger); when Supabase is configured, empires & trades live in Supabase
   useEffect(() => {
     try {
       const payload: PersistedState = {
-        plots,
-        activities,
+        plots: isSupabaseConfigured ? [] : plots,
+        activities: isSupabaseConfigured ? [] : activities,
         adminLedger,
-        creatorRewardLedger,
+        creatorRewardLedger: isSupabaseConfigured ? [] : creatorRewardLedger,
         totalTxTaxesUsdt,
         withdrawnUsdt,
         phantomPayouts,
@@ -675,7 +806,7 @@ export default function App() {
     };
 
     setPlots((prev) => [newCoin, ...prev]);
-    void upsertEmpireInSupabase(newCoin);
+    const persistEmpirePromise = upsertEmpireInSupabase(newCoin);
 
     if (initialBuy > 0 && creatorTokensBought > 0) {
       setHoldings((prev) => ({
@@ -756,13 +887,16 @@ export default function App() {
         ...prev.slice(0, 59),
       ]);
 
-      void executeAtomicUsdtSplitTransfer({
-        payerSecretKeyBase58: wallet.embeddedSecretKey,
-        creatorWallet: creatorAddress,
-        adminWallet,
-        totalUsdt: initialBuy,
-        isBuy: true,
-      }).then((signedRes) => {
+      void Promise.all([
+        persistEmpirePromise,
+        executeAtomicUsdtSplitTransfer({
+          payerSecretKeyBase58: wallet.embeddedSecretKey,
+          creatorWallet: creatorAddress,
+          adminWallet,
+          totalUsdt: initialBuy,
+          isBuy: true,
+        }),
+      ]).then(([, signedRes]) => {
         const signedEntry: CreatorRewardEntry = {
           ...rewardEntry,
           txSignature: signedRes.txSignature,

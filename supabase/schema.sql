@@ -1,5 +1,5 @@
--- TerritoryX Pump.fun Production Persistence Schema
--- Fixed 1,000,000,000 Supply | $0 Creation Fee | 0.3% Creator Reward + 0.7% Admin Fee
+-- TerritoryX Production Persistence & Realtime Sync Schema
+-- Fixed 1,000,000,000 Supply | Seeded 20% Admin Allocation (80% Curve) | 0.3% Creator Reward + 0.7% Admin Fee
 
 CREATE TABLE IF NOT EXISTS public.empires (
   id TEXT PRIMARY KEY,
@@ -44,3 +44,54 @@ CREATE TABLE IF NOT EXISTS public.creator_reward_txs (
 
 CREATE INDEX IF NOT EXISTS idx_creator_reward_txs_empire ON public.creator_reward_txs (empire_id);
 CREATE INDEX IF NOT EXISTS idx_creator_reward_txs_creator ON public.creator_reward_txs (creator_wallet);
+
+-- Enable public read/write policies when RLS is turned on for anonymous/authenticated TerritoryX clients
+ALTER TABLE public.empires ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.creator_reward_txs ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'empires' AND policyname = 'Allow public read empires'
+  ) THEN
+    CREATE POLICY "Allow public read empires" ON public.empires FOR SELECT USING (true);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'empires' AND policyname = 'Allow public insert empires'
+  ) THEN
+    CREATE POLICY "Allow public insert empires" ON public.empires FOR INSERT WITH CHECK (true);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'empires' AND policyname = 'Allow public update empires'
+  ) THEN
+    CREATE POLICY "Allow public update empires" ON public.empires FOR UPDATE USING (true) WITH CHECK (true);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'creator_reward_txs' AND policyname = 'Allow public read txs'
+  ) THEN
+    CREATE POLICY "Allow public read txs" ON public.creator_reward_txs FOR SELECT USING (true);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'creator_reward_txs' AND policyname = 'Allow public insert txs'
+  ) THEN
+    CREATE POLICY "Allow public insert txs" ON public.creator_reward_txs FOR INSERT WITH CHECK (true);
+  END IF;
+END $$;
+
+-- Enable Supabase Realtime replication for live multi-user updates
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.empires;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+  WHEN undefined_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.creator_reward_txs;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+  WHEN undefined_object THEN NULL;
+END $$;

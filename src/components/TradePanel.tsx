@@ -283,27 +283,43 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       balanceByWallet.set(tr.actorWallet, next);
     }
 
-    // Ensure connected user's exact holding is synchronized
+    // Include 20% Admin Share Allocation when present on seeded/allocated Empires
+    if ((plot.adminFreeShares ?? 0) > 0 && adminWallet) {
+      const prevAdmin = balanceByWallet.get(adminWallet) ?? 0;
+      balanceByWallet.set(adminWallet, prevAdmin + plot.adminFreeShares);
+    }
+
+    // Ensure connected user's exact curve holding is synchronized
     if (wallet.address && userShares > 0) {
-      balanceByWallet.set(wallet.address, userShares);
+      const adminBonus =
+        wallet.address === adminWallet ? plot.adminFreeShares ?? 0 : 0;
+      balanceByWallet.set(wallet.address, userShares + adminBonus);
     }
 
     const holders: TopHolderRow[] = Array.from(balanceByWallet.entries())
       .filter(([, sh]) => sh > 0.001)
-      .map(([addr, sh]) => ({
-        wallet: addr,
-        label:
-          wallet.address && addr === wallet.address
-            ? 'You'
-            : creatorWallet && addr === creatorWallet
-              ? 'Creator'
-              : undefined,
-        shares: sh,
-        pctSupply: (sh / totalSupply) * 100,
-        valueUsdt: sh * plot.currentPrice,
-        isYou: Boolean(wallet.address && addr === wallet.address),
-        isCreator: Boolean(creatorWallet && addr === creatorWallet),
-      }))
+      .map(([addr, sh]) => {
+        const isYou = Boolean(wallet.address && addr === wallet.address);
+        const isAdminAlloc = Boolean(
+          (plot.adminFreeShares ?? 0) > 0 && addr === adminWallet
+        );
+        const isCreator = Boolean(creatorWallet && addr === creatorWallet);
+        let label: string | undefined;
+        if (isYou && isAdminAlloc) label = 'You · Admin 20%';
+        else if (isYou) label = 'You';
+        else if (isAdminAlloc) label = 'Admin · 20%';
+        else if (isCreator) label = 'Creator';
+
+        return {
+          wallet: addr,
+          label,
+          shares: sh,
+          pctSupply: (sh / totalSupply) * 100,
+          valueUsdt: sh * plot.currentPrice,
+          isYou,
+          isCreator,
+        };
+      })
       .sort((a, b) => b.shares - a.shares);
 
     return {
@@ -312,7 +328,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       remainingCurveShares,
       holders,
     };
-  }, [plot, activities, wallet.address, userShares]);
+  }, [plot, activities, wallet.address, userShares, adminWallet]);
 
   if (!plot || !plot.claimed) return null;
 
@@ -611,7 +627,10 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </div>
 
                 <span className="font-mono text-[11px] text-slate-400">
-                  1,000,000,000 Fixed Supply
+                  1,000,000,000 Fixed Supply ·{' '}
+                  {plot.adminFreeShares > 0
+                    ? '80% Curve / 20% Admin'
+                    : '100% Bonding Curve'}
                 </span>
               </div>
 
