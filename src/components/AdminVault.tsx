@@ -52,7 +52,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-[#facc15]/15 border border-[#facc15]/45 flex items-center justify-center shrink-0">
             <ShieldCheck className="w-5 h-5 text-[#facc15]" />
@@ -98,7 +98,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
 
       {/* Revenue Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-4">
+        <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4">
           <div className="text-xs text-slate-400">0.7% Admin Trade Fees</div>
           <div className="mt-1 font-mono text-xl sm:text-2xl font-bold text-[#facc15] tabular-nums">
             {formatUsdt(totalTxTaxesUsdt, 4)}
@@ -108,7 +108,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
           </div>
         </div>
 
-        <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-4">
+        <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4">
           <div className="text-xs text-slate-400">Unclaimed Vault USDT</div>
           <div className="mt-1 font-mono text-xl sm:text-2xl font-bold text-[#4ade80] tabular-nums">
             {formatUsdt(availableToWithdrawUsdt, 4)}
@@ -118,7 +118,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
           </div>
         </div>
 
-        <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-4">
+        <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4">
           <div className="text-xs text-slate-400">Live Launched Coins</div>
           <div className="mt-1 font-mono text-xl sm:text-2xl font-bold text-white tabular-nums">
             {plots.filter((p) => p.claimed).length}
@@ -162,7 +162,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
       </div>
 
       {/* Fee Ledger */}
-      <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] overflow-hidden">
+      <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] overflow-hidden">
         <div className="p-4 border-b border-[#2a2c38] flex items-center justify-between">
           <h2 className="text-sm font-bold text-white">0.7% Admin Fee Ledger</h2>
           <span className="font-mono text-xs text-slate-400">{ledger.length} entries</span>
@@ -211,7 +211,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
       </div>
 
       {/* Phantom SPL-USDT Payout History */}
-      <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] overflow-hidden">
+      <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] overflow-hidden">
         <div className="p-4 border-b border-[#2a2c38] flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-white">

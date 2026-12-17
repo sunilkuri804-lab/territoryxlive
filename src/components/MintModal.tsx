@@ -199,7 +199,7 @@ export const MintModal: React.FC<MintModalProps> = ({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.94, y: 8 }}
           transition={{ type: 'spring', damping: 28, stiffness: 360 }}
-          className="relative w-full max-w-md rounded-2xl bg-[#1a1b22] border border-[#2f3241] p-5 shadow-[0_24px_80px_rgba(0,0,0,0.85)] max-h-[92vh] overflow-y-auto"
+          className="relative w-full max-w-md rounded-3xl bg-[#0a0b0e] border border-white/[0.12] p-5 shadow-[0_24px_80px_rgba(0,0,0,0.92)] max-h-[92vh] overflow-y-auto"
         >
           <div className="flex items-start justify-between gap-3 mb-4">
             <div>
@@ -280,7 +280,7 @@ export const MintModal: React.FC<MintModalProps> = ({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g., Cyber Citadel"
-                  className="w-full h-11 rounded-xl bg-[#15161b] border border-[#2a2c38] focus:border-[#4ade80] focus:outline-none px-3 text-sm text-white"
+                  className="w-full h-11 rounded-xl bg-[#000000] border border-white/[0.08] focus:border-[#4ade80] focus:outline-none px-3 text-sm text-white"
                 />
               </div>
 
@@ -295,7 +295,7 @@ export const MintModal: React.FC<MintModalProps> = ({
                   value={ticker}
                   onChange={(e) => setTicker(e.target.value.toUpperCase())}
                   placeholder="PEPE"
-                  className="w-full h-11 rounded-xl bg-[#15161b] border border-[#2a2c38] focus:border-[#4ade80] focus:outline-none px-3 font-mono text-sm text-white uppercase"
+                  className="w-full h-11 rounded-xl bg-[#000000] border border-white/[0.08] focus:border-[#4ade80] focus:outline-none px-3 font-mono text-sm text-white uppercase"
                 />
               </div>
             </div>
@@ -306,7 +306,7 @@ export const MintModal: React.FC<MintModalProps> = ({
                 <span className="text-xs font-medium text-slate-300">
                   Custom Logo
                 </span>
-                <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#15161b] border border-[#2a2c38]">
+                <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#000000] border border-white/[0.08]">
                   <button
                     type="button"
                     onClick={() => setImageMode('upload')}
@@ -373,7 +373,7 @@ export const MintModal: React.FC<MintModalProps> = ({
                       value={logoUrl}
                       onChange={(e) => setLogoUrl(e.target.value)}
                       placeholder="https://example.com/logo.png"
-                      className="w-full h-11 rounded-xl bg-[#15161b] border border-[#2a2c38] focus:border-[#4ade80] focus:outline-none pl-9 pr-3 text-xs text-white"
+                      className="w-full h-11 rounded-xl bg-[#000000] border border-white/[0.08] focus:border-[#4ade80] focus:outline-none pl-9 pr-3 text-xs text-white"
                     />
                   </div>
                   {logoUrl && (
@@ -391,7 +391,7 @@ export const MintModal: React.FC<MintModalProps> = ({
             </div>
 
             {/* Optional Initial Buy (Automatic Bonding Curve) */}
-            <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3.5 flex flex-col gap-2.5">
+            <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-3.5 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="initial-buy-usdt"
@@ -491,7 +491,7 @@ export const MintModal: React.FC<MintModalProps> = ({
             </div>
 
             {/* Transparent Protocol Rules */}
-            <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3 flex flex-col gap-1 text-[11px] font-mono text-slate-300">
+            <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-3 flex flex-col gap-1 text-[11px] font-mono text-slate-300">
               <div className="flex items-center gap-1.5 font-sans font-semibold text-[#4ade80]">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>Automatic Bonding Curve Rules</span>

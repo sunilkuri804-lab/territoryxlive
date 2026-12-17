@@ -38,7 +38,7 @@ export const HowItWorksModal: React.FC<HowItWorksModalProps> = ({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 8 }}
           transition={{ duration: 0.18 }}
-          className="relative w-full max-w-md rounded-2xl bg-[#1c1e26] border border-[#2f3241] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col gap-4"
+          className="relative w-full max-w-md rounded-3xl bg-[#0a0b0e] border border-white/[0.12] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.92)] flex flex-col gap-4"
         >
           <div className="flex items-center justify-between">
             <h2 className="font-display text-lg font-extrabold text-white">
@@ -48,7 +48,7 @@ export const HowItWorksModal: React.FC<HowItWorksModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close modal"
-              className="min-h-[36px] min-w-[36px] rounded-lg bg-[#15161b] hover:bg-[#252834] border border-[#2a2c38] text-slate-300 flex items-center justify-center"
+              className="min-h-[36px] min-w-[36px] rounded-full bg-[#111216] hover:bg-[#1a1c22] border border-white/[0.1] text-slate-300 flex items-center justify-center"
             >
               <X className="w-4 h-4" />
             </button>
@@ -61,14 +61,14 @@ export const HowItWorksModal: React.FC<HowItWorksModalProps> = ({
           </p>
 
           <ol className="flex flex-col gap-3 text-xs sm:text-sm text-slate-200 font-mono">
-            <li className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3">
+            <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
               <span className="text-[#4ade80] font-bold">step 1:</span> pick an Empire in the Arena or on the 10x10 Field, or click{' '}
               <span className="text-white font-bold">[+ Create Empire]</span> to launch for $0.
             </li>
-            <li className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3">
+            <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
               <span className="text-[#4ade80] font-bold">step 2:</span> buy &amp; sell Shares anytime on the bonding curve with SPL-USDT (1% fee: 0.3% Creator Reward on every trade + 0.7% Admin Fee).
             </li>
-            <li className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3">
+            <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
               <span className="text-[#facc15] font-bold">step 3:</span> lead the board for the{' '}
               <span className="text-[#facc15]">KING OF THE EMPIRE</span> spotlight toward {formatCompactUsdt(GRADUATION_MC_USDT)} market cap.
             </li>

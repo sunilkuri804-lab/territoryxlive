@@ -200,7 +200,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.94, y: 8 }}
           transition={{ type: 'spring', damping: 28, stiffness: 360 }}
-          className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-[#1a1b22] border border-[#2f3241] shadow-[0_24px_80px_rgba(0,0,0,0.85)] p-5 flex flex-col gap-4"
+          className="relative w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#0a0b0e] border border-white/[0.12] shadow-[0_24px_80px_rgba(0,0,0,0.92)] p-5 flex flex-col gap-4"
         >
           {/* Top Bar */}
           <div className="flex items-start justify-between gap-3">
@@ -260,7 +260,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
           </div>
 
           {/* Live SPL-USDT Balance Card */}
-          <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-4 flex flex-col gap-3.5">
+          <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-4 flex flex-col gap-3.5">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
@@ -422,7 +422,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                   Export Private Key (Self-Custody)
                 </span>
                 {wallet.recoveryPhrase && (
-                  <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#15161b] border border-[#2a2c38]">
+                  <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#000000] border border-white/[0.08]">
                     <button
                       type="button"
                       onClick={() => setExportFormat('phrase')}
@@ -453,7 +453,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                   <p className="text-[11px] text-amber-100/80">
                     Save this key safely. Nobody—not even TerritoryX—can recover your funds if lost.
                   </p>
-                  <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-2.5 font-mono text-[11px] text-slate-200 break-all">
+                  <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-2.5 font-mono text-[11px] text-slate-200 break-all">
                     {revealKey
                       ? exportFormat === 'phrase' && wallet.recoveryPhrase
                         ? wallet.recoveryPhrase
@@ -494,7 +494,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
           )}
 
           {/* Two Clean Tabs: Coins Held | Created Coins */}
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#15161b] border border-[#2a2c38]">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#000000] border border-white/[0.08]">
             <button
               type="button"
               onClick={() => setWalletTab('held')}
@@ -522,7 +522,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
           {walletTab === 'held' && (
             <div className="flex flex-col gap-2.5 pb-1">
               {heldEmpires.length === 0 ? (
-                <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-5 text-center text-xs text-slate-400">
+                <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-5 text-center text-xs text-slate-400">
                   No tokens held yet. Deposit SPL-USDT and buy any coin on the live bonding curve.
                 </div>
               ) : (
@@ -538,7 +538,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                   return (
                     <div
                       key={plot.id}
-                      className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3 flex flex-col gap-2.5"
+                      className="rounded-xl bg-[#000000] border border-white/[0.08] p-3 flex flex-col gap-2.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -623,7 +623,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
               </div>
 
               {createdEmpires.length === 0 ? (
-                <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-5 text-center flex flex-col items-center gap-3">
+                <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-5 text-center flex flex-col items-center gap-3">
                   <p className="text-xs text-slate-400">
                     Launch any coin with 1 Billion supply for $0 creation fee and earn 0.3% SPL-USDT on every Buy &amp; Sell.
                   </p>
@@ -642,7 +642,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                 createdEmpires.map((plot) => (
                   <div
                     key={plot.id}
-                    className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3.5 flex flex-col gap-2.5"
+                    className="rounded-xl bg-[#000000] border border-white/[0.08] p-3.5 flex flex-col gap-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -694,7 +694,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
               )}
 
               {myCreatorRewards.length > 0 && (
-                <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] overflow-hidden mt-1">
+                <div className="rounded-xl bg-[#000000] border border-white/[0.08] overflow-hidden mt-1">
                   <div className="px-3.5 py-2.5 border-b border-[#2a2c38] flex items-center justify-between">
                     <span className="text-xs font-bold text-white">
                       Recent 0.3% Creator Reward Payouts

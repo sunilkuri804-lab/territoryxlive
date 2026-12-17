@@ -151,25 +151,25 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     emailOtpState.status === 'submitting-code';
 
   return (
-    <div className="min-h-screen bg-[#15161b] cyber-grid-bg text-slate-100 flex flex-col items-center justify-center px-4 py-8">
-      <div className="w-full max-w-md rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-6 sm:p-7 shadow-[0_24px_80px_rgba(0,0,0,0.8)] flex flex-col gap-5">
+    <div className="min-h-screen bg-[#000000] cyber-grid-bg text-slate-100 flex flex-col items-center justify-center px-4 py-8">
+      <div className="w-full max-w-md rounded-3xl bg-[#0c0d11] border border-white/[0.1] p-6 sm:p-7 shadow-[0_24px_80px_rgba(0,0,0,0.9)] flex flex-col gap-5">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center gap-2.5">
-          <div className="w-12 h-12 rounded-2xl bg-[#4ade80] flex items-center justify-center shadow-[0_0_24px_rgba(74,222,128,0.4)]">
-            <span className="font-display text-xl font-black text-[#15161b]">TX</span>
+          <div className="w-12 h-12 rounded-full bg-[#4ade80] flex items-center justify-center shadow-[0_0_24px_rgba(74,222,128,0.4)]">
+            <span className="font-display text-xl font-black text-black">TX</span>
           </div>
           <div>
             <h1 className="font-display text-2xl font-extrabold text-white tracking-tight">
               Territory<span className="text-[#4ade80]">X</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
-              Sign in with Email OTP or Google to enter the fair-launch coin arena
+              Sign in with Email OTP or Google to enter the fair-launch social arena
             </p>
           </div>
         </div>
 
         {/* Auth Lock Notice */}
-        <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] px-3.5 py-2.5 flex items-center justify-between text-[11px] font-mono">
+        <div className="rounded-2xl bg-[#000000] border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between text-[11px] font-mono">
           <span className="flex items-center gap-1.5 text-slate-300">
             <Lock className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
             <span>Authentication Required</span>
@@ -191,12 +191,12 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
                 placeholder="you@domain.com"
-                className="w-full h-12 rounded-xl bg-[#15161b] border border-[#2a2c38] focus:border-[#4ade80] focus:outline-none pl-10 pr-28 text-sm text-white"
+                className="w-full h-12 rounded-2xl bg-[#000000] border border-white/[0.1] focus:border-[#4ade80] focus:outline-none pl-10 pr-28 text-sm text-white"
               />
               <button
                 type="submit"
                 disabled={isLoading}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 px-3.5 rounded-lg bg-[#4ade80] hover:brightness-110 text-[#15161b] font-extrabold text-xs flex items-center gap-1 transition-all disabled:opacity-60"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 px-3.5 rounded-xl bg-[#4ade80] hover:brightness-110 text-black font-extrabold text-xs flex items-center gap-1 transition-all disabled:opacity-60"
               >
                 <span>{busyAction === 'email' || emailOtpState.status === 'sending-code' ? 'Sending...' : 'Send OTP'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -231,12 +231,12 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                 value={otpInput}
                 onChange={(e) => setOtpInput(e.target.value)}
                 placeholder="Enter 6-digit code"
-                className="w-full h-12 rounded-xl bg-[#15161b] border border-[#2a2c38] focus:border-[#4ade80] focus:outline-none pl-10 pr-28 font-mono text-sm text-white tracking-widest"
+                className="w-full h-12 rounded-2xl bg-[#000000] border border-white/[0.1] focus:border-[#4ade80] focus:outline-none pl-10 pr-28 font-mono text-sm text-white tracking-widest"
               />
               <button
                 type="submit"
                 disabled={isLoading}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 px-3.5 rounded-lg bg-[#4ade80] hover:brightness-110 text-[#15161b] font-extrabold text-xs flex items-center gap-1 transition-all disabled:opacity-60"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 px-3.5 rounded-xl bg-[#4ade80] hover:brightness-110 text-black font-extrabold text-xs flex items-center gap-1 transition-all disabled:opacity-60"
               >
                 <span>{busyAction === 'otp' || emailOtpState.status === 'submitting-code' ? 'Verifying...' : 'Verify'}</span>
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -246,9 +246,9 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
         )}
 
         <div className="flex items-center gap-3 text-[11px] font-mono text-slate-500">
-          <div className="flex-1 h-px bg-[#2a2c38]" />
+          <div className="flex-1 h-px bg-white/[0.08]" />
           <span>OR</span>
-          <div className="flex-1 h-px bg-[#2a2c38]" />
+          <div className="flex-1 h-px bg-white/[0.08]" />
         </div>
 
         {/* Google Account-Chooser */}

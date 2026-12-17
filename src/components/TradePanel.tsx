@@ -392,15 +392,15 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#15161b] cyber-grid-bg text-slate-100 pb-16">
+    <div className="min-h-screen flex flex-col bg-[#000000] cyber-grid-bg text-slate-100 pb-16">
       {/* Sticky Top Header */}
-      <header className="sticky top-0 z-40 bg-[#15161b]/95 backdrop-blur-md border-b border-[#2a2c38]">
+      <header className="sticky top-0 z-40 bg-black/90 backdrop-blur-xl border-b border-white/[0.08]">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] px-3 rounded-xl bg-[#1c1e26] hover:bg-[#252834] border border-[#2a2c38] hover:border-[#4ade80]/50 text-xs font-bold text-slate-200 hover:text-[#4ade80] flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
+              className="min-h-[40px] px-3.5 rounded-full bg-[#111216] hover:bg-[#191b22] border border-white/[0.1] hover:border-[#4ade80]/50 text-xs font-bold text-slate-200 hover:text-[#4ade80] flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
             >
               <ArrowLeft className="w-4 h-4 shrink-0" />
               <span>Back to Arena</span>
@@ -553,7 +553,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
           <div className="flex flex-col gap-5 min-w-0">
             {/* Compact Pump.fun Stats Strip */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="rounded-xl bg-[#1c1e26] border border-[#2a2c38] p-3">
+              <div className="rounded-xl bg-[#0d0e12] border border-white/[0.08] p-3">
                 <div className="text-[11px] font-mono text-slate-400">price</div>
                 <div className="mt-1 flex items-baseline gap-1.5">
                   <span className="font-mono text-sm sm:text-base font-extrabold text-[#4ade80] tabular-nums">
@@ -565,21 +565,21 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#1c1e26] border border-[#2a2c38] p-3">
+              <div className="rounded-xl bg-[#0d0e12] border border-white/[0.08] p-3">
                 <div className="text-[11px] font-mono text-slate-400">market cap</div>
                 <div className="mt-1 font-mono text-sm sm:text-base font-extrabold text-white tabular-nums">
                   {formatCompactUsdt(marketCap)}
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#1c1e26] border border-[#2a2c38] p-3">
+              <div className="rounded-xl bg-[#0d0e12] border border-white/[0.08] p-3">
                 <div className="text-[11px] font-mono text-slate-400">liquidity</div>
                 <div className="mt-1 font-mono text-sm sm:text-base font-extrabold text-[#facc15] tabular-nums">
                   {formatUsdt(plot.liquidityPoolUsdt)}
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#1c1e26] border border-[#2a2c38] p-3">
+              <div className="rounded-xl bg-[#0d0e12] border border-white/[0.08] p-3">
                 <div className="text-[11px] font-mono text-slate-400">volume</div>
                 <div className="mt-1 font-mono text-sm sm:text-base font-extrabold text-white tabular-nums">
                   {formatCompactUsdt(plot.volume24hUsdt)}
@@ -595,7 +595,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
             {/* Scroll Below: Live Trades & Top Shareholders Tabs */}
             <section
               aria-label="Live Trades and Top Shareholders"
-              className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] overflow-hidden"
+              className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] overflow-hidden"
             >
               <div className="p-3 sm:p-4 border-b border-[#2a2c38] flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#15161b] border border-[#2a2c38]">
@@ -770,7 +770,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
             {/* BUY / SELL Shares Box */}
             <section
               aria-label="Buy and Sell Shares"
-              className="relative rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-4 flex flex-col gap-3.5"
+              className="relative rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4 flex flex-col gap-3.5"
             >
               <div className="pointer-events-none absolute -top-3 right-3 left-3 z-20 flex flex-col items-center gap-1">
                 <AnimatePresence>
@@ -995,7 +995,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
             </section>
 
             {/* Bonding Curve Progress Card */}
-            <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-4 flex flex-col gap-2.5">
+            <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4 flex flex-col gap-2.5">
               <div className="flex items-center justify-between font-mono text-xs">
                 <span className="font-bold text-white">
                   bonding curve progress: {poolStats.curveFilledPct.toFixed(1)}%
@@ -1016,7 +1016,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
             </div>
 
             {/* Empire Card & 0.3% Creator Reward Badge */}
-            <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-4 flex flex-col gap-3">
+            <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4 flex flex-col gap-3">
               <div className="flex items-start gap-3">
                 <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-[#15161b]">
                   <EmpireAvatar

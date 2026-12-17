@@ -1517,7 +1517,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#15161b] cyber-grid-bg text-slate-100">
+    <div className="min-h-screen bg-[#000000] cyber-grid-bg text-slate-100">
       <div className="pointer-events-none fixed top-[74px] left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-1.5">
         <AnimatePresence>
           {arcadePopups.map((pop) => (
@@ -1527,12 +1527,12 @@ export default function App() {
               animate={{ opacity: 1, y: -12, scale: 1 }}
               exit={{ opacity: 0, y: -38, scale: 0.92 }}
               transition={{ duration: 0.75, ease: 'easeOut' }}
-              className={`px-3.5 py-1.5 rounded-xl border font-mono text-xs font-extrabold shadow-2xl flex items-center gap-2 whitespace-nowrap ${
+              className={`px-3.5 py-1.5 rounded-full border font-mono text-xs font-extrabold shadow-2xl flex items-center gap-2 whitespace-nowrap ${
                 pop.tone === 'buy'
-                  ? 'bg-[#4ade80] border-emerald-100 text-[#15161b] shadow-[0_0_24px_rgba(74,222,128,0.5)]'
+                  ? 'bg-[#4ade80] border-emerald-100 text-black shadow-[0_0_24px_rgba(74,222,128,0.5)]'
                   : pop.tone === 'sell'
-                    ? 'bg-[#f87171] border-red-100 text-[#15161b] shadow-[0_0_24px_rgba(248,113,113,0.5)]'
-                    : 'bg-[#facc15] border-yellow-100 text-[#15161b] shadow-[0_0_24px_rgba(250,204,21,0.5)]'
+                    ? 'bg-[#f87171] border-red-100 text-black shadow-[0_0_24px_rgba(248,113,113,0.5)]'
+                    : 'bg-[#facc15] border-yellow-100 text-black shadow-[0_0_24px_rgba(250,204,21,0.5)]'
               }`}
             >
               <span>{pop.text}</span>
@@ -1571,6 +1571,9 @@ export default function App() {
           <Header
             wallet={wallet}
             isAdmin={isAdmin}
+            activities={activities}
+            plots={plots}
+            onSelectPlot={handleSelectPlot}
             onOpenHowItWorks={() => setIsHowItWorksOpen(true)}
             onOpenLoginModal={() => setIsLoginModalOpen(true)}
             onOpenProfileDrawer={(initialAction = 'none') => {
@@ -1582,7 +1585,7 @@ export default function App() {
             }}
           />
 
-          <main className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-4 pb-6 flex flex-col gap-5">
+          <main className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-3.5 pb-6 flex flex-col gap-5">
             <LiveTicker events={activities} />
 
             {activeTab === 'map' && (

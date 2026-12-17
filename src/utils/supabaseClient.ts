@@ -376,8 +376,8 @@ export async function fetchEmpiresFromSupabase(): Promise<Plot[] | null> {
 
 /**
  * Fetches live Empires from Supabase `empires` table.
- * If the table is completely empty, automatically seeds the 15 initial tradeable
- * Empires (1B supply, 20% Admin shares -> VITE_ADMIN_WALLET, $0.00 pool USDT).
+ * If the table has fewer than 15 rows, automatically seeds any missing entries from
+ * the 15 initial tradeable Empires (1B supply, 20% Admin shares -> VITE_ADMIN_WALLET, $0.00 pool USDT).
  */
 export async function ensureSeededEmpiresInSupabase(): Promise<Plot[] | null> {
   const client = getSupabaseClient();
@@ -385,20 +385,27 @@ export async function ensureSeededEmpiresInSupabase(): Promise<Plot[] | null> {
 
   const existing = await fetchEmpiresFromSupabase();
   if (!existing) return null;
-  if (existing.length > 0) return existing;
+  if (existing.length >= 15) return existing;
 
   if (!seedingInFlight) {
     seedingInFlight = (async () => {
       try {
-        const seeded = createSeededEmpires(ADMIN_PHANTOM_WALLET).map((p) => ({
-          ...serializePlotForSupabase(p),
-          created_at: new Date(p.createdAt || Date.now()).toISOString(),
-        }));
-        const { error } = await client
-          .from('empires')
-          .upsert(seeded, { onConflict: 'id', ignoreDuplicates: true });
-        if (error) {
-          console.warn('Supabase initial seed warning:', error.message);
+        const existingIds = new Set(existing.map((e) => e.id));
+        const existingCoords = new Set(existing.map((e) => e.coord));
+        const missingSeeded = createSeededEmpires(ADMIN_PHANTOM_WALLET)
+          .filter((p) => !existingIds.has(p.id) && !existingCoords.has(p.coord))
+          .map((p) => ({
+            ...serializePlotForSupabase(p),
+            created_at: new Date(p.createdAt || Date.now()).toISOString(),
+          }));
+
+        if (missingSeeded.length > 0) {
+          const { error } = await client
+            .from('empires')
+            .upsert(missingSeeded, { onConflict: 'id', ignoreDuplicates: true });
+          if (error) {
+            console.warn('Supabase initial seed warning:', error.message);
+          }
         }
       } catch (err) {
         console.warn('Supabase initial seed failed:', err);

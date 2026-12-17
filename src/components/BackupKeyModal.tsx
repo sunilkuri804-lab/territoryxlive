@@ -90,7 +90,7 @@ export const BackupKeyModal: React.FC<BackupKeyModalProps> = ({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.94, y: 8 }}
           transition={{ type: 'spring', damping: 26, stiffness: 360 }}
-          className="relative w-full max-w-md rounded-2xl bg-[#1a1b22] border border-[#facc15]/45 p-5 sm:p-6 shadow-[0_24px_70px_rgba(0,0,0,0.85)] max-h-[92vh] overflow-y-auto flex flex-col gap-4"
+          className="relative w-full max-w-md rounded-3xl bg-[#0a0b0e] border border-[#facc15]/45 p-5 sm:p-6 shadow-[0_24px_70px_rgba(0,0,0,0.92)] max-h-[92vh] overflow-y-auto flex flex-col gap-4"
         >
           {/* Header */}
           <div className="flex items-start gap-3">

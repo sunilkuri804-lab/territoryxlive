@@ -83,7 +83,7 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
   return (
     <section className="w-full flex flex-col gap-4">
       {/* Header & Legend */}
-      <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
             <Grid2X2 className="w-5 h-5 text-[#4ade80]" />
@@ -157,7 +157,7 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
           </button>
         </div>
       ) : inspectedCoord ? (
-        <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="font-mono text-xs text-slate-300">
             Plot <strong className="text-[#4ade80]">{inspectedCoord}</strong> is unclaimed territory. Launch an Empire here for $0 fee!
           </div>
@@ -177,7 +177,7 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
       ) : null}
 
       {/* 10x10 Grid */}
-      <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-2.5 sm:p-4 overflow-x-auto">
+      <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-2.5 sm:p-4 overflow-x-auto">
         <div className="min-w-[680px] grid grid-cols-10 gap-1.5 sm:gap-2">
           {ROW_LABELS.map((rowChar, rIdx) =>
             Array.from({ length: 10 }, (_, cIdx) => {

@@ -1,6 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { Crown, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  Crown,
+  Heart,
+  Plus,
+  Search,
+  Sparkles,
+  UserCheck,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import {
+  ADMIN_PHANTOM_WALLET,
   BONDING_CURVE_CAP_SHARES,
   GRADUATION_MC_USDT,
   TOTAL_PLOT_SUPPLY,
@@ -8,12 +19,14 @@ import {
 import { ActivityEvent, Plot, UserHolding, WalletState } from '../types/territory';
 import {
   formatCompactUsdt,
+  formatSharePrice,
   formatShares,
+  formatUsdt,
   shortenAddress,
 } from '../utils/bondingCurve';
 import { EmpireAvatar } from './EmpireAvatar';
 
-type ArenaFilter = 'bump' | 'top' | 'new' | 'portfolio';
+type SocialSubTab = 'arena' | 'following' | 'top';
 
 interface WarMapProps {
   plots: Plot[];
@@ -26,6 +39,9 @@ interface WarMapProps {
   holdings: Record<string, UserHolding>;
 }
 
+const LIKES_STORAGE_KEY = 'territoryx_liked_empires_v1';
+const FOLLOWS_STORAGE_KEY = 'territoryx_followed_creators_v1';
+
 function getGainPct(plot: Plot): number {
   const hist = plot.priceHistory;
   if (!hist || hist.length < 2) return 0;
@@ -33,6 +49,29 @@ function getGainPct(plot: Plot): number {
   const latest = hist[hist.length - 1].price;
   if (first <= 0) return 0;
   return ((latest - first) / first) * 100;
+}
+
+function formatSocialTimeAgo(timestamp?: number): string {
+  if (!timestamp) return 'now';
+  const sec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (sec < 30) return 'now';
+  if (sec < 60) return `${sec}s`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h`;
+  return `${Math.floor(hr / 24)}d`;
+}
+
+function loadStringArray(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 export const WarMap: React.FC<WarMapProps> = ({
@@ -45,19 +84,61 @@ export const WarMap: React.FC<WarMapProps> = ({
   wallet,
   holdings,
 }) => {
-  const [filter, setFilter] = useState<ArenaFilter>('bump');
+  const [activeSubTab, setActiveSubTab] = useState<SocialSubTab>('arena');
   const [searchQuery, setSearchQuery] = useState('');
+  const [likedIds, setLikedIds] = useState<string[]>(() => loadStringArray(LIKES_STORAGE_KEY));
+  const [followedCreators, setFollowedCreators] = useState<string[]>(() =>
+    loadStringArray(FOLLOWS_STORAGE_KEY)
+  );
 
-  // Count real trades per Empire from live activity ledger
-  const tradesCountByEmpire = useMemo(() => {
+  useEffect(() => {
+    try {
+      localStorage.setItem(LIKES_STORAGE_KEY, JSON.stringify(likedIds));
+    } catch {
+      // ignore
+    }
+  }, [likedIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FOLLOWS_STORAGE_KEY, JSON.stringify(followedCreators));
+    } catch {
+      // ignore
+    }
+  }, [followedCreators]);
+
+  const likedSet = useMemo(() => new Set(likedIds), [likedIds]);
+  const followedSet = useMemo(() => new Set(followedCreators), [followedCreators]);
+
+  const toggleLike = (empireKey: string) => {
+    setLikedIds((prev) =>
+      prev.includes(empireKey) ? prev.filter((id) => id !== empireKey) : [...prev, empireKey]
+    );
+  };
+
+  const toggleFollow = (creatorWallet: string) => {
+    if (!creatorWallet) return;
+    setFollowedCreators((prev) =>
+      prev.includes(creatorWallet)
+        ? prev.filter((w) => w !== creatorWallet)
+        : [...prev, creatorWallet]
+    );
+  };
+
+  // Real trades count & latest real trade summary per Empire
+  const { tradesCountByEmpire, latestTradeByEmpire } = useMemo(() => {
     const counts = new Map<string, number>();
+    const latest = new Map<string, ActivityEvent>();
     for (const act of activities) {
       if (act.type !== 'BUY' && act.type !== 'SELL') continue;
       const key = act.empireId || act.ticker || '';
       if (!key) continue;
       counts.set(key, (counts.get(key) ?? 0) + 1);
+      if (!latest.has(key)) {
+        latest.set(key, act);
+      }
     }
-    return counts;
+    return { tradesCountByEmpire: counts, latestTradeByEmpire: latest };
   }, [activities]);
 
   const empireCards = useMemo(() => {
@@ -83,6 +164,8 @@ export const WarMap: React.FC<WarMapProps> = ({
         );
         const tradesCount =
           tradesCountByEmpire.get(key) ?? tradesCountByEmpire.get(plot.ticker) ?? 0;
+        const latestTrade =
+          latestTradeByEmpire.get(key) ?? latestTradeByEmpire.get(plot.ticker) ?? null;
         return {
           plot,
           key,
@@ -90,16 +173,17 @@ export const WarMap: React.FC<WarMapProps> = ({
           marketCap,
           bondingPct,
           tradesCount,
+          latestTrade,
         };
       })
       .sort((a, b) => b.marketCap - a.marketCap)
       .map((item, idx) => ({ ...item, rank: idx + 1 }));
-  }, [plots, tradesCountByEmpire]);
+  }, [plots, tradesCountByEmpire, latestTradeByEmpire]);
 
-  // Top #1 Empire by Market Cap = 👑 KING OF THE EMPIRE Spotlight
+  // #1 King of the Empire spotlight
   const kingEmpire = empireCards[0] ?? null;
 
-  // Pump.fun Sort & Search
+  // Filter & Sort by Sub-Tab + Search
   const filteredCards = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     let list = empireCards;
@@ -109,60 +193,94 @@ export const WarMap: React.FC<WarMapProps> = ({
         (c) =>
           c.plot.empireName.toLowerCase().includes(q) ||
           c.plot.ticker.toLowerCase().includes(q) ||
+          c.plot.coord.toLowerCase().includes(q) ||
           (c.plot.creatorWallet || '').toLowerCase().includes(q)
       );
     }
 
-    if (filter === 'top') {
+    if (activeSubTab === 'top') {
       return list;
     }
-    if (filter === 'new') {
-      return [...list].sort(
-        (a, b) => (b.plot.createdAt ?? 0) - (a.plot.createdAt ?? 0)
-      );
-    }
-    if (filter === 'portfolio') {
+
+    if (activeSubTab === 'following') {
       return list.filter((c) => {
-        const isCreator =
+        const creator = c.plot.creatorWallet || c.plot.ownerWallet || '';
+        const isFollowed = followedSet.has(creator);
+        const isMine =
           wallet.address &&
-          (c.plot.creatorWallet === wallet.address || c.plot.ownerWallet === wallet.address);
+          (creator === wallet.address || c.plot.ownerWallet === wallet.address);
         const hasShares = (holdings[c.key]?.shares ?? 0) > 0.001;
-        return Boolean(isCreator || hasShares);
+        return Boolean(isFollowed || isMine || hasShares);
       });
     }
 
-    // Default Pump.fun 'bump' order: latest real trade bumps Empire card to the top
+    // Default 'arena': live bump order (most recently traded/created first)
     return [...list].sort((a, b) => {
       const aTime = a.plot.lastTradedAt ?? a.plot.createdAt ?? 0;
       const bTime = b.plot.lastTradedAt ?? b.plot.createdAt ?? 0;
       if (aTime !== bTime) return bTime - aTime;
       return a.rank - b.rank;
     });
-  }, [empireCards, filter, searchQuery, wallet.address, holdings]);
+  }, [empireCards, activeSubTab, searchQuery, followedSet, wallet.address, holdings]);
 
   return (
-    <section className="w-full flex flex-col gap-6">
-      {/* CENTERED PROMINENT [+ Create Empire] CTA */}
-      <div className="flex flex-col items-center justify-center pt-1 gap-2">
-        <button
-          type="button"
-          onClick={onOpenMintPicker}
-          className="px-6 py-2.5 rounded-xl bg-[#4ade80] hover:brightness-110 text-[#15161b] font-display text-lg sm:text-xl font-black tracking-tight shadow-[0_0_28px_rgba(74,222,128,0.35)] transition-all active:scale-95 cursor-pointer"
-        >
-          [+ Create Empire]
-        </button>
-        <span className="font-mono text-[11px] text-slate-400">
-          $0 Creation Fee · 1B Fixed Supply · 0.3% Creator Reward on every trade
-        </span>
-      </div>
-
-      {/* TOP SPOTLIGHT: 👑 KING OF THE EMPIRE */}
-      <div className="w-full max-w-xl mx-auto flex flex-col items-center gap-2.5">
-        <div className="flex items-center gap-2 font-display text-base sm:text-lg font-black text-[#facc15] tracking-tight">
-          <Crown className="w-5 h-5 fill-[#facc15] text-[#facc15]" />
-          <span>KING OF THE EMPIRE</span>
+    <section className="w-full flex flex-col gap-5">
+      {/* CLEAN UNDERLINE SUB-TABS: Arena | Following | Top Empires + Search */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08]">
+        <div className="flex items-center gap-6 overflow-x-auto no-scrollbar">
+          {(
+            [
+              { id: 'arena', label: 'Arena' },
+              { id: 'following', label: 'Following' },
+              { id: 'top', label: 'Top Empires' },
+            ] as const
+          ).map((tab) => {
+            const active = activeSubTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveSubTab(tab.id)}
+                className={`relative pb-3 pt-1 font-display text-sm sm:text-base font-bold whitespace-nowrap transition-colors ${
+                  active ? 'text-white' : 'text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {active && (
+                  <span className="absolute left-0 right-0 bottom-0 h-[2.5px] rounded-full bg-[#4ade80] shadow-[0_0_12px_rgba(74,222,128,0.8)]" />
+                )}
+              </button>
+            );
+          })}
         </div>
 
+        {/* Sleek Search Bar */}
+        <div className="pb-2.5 sm:pb-2 w-full sm:w-64">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search empire or $ticker..."
+              className="w-full h-9 rounded-full bg-[#0d0e12] border border-white/[0.08] focus:border-[#4ade80]/70 focus:outline-none pl-8 pr-8 text-xs text-white placeholder:text-slate-500"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* SPOTLIGHT & LAUNCH PROMO CARD: 👑 KING OF THE EMPIRE + [+ Create Empire] */}
+      <div className="grid grid-cols-1 lg:grid-cols-[1.5fr_0.9fr] gap-3.5">
         {kingEmpire ? (
           <div
             role="button"
@@ -174,10 +292,9 @@ export const WarMap: React.FC<WarMapProps> = ({
                 onSelectPlot(kingEmpire.plot, 'buy');
               }
             }}
-            className="w-full rounded-2xl bg-[#1c1e26] border-2 border-[#facc15]/80 hover:border-[#facc15] shadow-[0_0_32px_rgba(250,204,21,0.16)] p-4 flex items-stretch gap-4 cursor-pointer transition-all hover:-translate-y-0.5"
+            className="rounded-3xl bg-[#0d0e12] border border-[#facc15]/40 hover:border-[#facc15]/80 p-4 flex items-center gap-3.5 cursor-pointer transition-all hover:bg-[#111319] shadow-[0_0_32px_rgba(250,204,21,0.08)]"
           >
-            {/* Large Square Logo */}
-            <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl overflow-hidden shrink-0 border border-[#facc15]/60 bg-[#15161b] flex items-center justify-center">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden shrink-0 border border-[#facc15]/50 bg-black">
               <EmpireAvatar
                 name={kingEmpire.plot.empireName}
                 ticker={kingEmpire.plot.ticker}
@@ -189,143 +306,108 @@ export const WarMap: React.FC<WarMapProps> = ({
               />
             </div>
 
-            {/* Details */}
-            <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
-              <div className="text-xs font-mono text-sky-300 truncate">
-                Created by{' '}
-                <span className="font-semibold">
-                  {shortenAddress(kingEmpire.plot.creatorWallet || kingEmpire.plot.ownerWallet)}
-                </span>{' '}
-                <span className="text-[#facc15]">· 0.3% Creator Reward</span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs tabular-nums">
-                <span className="text-[#4ade80] font-extrabold">
-                  market cap: {formatCompactUsdt(kingEmpire.marketCap)}
+            <div className="flex-1 min-w-0 flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-extrabold tracking-wider text-[#facc15]">
+                  <Crown className="w-3.5 h-3.5 fill-[#facc15]" />
+                  <span>KING OF THE EMPIRE</span>
                 </span>
-                <span className="text-slate-400">
-                  trades: {kingEmpire.tradesCount}
+                <span className="px-2 py-0.5 rounded-full bg-[#4ade80]/15 border border-[#4ade80]/30 font-mono text-[11px] font-extrabold text-[#4ade80] tabular-nums">
+                  $MC {formatCompactUsdt(kingEmpire.marketCap)}
                 </span>
               </div>
 
-              <div className="font-display text-base sm:text-lg font-extrabold text-white truncate">
-                {kingEmpire.plot.empireName}{' '}
+              <div className="flex items-baseline gap-2 truncate">
+                <span className="font-display text-base sm:text-lg font-extrabold text-white truncate">
+                  {kingEmpire.plot.empireName}
+                </span>
                 <span className="font-mono text-xs font-bold text-slate-400">
-                  [{kingEmpire.plot.ticker}]
+                  ${kingEmpire.plot.ticker}
                 </span>
               </div>
 
-              {/* Glowing Progress Bar */}
-              <div>
-                <div className="flex justify-between font-mono text-[10px] text-slate-400 mb-1 tabular-nums">
-                  <span>bonding curve · {formatCompactUsdt(GRADUATION_MC_USDT)} goal</span>
-                  <span className="text-[#facc15] font-bold">{kingEmpire.bondingPct}%</span>
-                </div>
-                <div className="h-2.5 rounded-full bg-[#15161b] border border-[#2a2c38] overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#facc15] to-[#4ade80] shadow-[0_0_12px_rgba(74,222,128,0.5)] transition-all duration-300"
-                    style={{ width: `${Math.max(4, kingEmpire.bondingPct)}%` }}
-                  />
-                </div>
+              <div className="flex items-center gap-3 font-mono text-[11px] text-slate-400 tabular-nums">
+                <span>
+                  by {shortenAddress(kingEmpire.plot.creatorWallet || kingEmpire.plot.ownerWallet)}
+                </span>
+                <span>·</span>
+                <span>{kingEmpire.tradesCount} trades</span>
+              </div>
+
+              <div className="mt-1 h-1.5 w-full rounded-full bg-black border border-white/[0.06] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#facc15] to-[#4ade80]"
+                  style={{ width: `${Math.max(4, kingEmpire.bondingPct)}%` }}
+                />
               </div>
             </div>
           </div>
         ) : (
-          <div className="w-full rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-5 text-center flex flex-col items-center gap-2">
-            <p className="text-xs sm:text-sm text-slate-300">
-              No Empires launched yet. Click <span className="text-[#4ade80] font-bold">[+ Create Empire]</span> to claim the{' '}
-              <span className="text-[#facc15] font-bold">KING OF THE EMPIRE</span> crown for $0!
-            </p>
-            <span className="font-mono text-[11px] text-slate-400">
-              1,000,000,000 fixed supply · Automatic bonding curve · 0.3% Creator Reward on every trade
-            </span>
+          <div className="rounded-3xl bg-[#0d0e12] border border-white/[0.08] p-4 flex items-center justify-center text-xs font-mono text-slate-400">
+            No Empires launched yet. Be the first King of the Empire!
           </div>
         )}
-      </div>
 
-      {/* SEARCH + SORT CONTROLS */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-[#2a2c38]">
-        {/* Search Input */}
-        <form
-          onSubmit={(e) => e.preventDefault()}
-          className="flex items-center gap-2 w-full sm:max-w-sm"
-        >
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="search for empire or ticker"
-              className="w-full h-10 rounded-xl bg-[#1c1e26] border border-[#2a2c38] focus:border-[#4ade80] focus:outline-none pl-9 pr-3 text-xs sm:text-sm text-white placeholder:text-slate-500"
-            />
+        {/* [+ Create Empire] Promo CTA Card */}
+        <div className="rounded-3xl bg-gradient-to-br from-[#0f1712] via-[#0b0d0e] to-[#0a0b0e] border border-[#4ade80]/30 p-4 flex flex-col justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-1.5 font-mono text-[10px] font-extrabold text-[#4ade80] uppercase tracking-wider">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>$0 Fair Launch · 1B Supply</span>
+            </div>
+            <h2 className="font-display text-base sm:text-lg font-extrabold text-white mt-1 leading-snug">
+              Launch your own Empire &amp; earn 0.3% on every trade
+            </h2>
           </div>
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="h-10 px-3 rounded-xl bg-[#1c1e26] border border-[#2a2c38] text-xs font-mono text-slate-300 hover:text-white"
-            >
-              clear
-            </button>
-          )}
-        </form>
 
-        {/* Sort Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-          {(
-            [
-              { id: 'bump', label: 'sort: bump order' },
-              { id: 'top', label: 'market cap' },
-              { id: 'new', label: 'creation time' },
-              { id: 'portfolio', label: 'my empires' },
-            ] as const
-          ).map((tab) => {
-            const active = filter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-xl font-mono text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 ${
-                  active
-                    ? 'bg-[#4ade80] text-[#15161b]'
-                    : 'bg-[#1c1e26] hover:bg-[#252833] border border-[#2a2c38] text-slate-300'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            onClick={onOpenMintPicker}
+            className="w-full min-h-[42px] px-4 rounded-full bg-[#4ade80] hover:brightness-110 text-black font-display font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-[0_0_24px_rgba(74,222,128,0.28)] transition-all active:scale-95"
+          >
+            <Plus className="w-4 h-4 stroke-[2.8]" />
+            <span>[+ Create Empire]</span>
+          </button>
         </div>
       </div>
 
-      {/* Empty Search / Filter State */}
-      {empireCards.length > 0 && filteredCards.length === 0 && (
-        <div className="rounded-2xl bg-[#1c1e26] border border-[#2a2c38] p-8 text-center flex flex-col items-center gap-3">
-          <p className="text-xs sm:text-sm text-slate-300 font-mono">
-            No Empires match your current filter.
+      {/* Empty Following / Search State */}
+      {filteredCards.length === 0 && (
+        <div className="rounded-3xl bg-[#0d0e12] border border-white/[0.08] p-8 text-center flex flex-col items-center gap-3">
+          <p className="text-xs sm:text-sm text-slate-400 font-mono max-w-md">
+            {activeSubTab === 'following'
+              ? 'You are not following any Empire creators yet. Tap Follow on any card in the Arena or buy an Empire to track it here.'
+              : 'No Empires match your search.'}
           </p>
           <button
             type="button"
             onClick={() => {
-              setFilter('bump');
+              setActiveSubTab('arena');
               setSearchQuery('');
             }}
-            className="px-4 py-2 rounded-xl bg-[#4ade80] text-[#15161b] text-xs font-extrabold"
+            className="px-5 py-2 rounded-full bg-white text-black font-display text-xs font-extrabold"
           >
-            reset filters
+            Explore Arena
           </button>
         </div>
       )}
 
-      {/* PUMP.FUN HORIZONTAL EMPIRE CARDS GRID */}
+      {/* SOCIAL-TRADING FEED POSTS (X / Pump.fun Mobile App Style) */}
       {filteredCards.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
           {filteredCards.map(
-            ({ plot, key, changePct, marketCap, bondingPct, tradesCount }) => {
+            ({ plot, key, rank, changePct, marketCap, bondingPct, tradesCount, latestTrade }) => {
               const isPumping = changePct >= 0;
               const isSelected = selectedPlotId === plot.id;
+              const creatorWallet = plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET;
+              const isGenesisAdminCreator = creatorWallet === ADMIN_PHANTOM_WALLET;
+              const creatorHandle = isGenesisAdminCreator
+                ? '@TerritoryX'
+                : `@${creatorWallet.slice(0, 4)}..${creatorWallet.slice(-4)}`;
+              const postTime = formatSocialTimeAgo(plot.lastTradedAt ?? plot.createdAt);
+              const isLiked = likedSet.has(key);
+              const likeCount = (tradesCount > 0 ? Math.min(9, tradesCount) : 0) + (isLiked ? 1 : 0);
+              const isFollowing = followedSet.has(creatorWallet);
               const userHolding = holdings[key]?.shares ?? 0;
 
               const tradeFlashSide =
@@ -339,100 +421,209 @@ export const WarMap: React.FC<WarMapProps> = ({
                   : tradeFlashSide === 'sell'
                     ? 'animate-pump-sell border-[#f87171] shadow-[0_0_24px_rgba(248,113,113,0.45)]'
                     : isSelected
-                      ? 'border-[#4ade80]'
-                      : 'border-[#2a2c38] hover:border-[#4ade80]/60';
+                      ? 'border-[#4ade80]/70'
+                      : 'border-white/[0.08] hover:border-white/[0.16]';
+
+              const pitchCopy = latestTrade
+                ? `${latestTrade.type === 'BUY' ? '🟢 Buy' : '🔴 Sell'}: ${latestTrade.summary} · Bonding curve ${bondingPct}% filled.`
+                : `Live on the 1B bonding curve · Plot ${plot.coord} · Creators earn 0.3% SPL-USDT on every trade.`;
 
               return (
-                <div
+                <article
                   key={`${plot.id}-${tradeFlashSide ? recentTradeFlash?.nonce : 'base'}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onSelectPlot(plot, 'buy')}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectPlot(plot, 'buy');
-                    }
-                  }}
-                  className={`group rounded-2xl bg-[#1c1e26] border p-3.5 flex items-stretch gap-3.5 cursor-pointer transition-all hover:-translate-y-0.5 ${shakeAnimClass}`}
+                  className={`rounded-3xl bg-[#0a0b0e] border p-4 flex flex-col gap-3 transition-all ${shakeAnimClass}`}
                 >
-                  {/* LEFT: Large Square Empire Image */}
-                  <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl overflow-hidden shrink-0 bg-[#15161b] flex items-center justify-center">
-                    <EmpireAvatar
-                      name={plot.empireName}
-                      ticker={plot.ticker}
-                      color={plot.color}
-                      logoUrl={plot.logoUrl}
-                      iconId={plot.iconId}
-                      size="full"
-                      shape="square"
-                    />
+                  {/* 1. Social Header: Creator Avatar + Handle + Timestamp + Follow Toggle */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onSelectPlot(plot, 'buy')}
+                        className="w-9 h-9 rounded-full overflow-hidden border border-white/[0.12] bg-black shrink-0"
+                      >
+                        <EmpireAvatar
+                          name={plot.empireName}
+                          ticker={plot.ticker}
+                          color={plot.color}
+                          logoUrl={plot.logoUrl}
+                          iconId={plot.iconId}
+                          size="full"
+                          shape="circle"
+                        />
+                      </button>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-display text-xs sm:text-sm font-bold text-white truncate">
+                            {creatorHandle}
+                          </span>
+                          {rank === 1 && (
+                            <Crown className="w-3.5 h-3.5 text-[#facc15] fill-[#facc15] shrink-0" />
+                          )}
+                          <span className="font-mono text-[11px] text-slate-500">
+                            · {postTime}
+                          </span>
+                        </div>
+                        <div className="font-mono text-[10px] text-slate-500">
+                          Rank #{rank} · Plot {plot.coord}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleFollow(creatorWallet)}
+                      className={`min-h-[32px] px-3 rounded-full font-mono text-[11px] font-bold flex items-center gap-1 transition-all active:scale-95 shrink-0 ${
+                        isFollowing
+                          ? 'bg-white/10 text-white border border-white/20'
+                          : 'bg-white text-black hover:bg-slate-200'
+                      }`}
+                    >
+                      {isFollowing ? (
+                        <>
+                          <UserCheck className="w-3 h-3" />
+                          <span>Following</span>
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus className="w-3 h-3" />
+                          <span>Follow</span>
+                        </>
+                      )}
+                    </button>
                   </div>
 
-                  {/* RIGHT: Signature Pump.fun Empire Metadata & Curve Progress */}
-                  <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
-                    <div className="text-[11px] font-mono text-sky-300 truncate">
-                      Created by{' '}
-                      <span className="font-semibold">
-                        {shortenAddress(plot.creatorWallet || plot.ownerWallet)}
-                      </span>{' '}
-                      <span className="text-slate-400">· Plot {plot.coord}</span>
+                  {/* 2. Social Callout Copy */}
+                  <p className="text-xs sm:text-[13px] text-slate-300 leading-relaxed">
+                    {pitchCopy}
+                  </p>
+
+                  {/* 3. Embedded Rounded Dark Empire Market Cap Card (Tap -> Full-Screen Trade Page) */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onSelectPlot(plot, 'buy')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectPlot(plot, 'buy');
+                      }
+                    }}
+                    className="rounded-2xl bg-[#111216] hover:bg-[#16181e] border border-white/[0.08] p-3 flex items-center gap-3 cursor-pointer transition-colors"
+                  >
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden shrink-0 bg-black border border-white/[0.08]">
+                      <EmpireAvatar
+                        name={plot.empireName}
+                        ticker={plot.ticker}
+                        color={plot.color}
+                        logoUrl={plot.logoUrl}
+                        iconId={plot.iconId}
+                        size="full"
+                        shape="square"
+                      />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 font-mono text-xs tabular-nums">
-                      <span className="text-[#4ade80] font-extrabold truncate">
-                        market cap: {formatCompactUsdt(marketCap)}
-                      </span>
-                      <span className="text-slate-400 shrink-0">
-                        trades: {tradesCount}
-                      </span>
-                    </div>
+                    <div className="flex-1 min-w-0 flex flex-col gap-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex items-baseline gap-1.5">
+                          <h3 className="font-display font-extrabold text-sm sm:text-base text-white truncate">
+                            {plot.empireName}
+                          </h3>
+                          <span className="font-mono text-[11px] font-bold text-slate-400 shrink-0">
+                            ${plot.ticker}
+                          </span>
+                        </div>
 
-                    <div className="flex items-baseline justify-between gap-2 min-w-0">
-                      <h3 className="font-display font-extrabold text-sm sm:text-base text-white truncate group-hover:text-[#4ade80] transition-colors">
-                        {plot.empireName}{' '}
-                        <span className="font-mono text-xs font-bold text-slate-400">
-                          [{plot.ticker}]
+                        {/* Crisp $MC Badge */}
+                        <span className="px-2 py-0.5 rounded-full bg-[#4ade80]/15 border border-[#4ade80]/30 font-mono text-[11px] font-extrabold text-[#4ade80] tabular-nums shrink-0">
+                          $MC {formatCompactUsdt(marketCap)}
                         </span>
-                      </h3>
-                      <span
-                        className={`font-mono text-[11px] font-bold tabular-nums shrink-0 ${
-                          isPumping ? 'text-[#4ade80]' : 'text-[#f87171]'
-                        }`}
-                      >
-                        {isPumping ? '+' : ''}
-                        {changePct.toFixed(1)}%
-                      </span>
-                    </div>
+                      </div>
 
-                    {/* Green Bonding Curve Progress Bar */}
-                    <div>
-                      <div className="flex items-center justify-between font-mono text-[10px] text-slate-400 mb-1 tabular-nums">
-                        <span>0.3% creator reward</span>
-                        <span className="text-[#4ade80] font-bold">
+                      <div className="flex items-center justify-between gap-2 font-mono text-xs tabular-nums">
+                        <span className="text-white font-bold">
+                          {formatSharePrice(plot.currentPrice)}
+                        </span>
+                        <span
+                          className={`font-bold ${
+                            isPumping ? 'text-[#4ade80]' : 'text-[#f87171]'
+                          }`}
+                        >
+                          {isPumping ? '+' : ''}
+                          {changePct.toFixed(1)}%
+                        </span>
+                      </div>
+
+                      {/* Thin Bonding Curve Progress Bar */}
+                      <div className="flex items-center gap-2 mt-0.5">
+                        <div className="flex-1 h-1.5 rounded-full bg-black overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#4ade80] transition-all duration-300"
+                            style={{ width: `${Math.max(3, bondingPct)}%` }}
+                          />
+                        </div>
+                        <span className="font-mono text-[10px] text-slate-400 tabular-nums">
                           {bondingPct}%
                         </span>
                       </div>
-                      <div className="h-2 rounded-full bg-[#15161b] border border-[#2a2c38] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-[#4ade80] transition-all duration-300"
-                          style={{ width: `${Math.max(3, bondingPct)}%` }}
-                        />
-                      </div>
+                    </div>
+                  </div>
+
+                  {/* 4. Bottom Engagement Bar */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex items-center gap-4 font-mono text-xs text-slate-400">
+                      <button
+                        type="button"
+                        onClick={() => toggleLike(key)}
+                        aria-label={`Like ${plot.empireName}`}
+                        className={`min-h-[34px] flex items-center gap-1.5 transition-colors ${
+                          isLiked ? 'text-[#f87171]' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <Heart className={`w-4 h-4 ${isLiked ? 'fill-[#f87171]' : ''}`} />
+                        <span className="tabular-nums">{likeCount}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onSelectPlot(plot, 'buy')}
+                        className="min-h-[34px] flex items-center gap-1.5 text-slate-400 hover:text-white transition-colors"
+                      >
+                        <Activity className="w-3.5 h-3.5 text-[#4ade80]" />
+                        <span className="tabular-nums">{tradesCount}</span>
+                      </button>
+
+                      <span className="hidden sm:inline text-[11px] text-slate-500 tabular-nums">
+                        Pool {formatUsdt(plot.liquidityPoolUsdt)}
+                      </span>
+
+                      {userHolding > 0.001 && (
+                        <span className="text-[11px] font-bold text-[#4ade80] tabular-nums">
+                          You: {formatShares(userHolding)}
+                        </span>
+                      )}
                     </div>
 
-                    {userHolding > 0.001 && (
-                      <div className="font-mono text-[10px] text-[#4ade80] truncate tabular-nums">
-                        you hold {formatShares(userHolding)} ${plot.ticker}
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSelectPlot(plot, 'buy')}
+                      className="min-h-[34px] px-4 rounded-full bg-[#4ade80] hover:brightness-110 text-black font-display font-extrabold text-xs transition-all active:scale-95 shrink-0"
+                    >
+                      Buy
+                    </button>
                   </div>
-                </div>
+                </article>
               );
             }
           )}
         </div>
       )}
+
+      {/* Subtle graduation footer note */}
+      <div className="text-center font-mono text-[11px] text-slate-600 pt-1">
+        0.3% Creator Reward on every Buy &amp; Sell · Curve graduates at{' '}
+        {formatCompactUsdt(GRADUATION_MC_USDT)} MC
+      </div>
     </section>
   );
 };

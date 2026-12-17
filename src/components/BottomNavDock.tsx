@@ -26,15 +26,6 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
       icon: Flame,
       active: activeTab === 'map' && !isWalletOpen,
       onClick: () => onSelectTab('map'),
-      activeStyle: 'bg-[#4ade80] text-[#15161b]',
-    },
-    {
-      id: 'create' as const,
-      label: 'Create',
-      icon: PlusCircle,
-      active: false,
-      onClick: onTriggerCreate,
-      activeStyle: 'bg-[#facc15] text-[#15161b]',
     },
     {
       id: 'field' as const,
@@ -42,7 +33,14 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
       icon: Grid2X2,
       active: activeTab === 'field' && !isWalletOpen,
       onClick: () => onSelectTab('field'),
-      activeStyle: 'bg-[#4ade80] text-[#15161b]',
+    },
+    {
+      id: 'create' as const,
+      label: 'Create',
+      icon: PlusCircle,
+      active: false,
+      isCreate: true,
+      onClick: onTriggerCreate,
     },
     {
       id: 'wallet' as const,
@@ -50,7 +48,6 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
       icon: Wallet,
       active: isWalletOpen,
       onClick: onTriggerWallet,
-      activeStyle: 'bg-[#4ade80] text-[#15161b]',
     },
     ...(isAdmin
       ? [
@@ -59,8 +56,8 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
             label: 'Admin',
             icon: ShieldCheck,
             active: activeTab === 'admin' && !isWalletOpen,
+            isAdminBtn: true,
             onClick: () => onSelectTab('admin'),
-            activeStyle: 'bg-[#facc15] text-[#15161b]',
           },
         ]
       : []),
@@ -69,31 +66,37 @@ export const BottomNavDock: React.FC<BottomNavDockProps> = ({
   return (
     <nav
       aria-label="Primary Navigation"
-      className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-xl"
+      className="fixed bottom-3.5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-md"
     >
       <div
-        className={`bg-[#1c1e26]/95 backdrop-blur-md rounded-2xl p-1.5 grid gap-1 shadow-[0_16px_45px_rgba(0,0,0,0.75)] border border-[#2f3241] ${
+        className={`bg-[#111217]/90 backdrop-blur-2xl rounded-full p-1.5 grid gap-1 shadow-[0_18px_50px_rgba(0,0,0,0.92)] border border-white/[0.12] ${
           isAdmin ? 'grid-cols-5' : 'grid-cols-4'
         }`}
       >
         {navItems.map((item) => {
           const Icon = item.icon;
-          const highlightAdmin = item.id === 'admin' && !item.active;
+          const isCreate = 'isCreate' in item && item.isCreate;
+          const isAdminBtn = 'isAdminBtn' in item && item.isAdminBtn;
+
           return (
             <button
               key={item.id}
               type="button"
               onClick={item.onClick}
-              className={`relative min-h-[50px] rounded-xl flex flex-col items-center justify-center gap-1 px-1 transition-all active:scale-95 ${
+              className={`min-h-[44px] rounded-full flex flex-col items-center justify-center gap-0.5 px-1 transition-all active:scale-95 ${
                 item.active
-                  ? `${item.activeStyle} font-extrabold`
-                  : highlightAdmin
-                    ? 'text-[#facc15] hover:bg-[#252834] border border-[#facc15]/40 font-semibold'
-                    : 'text-slate-400 hover:text-white hover:bg-[#252834] font-semibold'
+                  ? isAdminBtn
+                    ? 'bg-[#facc15] text-black font-extrabold'
+                    : 'bg-white text-black font-extrabold shadow-[0_4px_16px_rgba(255,255,255,0.2)]'
+                  : isCreate
+                    ? 'text-[#4ade80] hover:bg-white/[0.06] font-bold'
+                    : isAdminBtn
+                      ? 'text-[#facc15] hover:bg-white/[0.06] font-semibold'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.06] font-semibold'
               }`}
             >
-              <Icon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-              <span className="text-[10px] sm:text-[11px] tracking-tight whitespace-nowrap">
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="text-[10px] tracking-tight leading-none whitespace-nowrap">
                 {item.label}
               </span>
             </button>

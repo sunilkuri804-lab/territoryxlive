@@ -279,7 +279,7 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
   const tooltipOnLeft = hoveredRatio > 0.56;
 
   return (
-    <div className="rounded-2xl bg-[#15161b] border border-[#2a2c38] p-3 sm:p-3.5 shadow-inner">
+    <div className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-3 sm:p-3.5 shadow-inner">
       {/* Chart Header: ● LIVE + Live/Hovered Price + Mode Toggle + Timeframes */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
         <div className="flex items-center flex-wrap gap-2">
