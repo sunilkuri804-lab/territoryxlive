@@ -140,6 +140,12 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     setInfoMsg(null);
     setLoadingOption('google');
     try {
+      const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+      if (inIframe && ready) {
+        onClose();
+        login({ loginMethods: ['google', 'email'] });
+        return;
+      }
       await initOAuth({ provider: 'google' });
       onClose();
     } catch {
@@ -152,7 +158,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       }
       try {
         onClose();
-        login({ loginMethods: ['email', 'google'] });
+        login({ loginMethods: ['google', 'email'] });
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Google OAuth failed.');
       }
@@ -196,7 +202,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </h2>
               </div>
               <p className="text-xs text-slate-400 mt-1">
-                Privy Email OTP &amp; Google Login · Non-custodial Solana wallet ($0.00 starting USDC)
+                Privy Google &amp; Email OTP · Non-custodial Solana wallet ($0.00 starting USDC)
               </p>
             </div>
             <button
@@ -210,6 +216,43 @@ export const WalletModal: React.FC<WalletModalProps> = ({
           </div>
 
           <div className="rounded-2xl bg-[#15161b] border border-[#2a2c38] p-4 flex flex-col gap-3">
+            <button
+              type="button"
+              disabled={loadingOption !== null || oauthLoading}
+              onClick={handleGoogleLogin}
+              className="w-full min-h-[48px] px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(255,255,255,0.12)] transition-all active:scale-[0.99]"
+            >
+              <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.72-2.46 1.15-4.22 1.15-3.24 0-5.98-2.19-6.96-5.13H1.03v3.14C3.04 21.14 7.2 24 12 24Z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.04 14.01A7.18 7.18 0 0 1 4.66 12c0-.7.13-1.38.38-2.01V6.85H1.03A11.97 11.97 0 0 0 0 12c0 1.94.46 3.77 1.03 5.15l4.01-3.14Z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.86c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.2 0 3.04 2.86 1.03 6.85l4.01 3.14C6.02 7.05 8.76 4.86 12 4.86Z"
+                />
+              </svg>
+              <span>
+                {loadingOption === 'google' || oauthLoading
+                  ? 'Connecting Google...'
+                  : 'Continue with Google'}
+              </span>
+            </button>
+
+            <div className="flex items-center gap-2 text-[10px] font-mono text-slate-500">
+              <div className="flex-1 h-px bg-[#2a2c38]" />
+              <span>OR CONTINUE WITH EMAIL</span>
+              <div className="flex-1 h-px bg-[#2a2c38]" />
+            </div>
+
             {!otpSentTo ? (
               <form onSubmit={handleEmailSubmit} className="flex flex-col gap-2">
                 <div className="relative">
@@ -270,53 +313,16 @@ export const WalletModal: React.FC<WalletModalProps> = ({
               </form>
             )}
 
-            <div className="flex items-center gap-2 text-[10px] font-mono text-slate-500">
-              <div className="flex-1 h-px bg-[#2a2c38]" />
-              <span>OR</span>
-              <div className="flex-1 h-px bg-[#2a2c38]" />
-            </div>
-
-            <button
-              type="button"
-              disabled={loadingOption !== null || oauthLoading}
-              onClick={handleGoogleLogin}
-              className="w-full min-h-[46px] px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-950 font-bold text-sm flex items-center justify-center gap-2.5 transition-all active:scale-[0.99]"
-            >
-              <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.72-2.46 1.15-4.22 1.15-3.24 0-5.98-2.19-6.96-5.13H1.03v3.14C3.04 21.14 7.2 24 12 24Z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.04 14.01A7.18 7.18 0 0 1 4.66 12c0-.7.13-1.38.38-2.01V6.85H1.03A11.97 11.97 0 0 0 0 12c0 1.94.46 3.77 1.03 5.15l4.01-3.14Z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.86c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.2 0 3.04 2.86 1.03 6.85l4.01 3.14C6.02 7.05 8.76 4.86 12 4.86Z"
-                />
-              </svg>
-              <span>
-                {loadingOption === 'google' || oauthLoading
-                  ? 'Connecting...'
-                  : 'Continue with Google'}
-              </span>
-            </button>
-
             {ready && (
               <button
                 type="button"
                 onClick={() => {
                   onClose();
-                  login({ loginMethods: ['email', 'google'] });
+                  login({ loginMethods: ['google', 'email'] });
                 }}
                 className="w-full min-h-[38px] rounded-xl bg-[#1c1e26] hover:bg-[#252834] border border-[#2a2c38] text-xs font-mono text-slate-300 hover:text-[#4ade80] transition-colors"
               >
-                Open Privy Sign-In Window
+                Open Privy Account Selector
               </button>
             )}
           </div>

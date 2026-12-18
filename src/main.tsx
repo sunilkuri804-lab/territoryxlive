@@ -13,11 +13,11 @@ createRoot(document.getElementById('root')!).render(
         theme: 'dark',
         accentColor: '#4ade80',
         landingHeader: 'TerritoryX',
-        loginMessage: 'Sign in with Email OTP or Google to enter TerritoryX',
+        loginMessage: 'Continue with Google or Email OTP to enter TerritoryX',
         walletChainType: 'solana-only',
         walletList: [],
       },
-      loginMethods: ['email', 'google'],
+      loginMethods: ['google', 'email'],
       externalWallets: {
         disableAllExternalWallets: true,
         walletConnect: {

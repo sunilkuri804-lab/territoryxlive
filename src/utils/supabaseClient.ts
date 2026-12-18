@@ -159,6 +159,9 @@ export async function signInSupabaseGoogle(): Promise<{ ok: boolean; error?: str
       provider: 'google',
       options: {
         redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+        queryParams: {
+          prompt: 'select_account',
+        },
       },
     });
     if (error) return { ok: false, error: error.message };

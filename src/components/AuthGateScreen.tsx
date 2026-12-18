@@ -110,6 +110,12 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     setInfoMsg(null);
     setBusyAction('google');
     try {
+      const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+      if (inIframe && ready) {
+        // Inside an iframe, Privy's login modal launches Google OAuth in a popup account chooser
+        login({ loginMethods: ['google', 'email'] });
+        return;
+      }
       await initOAuth({ provider: 'google' });
     } catch (privyErr) {
       if (isSupabaseConfigured) {
@@ -119,9 +125,9 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
           return;
         }
       }
-      // Fall back to Privy interactive modal if headless OAuth redirect is blocked in frame
+      // Fall back to Privy interactive modal if headless OAuth redirect is blocked
       try {
-        login({ loginMethods: ['email', 'google'] });
+        login({ loginMethods: ['google', 'email'] });
       } catch {
         setError(
           privyErr instanceof Error
@@ -138,7 +144,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     setError(null);
     setInfoMsg(null);
     try {
-      login({ loginMethods: ['email', 'google'] });
+      login({ loginMethods: ['google', 'email'] });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open sign-in modal.');
     }
@@ -163,7 +169,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
               Territory<span className="text-[#4ade80]">X</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
-              Sign in with Email OTP or Google to enter the fair-launch social arena
+              Sign in with Google or Email OTP to enter the fair-launch social arena
             </p>
           </div>
         </div>
@@ -175,6 +181,56 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
             <span>Authentication Required</span>
           </span>
           <span className="text-[#4ade80] font-bold">Starts at $0.00 USDC</span>
+        </div>
+
+        {/* Prominent Google Account-Chooser Above Email Login */}
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={handleGoogleLogin}
+            className="w-full min-h-[50px] px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-[0_0_24px_rgba(255,255,255,0.14)] transition-all active:scale-[0.99] disabled:opacity-60"
+          >
+            <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.72-2.46 1.15-4.22 1.15-3.24 0-5.98-2.19-6.96-5.13H1.03v3.14C3.04 21.14 7.2 24 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.04 14.01A7.18 7.18 0 0 1 4.66 12c0-.7.13-1.38.38-2.01V6.85H1.03A11.97 11.97 0 0 0 0 12c0 1.94.46 3.77 1.03 5.15l4.01-3.14Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.86c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.2 0 3.04 2.86 1.03 6.85l4.01 3.14C6.02 7.05 8.76 4.86 12 4.86Z"
+              />
+            </svg>
+            <span>
+              {busyAction === 'google' || oauthLoading
+                ? 'Connecting Google...'
+                : 'Continue with Google'}
+            </span>
+          </button>
+
+          {ready && (
+            <button
+              type="button"
+              onClick={handleOpenPrivyModal}
+              className="w-full min-h-[38px] rounded-xl bg-[#15161b] hover:bg-[#252834] border border-[#2a2c38] text-[11px] font-mono font-semibold text-slate-300 hover:text-[#4ade80] transition-colors"
+            >
+              Open Privy Account Selector
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 text-[11px] font-mono text-slate-500">
+          <div className="flex-1 h-px bg-white/[0.08]" />
+          <span>OR CONTINUE WITH EMAIL</span>
+          <div className="flex-1 h-px bg-white/[0.08]" />
         </div>
 
         {/* Email OTP Form */}
@@ -244,56 +300,6 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
             </div>
           </form>
         )}
-
-        <div className="flex items-center gap-3 text-[11px] font-mono text-slate-500">
-          <div className="flex-1 h-px bg-white/[0.08]" />
-          <span>OR</span>
-          <div className="flex-1 h-px bg-white/[0.08]" />
-        </div>
-
-        {/* Google Account-Chooser */}
-        <div className="flex flex-col gap-2">
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={handleGoogleLogin}
-            className="w-full min-h-[48px] px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-950 font-bold text-sm flex items-center justify-center gap-2.5 transition-all active:scale-[0.99] disabled:opacity-60"
-          >
-            <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-              <path
-                fill="#4285F4"
-                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.72-2.46 1.15-4.22 1.15-3.24 0-5.98-2.19-6.96-5.13H1.03v3.14C3.04 21.14 7.2 24 12 24Z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.04 14.01A7.18 7.18 0 0 1 4.66 12c0-.7.13-1.38.38-2.01V6.85H1.03A11.97 11.97 0 0 0 0 12c0 1.94.46 3.77 1.03 5.15l4.01-3.14Z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 4.86c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.2 0 3.04 2.86 1.03 6.85l4.01 3.14C6.02 7.05 8.76 4.86 12 4.86Z"
-              />
-            </svg>
-            <span>
-              {busyAction === 'google' || oauthLoading
-                ? 'Connecting Google...'
-                : 'Continue with Google'}
-            </span>
-          </button>
-
-          {ready && (
-            <button
-              type="button"
-              onClick={handleOpenPrivyModal}
-              className="w-full min-h-[40px] rounded-xl bg-[#15161b] hover:bg-[#252834] border border-[#2a2c38] text-xs font-mono font-semibold text-slate-300 hover:text-[#4ade80] transition-colors"
-            >
-              Open Privy Account Selector
-            </button>
-          )}
-        </div>
 
         {infoMsg && (
           <div className="p-3 rounded-xl bg-[#4ade80]/15 border border-[#4ade80]/35 text-xs text-[#4ade80]">
