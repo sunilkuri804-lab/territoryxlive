@@ -8,12 +8,14 @@ import {
   Upload,
   Link2,
   Trash2,
+  Loader2,
 } from 'lucide-react';
 import {
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
   CREATOR_REWARD_PCT,
   EMPIRE_COLOR_PALETTE,
+  MIN_SOL_FOR_GAS,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import { WalletState } from '../types/territory';
@@ -38,7 +40,7 @@ interface MintModalProps {
     logoUrl?: string;
     initialBuyUsdt: number;
     targetPlot?: { coord: string; row: number; col: number } | null;
-  }) => { ok: boolean; error?: string };
+  }) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onOpenWalletModal: () => void;
   onOpenDepositModal: () => void;
 }
@@ -88,11 +90,13 @@ export const MintModal: React.FC<MintModalProps> = ({
   const [logoUrl, setLogoUrl] = useState('');
   const [imageMode, setImageMode] = useState<'upload' | 'url'>('upload');
   const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
       setError(null);
+      setIsSubmitting(false);
     }
   }, [isOpen]);
 
@@ -123,8 +127,9 @@ export const MintModal: React.FC<MintModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setError(null);
 
     if (!wallet.connected) {
@@ -143,14 +148,25 @@ export const MintModal: React.FC<MintModalProps> = ({
       setError('Ticker must be 2 to 6 alphanumeric characters.');
       return;
     }
-    if (parsedInitialBuy > 0 && parsedInitialBuy > wallet.usdtBalance) {
-      setError(
-        `Insufficient SPL-USDC balance (${formatUsdt(wallet.usdtBalance)}). Deposit USDC, swap SOL in Wallet, or set initial buy to $0.`
-      );
-      return;
+    if (parsedInitialBuy > 0) {
+      if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+        setError(
+          `At least ${MIN_SOL_FOR_GAS} SOL is required for Solana gas fees (current: ${(
+            wallet.solBalance ?? 0
+          ).toFixed(4)} SOL).`
+        );
+        return;
+      }
+      if (parsedInitialBuy > wallet.usdtBalance) {
+        setError(
+          `Insufficient SPL-USDC balance (${formatUsdt(wallet.usdtBalance)}). Deposit USDC, swap SOL in Wallet, or set initial buy to $0.`
+        );
+        return;
+      }
     }
 
-    const res = onCreateCoin({
+    setIsSubmitting(true);
+    const res = await onCreateCoin({
       name: cleanName,
       ticker: cleanTicker,
       color,
@@ -158,6 +174,7 @@ export const MintModal: React.FC<MintModalProps> = ({
       initialBuyUsdt: parsedInitialBuy,
       targetPlot: targetPlot ?? null,
     });
+    setIsSubmitting(false);
 
     if (!res.ok) {
       setError(res.error || 'Failed to launch Empire.');
@@ -522,12 +539,24 @@ export const MintModal: React.FC<MintModalProps> = ({
 
             <button
               type="submit"
-              className="w-full min-h-[48px] rounded-xl bg-[#4ade80] hover:brightness-110 text-[#15161b] font-extrabold text-sm flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(74,222,128,0.35)] transition-all active:scale-[0.98]"
+              disabled={isSubmitting}
+              className={`w-full min-h-[48px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all ${
+                isSubmitting
+                  ? 'bg-[#4ade80]/60 text-[#15161b] cursor-wait'
+                  : 'bg-[#4ade80] hover:brightness-110 text-[#15161b] shadow-[0_0_24px_rgba(74,222,128,0.35)] active:scale-[0.98]'
+              }`}
             >
               {!wallet.connected ? (
                 <>
                   <Wallet className="w-4 h-4" />
                   <span>Log in to Create Empire</span>
+                </>
+              ) : isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>
+                    {parsedInitialBuy > 0 ? 'Confirming Buy on Solana...' : 'Launching Empire...'}
+                  </span>
                 </>
               ) : (
                 <span>

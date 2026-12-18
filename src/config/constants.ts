@@ -20,6 +20,7 @@ export const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const SOLANA_USDC_DECIMALS = 6;
 export const SOLANA_SOL_MINT = 'So11111111111111111111111111111111111111112';
 export const SOLANA_SOL_DECIMALS = 9;
+export const MIN_SOL_FOR_GAS = 0.002;
 // Internal alias so split-transfer helpers route real SPL-USDC
 export const SOLANA_USDT_MINT = SOLANA_USDC_MINT;
 export const SOLANA_USDT_DECIMALS = SOLANA_USDC_DECIMALS;

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowDownToLine,
   ArrowUpDown,
@@ -20,6 +21,7 @@ import {
 import {
   ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
+  MIN_SOL_FOR_GAS,
   SOLANA_USDC_MINT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
@@ -63,7 +65,10 @@ interface WalletPortfolioViewProps {
     solBalance?: number;
     syncedFromRpc: boolean;
   }>;
-  onWithdrawUsdt: (toAddress: string, amount: number) => { ok: boolean; error?: string };
+  onWithdrawUsdt: (
+    toAddress: string,
+    amount: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onExecuteSwap: (params: {
     direction: SwapDirection;
     inAmountUi: number;
@@ -107,7 +112,10 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   const [refreshingBal, setRefreshingBal] = useState(false);
   const [withdrawTo, setWithdrawTo] = useState('');
   const [withdrawAmt, setWithdrawAmt] = useState('');
+  const [withdrawing, setWithdrawing] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [actionTone, setActionTone] = useState<'success' | 'error'>('success');
+  const [actionTxSig, setActionTxSig] = useState<string | null>(null);
   const chartSvgRef = useRef<SVGSVGElement | null>(null);
 
   // Jupiter SOL <-> USDC Swap State
@@ -372,8 +380,10 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   const handleRefreshLiveBalance = async () => {
     setRefreshingBal(true);
     setActionMsg(null);
+    setActionTxSig(null);
     const { balance, solBalance: nextSol, syncedFromRpc } = await onRefreshBalance();
     setRefreshingBal(false);
+    setActionTone(syncedFromRpc ? 'success' : 'error');
     setActionMsg(
       syncedFromRpc
         ? `Solana Mainnet synced: ${formatUsdt(balance)} USDC · ${(nextSol ?? 0).toFixed(4)} SOL.`
@@ -397,17 +407,38 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
     }
   };
 
-  const handleWithdrawSubmit = (e: React.FormEvent) => {
+  const handleWithdrawSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (withdrawing) return;
     setActionMsg(null);
+    setActionTxSig(null);
     const amt = parseFloat(withdrawAmt) || 0;
-    const res = onWithdrawUsdt(withdrawTo.trim(), amt);
+    if (solBalance < MIN_SOL_FOR_GAS) {
+      setActionTone('error');
+      setActionMsg(
+        `Insufficient SOL for gas fees (${solBalance.toFixed(4)} SOL). Deposit at least ${MIN_SOL_FOR_GAS} SOL on Solana.`
+      );
+      return;
+    }
+    if (amt <= 0 || amt > usdcBalance) {
+      setActionTone('error');
+      setActionMsg(`Insufficient SPL-USDC balance (${formatUsdt(usdcBalance)} USDC).`);
+      return;
+    }
+
+    setWithdrawing(true);
+    const res = await onWithdrawUsdt(withdrawTo.trim(), amt);
+    setWithdrawing(false);
+
     if (res.ok) {
-      setActionMsg(`Sent ${formatUsdt(amt)} USDC to ${shortenAddress(withdrawTo.trim())}.`);
+      setActionTone('success');
+      setActionTxSig(res.txSignature ?? null);
+      setActionMsg(`Confirmed & sent ${formatUsdt(amt)} USDC to ${shortenAddress(withdrawTo.trim())}.`);
       setWithdrawTo('');
       setWithdrawAmt('');
     } else {
-      setActionMsg(res.error ?? 'Withdrawal failed.');
+      setActionTone('error');
+      setActionMsg(res.error ?? 'Withdrawal failed or was rejected.');
     }
   };
 
@@ -422,8 +453,11 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
     setSwapError(null);
     setSwapSuccessSig(null);
     if (swapDirection === 'SOL_TO_USDC') {
-      // Reserve ~0.002 SOL on MAX so network gas remains covered
-      const spendable = fraction >= 1 ? Math.max(0, solBalance - 0.002) : solBalance * fraction;
+      // Reserve at least 0.002 SOL so network gas remains covered
+      const spendable =
+        fraction >= 1
+          ? Math.max(0, solBalance - MIN_SOL_FOR_GAS)
+          : Math.min(solBalance * fraction, Math.max(0, solBalance - MIN_SOL_FOR_GAS));
       setSwapAmountStr(spendable > 0 ? spendable.toFixed(4) : '0');
     } else {
       const spendable = usdcBalance * fraction;
@@ -442,16 +476,20 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
       setSwapError('Enter an amount and wait for the Jupiter quote.');
       return;
     }
-    if (swapDirection === 'SOL_TO_USDC' && parsedSwapAmount > solBalance) {
-      setSwapError(`Insufficient SOL balance (${solBalance.toFixed(4)} SOL).`);
+    if (solBalance < MIN_SOL_FOR_GAS) {
+      setSwapError(
+        `Insufficient SOL for gas fees (${solBalance.toFixed(4)} SOL). Deposit at least ${MIN_SOL_FOR_GAS} SOL on Solana.`
+      );
+      return;
+    }
+    if (swapDirection === 'SOL_TO_USDC' && parsedSwapAmount + MIN_SOL_FOR_GAS > solBalance) {
+      setSwapError(
+        `Insufficient SOL (${solBalance.toFixed(4)} SOL). Reserve at least ${MIN_SOL_FOR_GAS} SOL for gas fees.`
+      );
       return;
     }
     if (swapDirection === 'USDC_TO_SOL' && parsedSwapAmount > usdcBalance) {
       setSwapError(`Insufficient USDC balance (${formatUsdt(usdcBalance)}).`);
-      return;
-    }
-    if (solBalance < 0.0005) {
-      setSwapError('Deposit a small amount of SOL (~0.002 SOL) to cover Solana network fees.');
       return;
     }
 
@@ -717,10 +755,16 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
               <span>Withdraw</span>
             </button>
           </div>
+          <div className="rounded-xl bg-[#facc15]/10 border border-[#facc15]/40 px-3 py-2 flex items-start gap-2 text-[11px] font-mono text-[#facc15]">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span className="font-bold leading-snug">
+              Send only Solana SPL-USDC or SOL. Do not send ERC20/BEP20
+            </span>
+          </div>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Send SPL-USDC (Mint:{' '}
-            <span className="font-mono text-slate-200">{shortenAddress(SOLANA_USDC_MINT)}</span>) or native SOL
-            to your embedded Solana address below, then tap Check Balance.
+            SPL-USDC Mint:{' '}
+            <span className="font-mono text-slate-200">{shortenAddress(SOLANA_USDC_MINT)}</span>. Keep at least{' '}
+            <strong className="text-white">{MIN_SOL_FOR_GAS} SOL</strong> in your wallet to cover Solana gas fees, then tap Check Balance.
           </p>
           <div className="flex items-center gap-2">
             <input
@@ -775,6 +819,12 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
               <span>Send / Withdraw</span>
             </button>
           </div>
+          <div className="rounded-xl bg-[#facc15]/10 border border-[#facc15]/40 px-3 py-2 flex items-start gap-2 text-[11px] font-mono text-[#facc15]">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span className="font-bold leading-snug">
+              Send only Solana SPL-USDC or SOL. Do not send ERC20/BEP20
+            </span>
+          </div>
           <div className="rounded-xl bg-black border border-white/[0.08] p-3 font-mono text-xs text-slate-200 break-all">
             {wallet.address}
           </div>
@@ -802,7 +852,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
 
       {panelMode === 'withdraw' && (
         <form
-          onSubmit={handleWithdrawSubmit}
+          onSubmit={(e) => void handleWithdrawSubmit(e)}
           className="rounded-2xl bg-[#0d0e12] border border-sky-400/35 p-4 flex flex-col gap-2.5 text-xs"
         >
           <div className="font-display font-bold text-sm text-sky-300">
@@ -827,9 +877,21 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
             />
             <button
               type="submit"
-              className="h-10 px-4 rounded-xl bg-[#4ade80] text-black font-extrabold text-xs shrink-0"
+              disabled={withdrawing}
+              className={`h-10 px-4 rounded-xl font-extrabold text-xs shrink-0 flex items-center gap-1.5 ${
+                withdrawing
+                  ? 'bg-[#4ade80]/60 text-black cursor-wait'
+                  : 'bg-[#4ade80] text-black'
+              }`}
             >
-              Send USDC
+              {withdrawing ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Confirming...</span>
+                </>
+              ) : (
+                <span>Send USDC</span>
+              )}
             </button>
           </div>
         </form>
@@ -903,8 +965,25 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
       )}
 
       {actionMsg && (
-        <div className="px-3.5 py-2.5 rounded-2xl bg-[#4ade80]/15 border border-[#4ade80]/35 text-xs text-[#4ade80] font-medium">
-          {actionMsg}
+        <div
+          className={`px-3.5 py-2.5 rounded-2xl border text-xs font-medium flex items-center justify-between gap-2 ${
+            actionTone === 'error'
+              ? 'bg-[#f87171]/15 border-[#f87171]/40 text-rose-200'
+              : 'bg-[#4ade80]/15 border-[#4ade80]/35 text-[#4ade80]'
+          }`}
+        >
+          <span>{actionMsg}</span>
+          {actionTxSig && actionTone === 'success' && (
+            <a
+              href={`https://solscan.io/tx/${actionTxSig}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-mono font-bold text-white hover:underline shrink-0"
+            >
+              <span>Solscan</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
         </div>
       )}
 

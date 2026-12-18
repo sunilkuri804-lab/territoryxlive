@@ -1,5 +1,6 @@
 import { Buffer } from 'buffer';
 import {
+  MIN_SOL_FOR_GAS,
   SOLANA_RPC_URL,
   SOLANA_SOL_DECIMALS,
   SOLANA_SOL_MINT,
@@ -7,6 +8,10 @@ import {
   SOLANA_USDC_MINT,
 } from '../config/constants';
 import { decodeBase58, encodeBase58 } from './embeddedWallet';
+import {
+  confirmSolanaTransactionOnChain,
+  verifyOnChainTradeBalances,
+} from './solanaSplitTx';
 
 const JUPITER_QUOTE_API = 'https://lite-api.jup.ag/swap/v1/quote';
 const JUPITER_SWAP_API = 'https://lite-api.jup.ag/swap/v1/swap';
@@ -137,7 +142,7 @@ export async function fetchSolToUsdcSpotRate(signal?: AbortSignal): Promise<numb
 export async function buildJupiterSwapTransaction(params: {
   quoteResponse: JupiterQuoteResponse;
   userPublicKey: string;
-}): Promise<Uint8Array> {
+}): Promise<{ txBytes: Uint8Array; lastValidBlockHeight?: number }> {
   const res = await fetch(JUPITER_SWAP_API, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -155,44 +160,81 @@ export async function buildJupiterSwapTransaction(params: {
     throw new Error(errText || `Failed to build swap transaction (${res.status}).`);
   }
 
-  const data = (await res.json()) as { swapTransaction?: string; error?: string };
+  const data = (await res.json()) as {
+    swapTransaction?: string;
+    lastValidBlockHeight?: number;
+    error?: string;
+  };
   if (!data?.swapTransaction) {
     throw new Error(data?.error || 'Jupiter swap endpoint did not return a transaction.');
   }
 
-  return decodeBase64ToBytes(data.swapTransaction);
+  return {
+    txBytes: decodeBase64ToBytes(data.swapTransaction),
+    lastValidBlockHeight: data.lastValidBlockHeight,
+  };
 }
 
 export async function executeJupiterSwap(params: {
+  direction: SwapDirection;
+  inAmountUi: number;
   quoteResponse: JupiterQuoteResponse;
   walletAddress: string;
   embeddedSecretKey?: string;
   privySignAndSend?: (txBytes: Uint8Array) => Promise<{ signature: Uint8Array }>;
+  fallbackSol?: number;
+  fallbackUsdc?: number;
 }): Promise<{ txSignature: string }> {
-  const { quoteResponse, walletAddress, embeddedSecretKey, privySignAndSend } = params;
+  const {
+    direction,
+    inAmountUi,
+    quoteResponse,
+    walletAddress,
+    embeddedSecretKey,
+    privySignAndSend,
+    fallbackSol,
+    fallbackUsdc,
+  } = params;
   if (!walletAddress || walletAddress.length < 32) {
     throw new Error('Connect a valid Solana wallet first.');
   }
 
-  const txBytes = await buildJupiterSwapTransaction({
+  // Strictly verify SOL gas (>= 0.002 SOL) and swap input balance on-chain BEFORE building/signing
+  await verifyOnChainTradeBalances({
+    walletAddress,
+    requiredUsdc: direction === 'USDC_TO_SOL' ? inAmountUi : 0,
+    requiredSolTotal:
+      direction === 'SOL_TO_USDC' ? inAmountUi + MIN_SOL_FOR_GAS : MIN_SOL_FOR_GAS,
+    fallbackSol,
+    fallbackUsdc,
+  });
+
+  const { txBytes } = await buildJupiterSwapTransaction({
     quoteResponse,
     userPublicKey: walletAddress,
   });
 
-  // 1) Primary path: Sign & broadcast with the user's Privy Embedded Solana Wallet
+  ensureBufferPolyfill();
+  const { Connection, Keypair, VersionedTransaction } = await import('@solana/web3.js');
+  const vtx = VersionedTransaction.deserialize(txBytes);
+  const blockhash = vtx.message.recentBlockhash;
+
+  // 1) Primary path: Sign & broadcast with the user's Privy Embedded Solana Wallet, then confirm on-chain
   if (privySignAndSend) {
     const { signature } = await privySignAndSend(txBytes);
     const sigBase58 = encodeBase58(signature);
     if (!sigBase58) {
       throw new Error('Wallet did not return a transaction signature.');
     }
+    await confirmSolanaTransactionOnChain({
+      signature: sigBase58,
+      blockhash,
+    });
     return { txSignature: sigBase58 };
   }
 
   // 2) Embedded local Ed25519 Keypair fallback (when session uses local keypair matching walletAddress)
   if (embeddedSecretKey) {
-    ensureBufferPolyfill();
-    const { Connection, Keypair, VersionedTransaction } = await import('@solana/web3.js');
     const secretBytes = decodeBase58(embeddedSecretKey);
     if (secretBytes.length !== 64) {
       throw new Error('Embedded wallet keypair is invalid for transaction signing.');
@@ -204,7 +246,6 @@ export async function executeJupiterSwap(params: {
       );
     }
 
-    const vtx = VersionedTransaction.deserialize(txBytes);
     await vtx.sign([keypair]);
     const serialized = vtx.serialize();
 
@@ -216,10 +257,17 @@ export async function executeJupiterSwap(params: {
           skipPreflight: false,
           maxRetries: 3n,
         });
-        await connection.confirmTransaction(sig, 'confirmed').catch(() => undefined);
+        await confirmSolanaTransactionOnChain({
+          signature: sig,
+          blockhash,
+          rpcUrl,
+        });
         return { txSignature: sig };
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
+        if (lastError.includes('On-chain execution failed')) {
+          throw err;
+        }
       }
     }
     throw new Error(lastError);

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Activity,
+  AlertTriangle,
   ArrowDownRight,
   ArrowLeft,
   ArrowUpRight,
@@ -12,6 +13,7 @@ import {
   Flame,
   Info,
   Layers,
+  Loader2,
   Lock,
   LogIn,
   Megaphone,
@@ -29,6 +31,7 @@ import {
   BONDING_CURVE_CAP_SHARES,
   CREATOR_REWARD_PCT,
   GRADUATION_MC_USDT,
+  MIN_SOL_FOR_GAS,
   SOLANA_USDC_MINT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
@@ -64,8 +67,14 @@ interface TradePanelProps {
   wallet: WalletState;
   holding: UserHolding | undefined;
   adminWallet: string;
-  onBuy: (plotId: string, grossUsdt: number) => void;
-  onSell: (plotId: string, shares: number) => void;
+  onBuy: (
+    plotId: string,
+    grossUsdt: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
+  onSell: (
+    plotId: string,
+    shares: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onOpenWalletModal: () => void;
   onOpenProfileDrawer: (initialAction?: 'none' | 'deposit') => void;
 }
@@ -130,6 +139,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   const [buyAmountStr, setBuyAmountStr] = useState<string>('10');
   const [sellSharesStr, setSellSharesStr] = useState<string>('100000');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [feedbackTone, setFeedbackTone] = useState<'success' | 'error'>('success');
+  const [lastConfirmedSig, setLastConfirmedSig] = useState<string | null>(null);
+  const [isSubmittingTrade, setIsSubmittingTrade] = useState(false);
   const [floatingPops, setFloatingPops] = useState<ModalFloatingPop[]>([]);
   const [supabaseHoldings, setSupabaseHoldings] = useState<SupabaseUserHolding[]>([]);
   const [isFollowingCreator, setIsFollowingCreator] = useState(false);
@@ -138,6 +150,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   useEffect(() => {
     setTradeTab(initialTab);
     setFeedbackMsg(null);
+    setLastConfirmedSig(null);
   }, [plot?.id, initialTab]);
 
   useEffect(() => {
@@ -407,52 +420,100 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     baseFloor > 0 ? ((plot.currentPrice - baseFloor) / baseFloor) * 100 : 0;
   const rank = currentIdx >= 0 ? currentIdx + 1 : 1;
 
-  const handleExecuteBuy = () => {
+  const handleExecuteBuy = async () => {
     setFeedbackMsg(null);
+    setLastConfirmedSig(null);
     if (!wallet.connected) {
       onOpenWalletModal();
       return;
     }
     if (buyUsdt <= 0) {
+      setFeedbackTone('error');
       setFeedbackMsg('Enter a valid USDC amount.');
       return;
     }
+    if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+      setFeedbackTone('error');
+      setFeedbackMsg(
+        `At least ${MIN_SOL_FOR_GAS} SOL is required for Solana gas fees (current: ${(
+          wallet.solBalance ?? 0
+        ).toFixed(4)} SOL).`
+      );
+      return;
+    }
     if (buyUsdt > wallet.usdtBalance) {
+      setFeedbackTone('error');
       setFeedbackMsg('Insufficient SPL-USDC balance. Deposit USDC or swap SOL in Wallet.');
       return;
     }
+
     const received = buyQuote?.sharesReceived ?? 0;
-    onBuy(plot.id, buyUsdt);
+    setIsSubmittingTrade(true);
+    const res = await onBuy(plot.id, buyUsdt);
+    setIsSubmittingTrade(false);
+
+    if (!res.ok) {
+      setFeedbackTone('error');
+      setFeedbackMsg(res.error || 'Solana transaction failed or was rejected.');
+      return;
+    }
+
+    setFeedbackTone('success');
+    setLastConfirmedSig(res.txSignature ?? null);
     spawnFloatingPop(
       `+${formatShares(received)} $${plot.ticker}`,
       `-${formatUsdt(buyUsdt)} USDC`,
       'buy'
     );
-    setFeedbackMsg(`Bought ${formatFullShares(received)} $${plot.ticker} shares.`);
+    setFeedbackMsg(`Confirmed & bought ${formatFullShares(received)} $${plot.ticker} shares.`);
   };
 
-  const handleExecuteSell = () => {
+  const handleExecuteSell = async () => {
     setFeedbackMsg(null);
+    setLastConfirmedSig(null);
     if (!wallet.connected) {
       onOpenWalletModal();
       return;
     }
     if (sellShares <= 0) {
+      setFeedbackTone('error');
       setFeedbackMsg('Enter share amount to sell.');
       return;
     }
     if (sellShares > userShares) {
+      setFeedbackTone('error');
       setFeedbackMsg(`You only hold ${formatFullShares(userShares)} $${plot.ticker} shares.`);
       return;
     }
+    if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+      setFeedbackTone('error');
+      setFeedbackMsg(
+        `At least ${MIN_SOL_FOR_GAS} SOL is required for Solana gas fees (current: ${(
+          wallet.solBalance ?? 0
+        ).toFixed(4)} SOL).`
+      );
+      return;
+    }
+
     const netUsdt = sellQuote?.netPayoutUsdt ?? 0;
-    onSell(plot.id, sellShares);
+    setIsSubmittingTrade(true);
+    const res = await onSell(plot.id, sellShares);
+    setIsSubmittingTrade(false);
+
+    if (!res.ok) {
+      setFeedbackTone('error');
+      setFeedbackMsg(res.error || 'Solana transaction failed or was rejected.');
+      return;
+    }
+
+    setFeedbackTone('success');
+    setLastConfirmedSig(res.txSignature ?? null);
     spawnFloatingPop(
       `+${formatUsdt(netUsdt)} USDC`,
       `-${formatShares(sellShares)} $${plot.ticker}`,
       'sell'
     );
-    setFeedbackMsg(`Sold ${formatFullShares(sellShares)} $${plot.ticker} shares.`);
+    setFeedbackMsg(`Confirmed & sold ${formatFullShares(sellShares)} $${plot.ticker} shares.`);
   };
 
   return (
@@ -1114,13 +1175,23 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
                   <button
                     type="button"
-                    onClick={handleExecuteBuy}
-                    className="w-full min-h-[48px] rounded-xl bg-[#4ade80] hover:brightness-110 text-[#15161b] font-extrabold text-sm flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(74,222,128,0.35)] transition-all active:scale-[0.98]"
+                    onClick={() => void handleExecuteBuy()}
+                    disabled={isSubmittingTrade}
+                    className={`w-full min-h-[48px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all ${
+                      isSubmittingTrade
+                        ? 'bg-[#4ade80]/60 text-[#15161b] cursor-wait'
+                        : 'bg-[#4ade80] hover:brightness-110 text-[#15161b] shadow-[0_0_24px_rgba(74,222,128,0.35)] active:scale-[0.98]'
+                    }`}
                   >
                     {!wallet.connected ? (
                       <>
                         <Wallet className="w-4 h-4" />
                         <span>log in to trade</span>
+                      </>
+                    ) : isSubmittingTrade ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Confirming on Solana...</span>
                       </>
                     ) : (
                       <span>BUY {plot.ticker} Shares</span>
@@ -1184,13 +1255,23 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
                   <button
                     type="button"
-                    onClick={handleExecuteSell}
-                    className="w-full min-h-[48px] rounded-xl bg-[#f87171] hover:brightness-110 text-[#15161b] font-extrabold text-sm flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(248,113,113,0.35)] transition-all active:scale-[0.98]"
+                    onClick={() => void handleExecuteSell()}
+                    disabled={isSubmittingTrade}
+                    className={`w-full min-h-[48px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all ${
+                      isSubmittingTrade
+                        ? 'bg-[#f87171]/60 text-[#15161b] cursor-wait'
+                        : 'bg-[#f87171] hover:brightness-110 text-[#15161b] shadow-[0_0_24px_rgba(248,113,113,0.35)] active:scale-[0.98]'
+                    }`}
                   >
                     {!wallet.connected ? (
                       <>
                         <Wallet className="w-4 h-4" />
                         <span>log in to sell</span>
+                      </>
+                    ) : isSubmittingTrade ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Confirming on Solana...</span>
                       </>
                     ) : (
                       <span>SELL {plot.ticker} Shares</span>
@@ -1199,9 +1280,35 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </div>
               )}
 
+              {wallet.connected && (wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS && (
+                <div className="px-3 py-2 rounded-xl bg-[#facc15]/10 border border-[#facc15]/35 font-mono text-[11px] text-[#facc15] flex items-center gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Gas check: deposit at least {MIN_SOL_FOR_GAS} SOL on Solana to trade ({(wallet.solBalance ?? 0).toFixed(4)} SOL).
+                  </span>
+                </div>
+              )}
+
               {feedbackMsg && (
-                <div className="px-3 py-2 rounded-xl bg-[#4ade80]/10 border border-[#4ade80]/35 font-mono text-xs text-[#4ade80]">
-                  {feedbackMsg}
+                <div
+                  className={`px-3 py-2 rounded-xl border font-mono text-xs flex items-center justify-between gap-2 ${
+                    feedbackTone === 'error'
+                      ? 'bg-[#f87171]/15 border-[#f87171]/40 text-rose-200'
+                      : 'bg-[#4ade80]/10 border-[#4ade80]/35 text-[#4ade80]'
+                  }`}
+                >
+                  <span>{feedbackMsg}</span>
+                  {lastConfirmedSig && feedbackTone === 'success' && (
+                    <a
+                      href={`https://solscan.io/tx/${lastConfirmedSig}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-white hover:underline shrink-0"
+                    >
+                      <span>Solscan</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
                 </div>
               )}
             </section>

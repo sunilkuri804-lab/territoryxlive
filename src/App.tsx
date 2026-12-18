@@ -11,6 +11,7 @@ import {
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
   isAdminIdentity,
+  MIN_SOL_FOR_GAS,
   TOTAL_PLOT_SUPPLY,
 } from './config/constants';
 import {
@@ -48,8 +49,11 @@ import {
   SwapDirection,
 } from './utils/jupiterSwap';
 import {
-  computeAtomicSplitPreview,
-  executeAtomicUsdtSplitTransfer,
+  executeVerifiedBuySplitTx,
+  executeVerifiedSellSettlementTx,
+  executeVerifiedWithdrawUsdcTx,
+  formatSolanaTxError,
+  PrivySignAndSendFn,
 } from './utils/solanaSplitTx';
 import {
   buildPriceHistoryFromTrades,
@@ -599,22 +603,47 @@ export default function App() {
     }
   };
 
+  const getPrivySolanaSigner = useCallback((): PrivySignAndSendFn | undefined => {
+    const matchedPrivyWallet =
+      privySolanaWallets.find((w) => w.address === wallet.address) ??
+      privySolanaWallets[0];
+    if (!matchedPrivyWallet) return undefined;
+    return async (txBytes: Uint8Array) => {
+      const result = await privySignAndSendSolanaTx({
+        transaction: txBytes,
+        wallet: matchedPrivyWallet,
+        chain: 'solana:mainnet',
+      });
+      return { signature: result.signature };
+    };
+  }, [privySolanaWallets, wallet.address, privySignAndSendSolanaTx]);
+
   // Instant 1-Step Creation (1B Fixed Supply, $0 Fee, Optional Initial Buy, 10x10 Field Plot)
-  const handleCreateCoin = (params: {
+  const handleCreateCoin = async (params: {
     name: string;
     ticker: string;
     color: string;
     logoUrl?: string;
     initialBuyUsdt: number;
     targetPlot?: { coord: string; row: number; col: number } | null;
-  }): { ok: boolean; error?: string } => {
+  }): Promise<{ ok: boolean; txSignature?: string; error?: string }> => {
     if (!wallet.connected || !wallet.address) {
       return { ok: false, error: 'Log in with Google or Email first.' };
     }
 
     const initialBuy = Math.max(0, Number(params.initialBuyUsdt) || 0);
-    if (initialBuy > 0 && initialBuy > wallet.usdtBalance) {
-      return { ok: false, error: 'Insufficient SPL-USDC balance for initial buy.' };
+    if (initialBuy > 0) {
+      if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+        return {
+          ok: false,
+          error: `At least ${MIN_SOL_FOR_GAS} SOL is required for Solana gas fees (current: ${(
+            wallet.solBalance ?? 0
+          ).toFixed(4)} SOL).`,
+        };
+      }
+      if (initialBuy > wallet.usdtBalance) {
+        return { ok: false, error: 'Insufficient SPL-USDC balance for initial buy.' };
+      }
     }
 
     const usedCoords = new Set(plots.filter((p) => p.claimed).map((p) => p.coord));
@@ -646,6 +675,7 @@ export default function App() {
     let initialCreatorReward = 0;
     let initialAdminFee = 0;
     let creatorTokensBought = 0;
+    let confirmedSplitTxSignature: string | undefined;
 
     if (initialBuy > 0) {
       const quote = calculateBuyQuote(
@@ -663,7 +693,24 @@ export default function App() {
       initialAdminFee = quote.adminTaxUsdt;
       creatorTokensBought = quote.sharesReceived;
 
-      // Deduct initial buy USDT and credit self-creator 0.3% reward
+      // Strictly sign & confirm on-chain SPL-USDC buy BEFORE creating Empire or modifying Supabase
+      try {
+        const signedRes = await executeVerifiedBuySplitTx({
+          walletAddress: creatorAddress,
+          embeddedSecretKey: wallet.embeddedSecretKey,
+          privySignAndSend: getPrivySolanaSigner(),
+          creatorWallet: creatorAddress,
+          adminWallet,
+          totalUsdc: initialBuy,
+          fallbackSol: wallet.solBalance ?? 0,
+          fallbackUsdc: wallet.usdtBalance,
+        });
+        confirmedSplitTxSignature = signedRes.txSignature;
+      } catch (err) {
+        return { ok: false, error: formatSolanaTxError(err) };
+      }
+
+      // Update local USDC balance only after on-chain confirmation succeeded
       setWallet((prev) => ({
         ...prev,
         usdtBalance: Number(
@@ -736,30 +783,27 @@ export default function App() {
 
     setPlots((prev) => [newCoin, ...prev]);
 
-    // Save Empire to Supabase `empires` table and automatically credit 20% (200,000,000) to Admin in `user_holdings`
-    const persistEmpireAndAdminCreditPromise = upsertEmpireInSupabase(newCoin).then(async (ok) => {
-      if (ok) {
-        await ensureAdmin20PercentHoldingInSupabase(coinId, false);
-        if (isAdmin) {
-          setAdminHoldings((prev) => [
-            {
-              id: `${ADMIN_PHANTOM_WALLET}:${coinId}`,
-              empireId: coinId,
-              walletAddress: ADMIN_PHANTOM_WALLET,
-              userEmail: ADMIN_EMAIL,
-              shares: ADMIN_ALLOCATED_SHARES,
-              avgEntryPrice: BASE_FLOOR_PRICE_USDT,
-              totalInvestedUsdt: 0,
-              updatedAt: now,
-            },
-            ...prev.filter((h) => h.empireId !== coinId),
-          ]);
-        }
+    const savedEmpireOk = await upsertEmpireInSupabase(newCoin);
+    if (savedEmpireOk) {
+      await ensureAdmin20PercentHoldingInSupabase(coinId, false);
+      if (isAdmin) {
+        setAdminHoldings((prev) => [
+          {
+            id: `${ADMIN_PHANTOM_WALLET}:${coinId}`,
+            empireId: coinId,
+            walletAddress: ADMIN_PHANTOM_WALLET,
+            userEmail: ADMIN_EMAIL,
+            shares: ADMIN_ALLOCATED_SHARES,
+            avgEntryPrice: BASE_FLOOR_PRICE_USDT,
+            totalInvestedUsdt: 0,
+            updatedAt: now,
+          },
+          ...prev.filter((h) => h.empireId !== coinId),
+        ]);
       }
-      return ok;
-    });
+    }
 
-    if (initialBuy > 0 && creatorTokensBought > 0) {
+    if (initialBuy > 0 && creatorTokensBought > 0 && confirmedSplitTxSignature) {
       const nextHolding: UserHolding = {
         plotId: coinId,
         shares: creatorTokensBought,
@@ -770,24 +814,16 @@ export default function App() {
         ...prev,
         [coinId]: nextHolding,
       }));
-      void persistEmpireAndAdminCreditPromise.then((ok) => {
-        if (ok) {
-          void upsertUserHoldingInSupabase({
-            empireId: coinId,
-            walletAddress: creatorAddress,
-            userEmail: wallet.email,
-            shares: nextHolding.shares,
-            avgEntryPrice: nextHolding.avgEntryPrice,
-            totalInvestedUsdt: nextHolding.totalInvestedUsdt,
-          });
-        }
-      });
-
-      const splitTx = computeAtomicSplitPreview({
-        creatorWallet: creatorAddress,
-        adminWallet,
-        totalUsdt: initialBuy,
-      });
+      if (savedEmpireOk) {
+        await upsertUserHoldingInSupabase({
+          empireId: coinId,
+          walletAddress: creatorAddress,
+          userEmail: wallet.email,
+          shares: nextHolding.shares,
+          avgEntryPrice: nextHolding.avgEntryPrice,
+          totalInvestedUsdt: nextHolding.totalInvestedUsdt,
+        });
+      }
 
       setTotalTxTaxesUsdt((prev) => Number((prev + initialAdminFee).toFixed(4)));
       setGlobalVolumeUsdt((prev) => Number((prev + initialBuy).toFixed(2)));
@@ -802,7 +838,7 @@ export default function App() {
           empireName: params.name,
           fromWallet: creatorAddress,
           routedTo: adminWallet,
-          txSignature: splitTx.txSignature,
+          txSignature: confirmedSplitTxSignature!,
         },
         ...prev,
       ]);
@@ -821,8 +857,8 @@ export default function App() {
         poolUsdt: initialLiquidity,
         creatorWallet: creatorAddress,
         traderWallet: creatorAddress,
-        txSignature: splitTx.txSignature,
-        onChainSubmitted: splitTx.onChainSubmitted,
+        txSignature: confirmedSplitTxSignature,
+        onChainSubmitted: true,
       };
       setCreatorRewardLedger((prev) => [rewardEntry, ...prev.slice(0, 99)]);
 
@@ -843,7 +879,8 @@ export default function App() {
           poolUsdt: initialLiquidity,
           creatorWallet: creatorAddress,
           actorWallet: creatorAddress,
-          txSignature: splitTx.txSignature,
+          txSignature: confirmedSplitTxSignature,
+          onChainSubmitted: true,
           summary: `${shortenAddress(creatorAddress)} launched & bought ${formatShares(
             creatorTokensBought
           )} $${params.ticker} for ${formatUsdt(initialBuy)}`,
@@ -851,32 +888,17 @@ export default function App() {
         ...prev.slice(0, 59),
       ]);
 
-      void Promise.all([
-        persistEmpireAndAdminCreditPromise,
-        executeAtomicUsdtSplitTransfer({
-          payerSecretKeyBase58: wallet.embeddedSecretKey,
-          creatorWallet: creatorAddress,
-          adminWallet,
-          totalUsdt: initialBuy,
-          isBuy: true,
-        }),
-      ]).then(([, signedRes]) => {
-        const signedEntry: CreatorRewardEntry = {
-          ...rewardEntry,
-          txSignature: signedRes.txSignature,
-          onChainSubmitted: signedRes.onChainSubmitted,
-        };
-        void recordCreatorRewardInSupabase(
-          signedEntry,
-          initialCreatorReward,
-          initialLiquidity,
-          initialPrice,
-          creatorTokensBought,
-          initialCurveShares,
-          initialBuy
-        );
-      });
+      await recordCreatorRewardInSupabase(
+        rewardEntry,
+        initialCreatorReward,
+        initialLiquidity,
+        initialPrice,
+        creatorTokensBought,
+        initialCurveShares,
+        initialBuy
+      );
 
+      void refreshWalletBalanceFromRpc();
       spawnArcadePopup(
         `+${formatShares(creatorTokensBought)} $${params.ticker}`,
         `Launched · -${formatUsdt(initialBuy)} USDC`,
@@ -908,16 +930,38 @@ export default function App() {
     setActiveTab('map');
     setTradeInitialTab('buy');
     setSelectedPlotId(coinId);
-    return { ok: true };
+    return { ok: true, txSignature: confirmedSplitTxSignature };
   };
 
-  const handleBuy = (plotId: string, grossUsdt: number) => {
-    if (!wallet.connected || !wallet.address || grossUsdt <= 0 || grossUsdt > wallet.usdtBalance) {
-      return;
+  const handleBuy = async (
+    plotId: string,
+    grossUsdt: number
+  ): Promise<{ ok: boolean; txSignature?: string; error?: string }> => {
+    if (!wallet.connected || !wallet.address) {
+      return { ok: false, error: 'Log in with Google or Email first.' };
+    }
+    if (!Number.isFinite(grossUsdt) || grossUsdt <= 0) {
+      return { ok: false, error: 'Enter a valid USDC trade amount.' };
+    }
+    if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+      return {
+        ok: false,
+        error: `Insufficient SOL for gas fees (${(wallet.solBalance ?? 0).toFixed(
+          4
+        )} SOL). Deposit at least ${MIN_SOL_FOR_GAS} SOL on Solana.`,
+      };
+    }
+    if (grossUsdt > wallet.usdtBalance) {
+      return {
+        ok: false,
+        error: `Insufficient SPL-USDC balance (${formatUsdt(wallet.usdtBalance)} USDC).`,
+      };
     }
 
     const plot = plots.find((p) => p.id === plotId);
-    if (!plot || !plot.claimed) return;
+    if (!plot || !plot.claimed) {
+      return { ok: false, error: 'Selected Empire was not found.' };
+    }
 
     const maxAvail = Math.max(0, BONDING_CURVE_CAP_SHARES - plot.circulatingCurveShares);
     const baseFloor =
@@ -934,16 +978,29 @@ export default function App() {
       slope
     );
 
-    if (quote.sharesReceived <= 0) return;
+    if (quote.sharesReceived <= 0) {
+      return { ok: false, error: 'No bonding curve shares available for this amount.' };
+    }
 
     const resolvedCreatorWallet =
       plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET;
 
-    const splitTx = computeAtomicSplitPreview({
-      creatorWallet: resolvedCreatorWallet,
-      adminWallet,
-      totalUsdt: grossUsdt,
-    });
+    // 1. Execute and strictly confirm the Solana tx on-chain BEFORE modifying state or Supabase
+    let signedRes;
+    try {
+      signedRes = await executeVerifiedBuySplitTx({
+        walletAddress: wallet.address,
+        embeddedSecretKey: wallet.embeddedSecretKey,
+        privySignAndSend: getPrivySolanaSigner(),
+        creatorWallet: resolvedCreatorWallet,
+        adminWallet,
+        totalUsdc: grossUsdt,
+        fallbackSol: wallet.solBalance ?? 0,
+        fallbackUsdc: wallet.usdtBalance,
+      });
+    } catch (err) {
+      return { ok: false, error: formatSolanaTxError(err) };
+    }
 
     const now = Date.now();
     const buyKey = plot.empireId || plot.id;
@@ -1023,15 +1080,6 @@ export default function App() {
       [buyKey]: updatedHolding,
     }));
 
-    void upsertUserHoldingInSupabase({
-      empireId: buyKey,
-      walletAddress: wallet.address!,
-      userEmail: wallet.email,
-      shares: updatedHolding.shares,
-      avgEntryPrice: updatedHolding.avgEntryPrice,
-      totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
-    });
-
     setTotalTxTaxesUsdt((prev) => Number((prev + quote.adminTaxUsdt).toFixed(4)));
     setGlobalVolumeUsdt((prev) => Number((prev + grossUsdt).toFixed(2)));
 
@@ -1046,7 +1094,7 @@ export default function App() {
         empireName: plot.empireName,
         fromWallet: wallet.address!,
         routedTo: adminWallet,
-        txSignature: splitTx.txSignature,
+        txSignature: signedRes.txSignature,
       },
       ...prev,
     ]);
@@ -1065,8 +1113,8 @@ export default function App() {
       poolUsdt: quote.netCurveUsdt,
       creatorWallet: resolvedCreatorWallet,
       traderWallet: wallet.address!,
-      txSignature: splitTx.txSignature,
-      onChainSubmitted: splitTx.onChainSubmitted,
+      txSignature: signedRes.txSignature,
+      onChainSubmitted: true,
     };
 
     setCreatorRewardLedger((prev) => [rewardEntry, ...prev.slice(0, 99)]);
@@ -1089,8 +1137,8 @@ export default function App() {
         poolUsdt: quote.netCurveUsdt,
         creatorWallet: resolvedCreatorWallet,
         actorWallet: wallet.address!,
-        txSignature: splitTx.txSignature,
-        onChainSubmitted: splitTx.onChainSubmitted,
+        txSignature: signedRes.txSignature,
+        onChainSubmitted: true,
         summary: `Bought ${formatShares(quote.sharesReceived)} $${plot.ticker} for ${formatUsdt(
           grossUsdt
         )}`,
@@ -1098,65 +1146,59 @@ export default function App() {
       ...prev.slice(0, 59),
     ]);
 
-    void executeAtomicUsdtSplitTransfer({
-      payerSecretKeyBase58: wallet.embeddedSecretKey,
-      creatorWallet: resolvedCreatorWallet,
-      adminWallet,
-      totalUsdt: grossUsdt,
-      isBuy: true,
-    }).then((signedRes) => {
-      const signedEntry: CreatorRewardEntry = {
-        ...rewardEntry,
-        txSignature: signedRes.txSignature,
-        onChainSubmitted: signedRes.onChainSubmitted,
-      };
-      setCreatorRewardLedger((prev) =>
-        prev.map((item) => (item.id === rewardEntry.id ? signedEntry : item))
-      );
-      setActivities((prev) =>
-        prev.map((item) =>
-          item.id === activityId
-            ? {
-                ...item,
-                txSignature: signedRes.txSignature,
-                onChainSubmitted: signedRes.onChainSubmitted,
-              }
-            : item
-        )
-      );
-      setAdminLedger((prev) =>
-        prev.map((item) =>
-          item.id === adminLedgerId ? { ...item, txSignature: signedRes.txSignature } : item
-        )
-      );
-      void recordCreatorRewardInSupabase(
-        signedEntry,
+    // 2. Persist confirmed trade & holding to Supabase
+    await Promise.all([
+      upsertUserHoldingInSupabase({
+        empireId: buyKey,
+        walletAddress: wallet.address!,
+        userEmail: wallet.email,
+        shares: updatedHolding.shares,
+        avgEntryPrice: updatedHolding.avgEntryPrice,
+        totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
+      }),
+      recordCreatorRewardInSupabase(
+        rewardEntry,
         newCreatorRewardsTotal,
         newLiquidity,
         quote.newPrice,
         quote.sharesReceived,
         quote.newCurveShares,
         newVolume
-      );
-    });
+      ),
+    ]);
 
+    void refreshWalletBalanceFromRpc();
     spawnArcadePopup(
       `+${formatShares(quote.sharesReceived)} $${plot.ticker}`,
       `-${formatUsdt(grossUsdt)} USDC`,
       'buy'
     );
+    return { ok: true, txSignature: signedRes.txSignature };
   };
 
-  const handleSell = (plotId: string, sharesToSell: number) => {
+  const handleSell = async (
+    plotId: string,
+    sharesToSell: number
+  ): Promise<{ ok: boolean; txSignature?: string; error?: string }> => {
     const plot = plots.find((p) => p.id === plotId);
     if (!plot || !plot.claimed || !wallet.connected || !wallet.address) {
-      return;
+      return { ok: false, error: 'Log in with Google or Email first.' };
     }
 
     const holdingKey = plot.empireId || plot.id;
     const existing = holdings[holdingKey];
     const userOwnedShares = existing?.shares ?? 0;
-    if (sharesToSell <= 0 || sharesToSell > userOwnedShares) return;
+    if (sharesToSell <= 0 || sharesToSell > userOwnedShares) {
+      return { ok: false, error: 'Insufficient share balance to sell.' };
+    }
+    if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+      return {
+        ok: false,
+        error: `Insufficient SOL for gas fees (${(wallet.solBalance ?? 0).toFixed(
+          4
+        )} SOL). Deposit at least ${MIN_SOL_FOR_GAS} SOL on Solana.`,
+      };
+    }
 
     const baseFloor =
       plot.initialPriceUsdt && plot.initialPriceUsdt > 0
@@ -1173,14 +1215,25 @@ export default function App() {
       slope
     );
 
+    // 1. Execute and strictly confirm the Solana sell transaction on-chain BEFORE modifying state or Supabase
+    let signedRes;
+    try {
+      signedRes = await executeVerifiedSellSettlementTx({
+        walletAddress: wallet.address,
+        embeddedSecretKey: wallet.embeddedSecretKey,
+        privySignAndSend: getPrivySolanaSigner(),
+        ticker: plot.ticker,
+        sharesToSell,
+        netPayoutUsdc: quote.netPayoutUsdt,
+        fallbackSol: wallet.solBalance ?? 0,
+        fallbackUsdc: wallet.usdtBalance,
+      });
+    } catch (err) {
+      return { ok: false, error: formatSolanaTxError(err) };
+    }
+
     const resolvedCreatorWallet =
       plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET;
-
-    const splitTx = computeAtomicSplitPreview({
-      creatorWallet: resolvedCreatorWallet,
-      adminWallet,
-      totalUsdt: quote.grossPayoutUsdt,
-    });
 
     const now = Date.now();
     const newLiquidity = Number(
@@ -1242,26 +1295,19 @@ export default function App() {
       setRecentTradeFlash((curr) => (curr?.nonce === now ? null : curr));
     }, 900);
 
+    let updatedHolding: UserHolding | null = null;
     if (existing) {
       const remShares = Math.max(0, existing.shares - sharesToSell);
       const ratioLeft = existing.shares > 0 ? remShares / existing.shares : 0;
-      const updatedHolding: UserHolding = {
+      updatedHolding = {
         ...existing,
         shares: remShares,
         totalInvestedUsdt: existing.totalInvestedUsdt * ratioLeft,
       };
       setHoldings((prev) => ({
         ...prev,
-        [holdingKey]: updatedHolding,
+        [holdingKey]: updatedHolding!,
       }));
-      void upsertUserHoldingInSupabase({
-        empireId: holdingKey,
-        walletAddress: wallet.address!,
-        userEmail: wallet.email,
-        shares: updatedHolding.shares,
-        avgEntryPrice: updatedHolding.avgEntryPrice,
-        totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
-      });
     }
 
     setTotalTxTaxesUsdt((prev) => Number((prev + quote.adminTaxUsdt).toFixed(4)));
@@ -1278,7 +1324,7 @@ export default function App() {
         empireName: plot.empireName,
         fromWallet: wallet.address!,
         routedTo: adminWallet,
-        txSignature: splitTx.txSignature,
+        txSignature: signedRes.txSignature,
       },
       ...prev,
     ]);
@@ -1297,8 +1343,8 @@ export default function App() {
       poolUsdt: quote.netPayoutUsdt,
       creatorWallet: resolvedCreatorWallet,
       traderWallet: wallet.address!,
-      txSignature: splitTx.txSignature,
-      onChainSubmitted: splitTx.onChainSubmitted,
+      txSignature: signedRes.txSignature,
+      onChainSubmitted: true,
     };
 
     setCreatorRewardLedger((prev) => [rewardEntry, ...prev.slice(0, 99)]);
@@ -1321,8 +1367,8 @@ export default function App() {
         poolUsdt: quote.netPayoutUsdt,
         creatorWallet: resolvedCreatorWallet,
         actorWallet: wallet.address!,
-        txSignature: splitTx.txSignature,
-        onChainSubmitted: splitTx.onChainSubmitted,
+        txSignature: signedRes.txSignature,
+        onChainSubmitted: true,
         summary: `Sold ${formatShares(sharesToSell)} $${plot.ticker} for ${formatUsdt(
           quote.netPayoutUsdt
         )}`,
@@ -1330,53 +1376,36 @@ export default function App() {
       ...prev.slice(0, 59),
     ]);
 
-    void executeAtomicUsdtSplitTransfer({
-      payerSecretKeyBase58: wallet.embeddedSecretKey,
-      creatorWallet: resolvedCreatorWallet,
-      adminWallet,
-      totalUsdt: quote.grossPayoutUsdt,
-      isBuy: false,
-    }).then((signedRes) => {
-      const signedEntry: CreatorRewardEntry = {
-        ...rewardEntry,
-        txSignature: signedRes.txSignature,
-        onChainSubmitted: signedRes.onChainSubmitted,
-      };
-      setCreatorRewardLedger((prev) =>
-        prev.map((item) => (item.id === rewardEntry.id ? signedEntry : item))
-      );
-      setActivities((prev) =>
-        prev.map((item) =>
-          item.id === activityId
-            ? {
-                ...item,
-                txSignature: signedRes.txSignature,
-                onChainSubmitted: signedRes.onChainSubmitted,
-              }
-            : item
-        )
-      );
-      setAdminLedger((prev) =>
-        prev.map((item) =>
-          item.id === adminLedgerId ? { ...item, txSignature: signedRes.txSignature } : item
-        )
-      );
-      void recordCreatorRewardInSupabase(
-        signedEntry,
+    // 2. Persist confirmed sell & holding update to Supabase
+    await Promise.all([
+      updatedHolding
+        ? upsertUserHoldingInSupabase({
+            empireId: holdingKey,
+            walletAddress: wallet.address!,
+            userEmail: wallet.email,
+            shares: updatedHolding.shares,
+            avgEntryPrice: updatedHolding.avgEntryPrice,
+            totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
+          })
+        : Promise.resolve(true),
+      recordCreatorRewardInSupabase(
+        rewardEntry,
         newCreatorRewardsTotal,
         newLiquidity,
         quote.newPrice,
         sharesToSell,
         quote.newCurveShares,
         newVolume
-      );
-    });
+      ),
+    ]);
 
+    void refreshWalletBalanceFromRpc();
     spawnArcadePopup(
       `+${formatUsdt(quote.netPayoutUsdt)} USDC`,
       `-${formatShares(sharesToSell)} $${plot.ticker}`,
       'sell'
     );
+    return { ok: true, txSignature: signedRes.txSignature };
   };
 
   const handleDisconnectWallet = () => {
@@ -1397,21 +1426,52 @@ export default function App() {
     });
   };
 
-  const handleWithdrawUsdt = (toAddress: string, amount: number) => {
-    if (!toAddress || toAddress.length < 32) {
+  const handleWithdrawUsdt = async (
+    toAddress: string,
+    amount: number
+  ): Promise<{ ok: boolean; txSignature?: string; error?: string }> => {
+    if (!wallet.connected || !wallet.address) {
+      return { ok: false, error: 'Connect your wallet first.' };
+    }
+    if (!toAddress || toAddress.trim().length < 32) {
       return { ok: false, error: 'Enter a valid destination Solana wallet address.' };
     }
-    if (amount <= 0) {
+    if (!Number.isFinite(amount) || amount <= 0) {
       return { ok: false, error: 'Enter a valid USDC amount.' };
+    }
+    if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+      return {
+        ok: false,
+        error: `Insufficient SOL for gas fees (${(wallet.solBalance ?? 0).toFixed(
+          4
+        )} SOL). Deposit at least ${MIN_SOL_FOR_GAS} SOL on Solana.`,
+      };
     }
     if (amount > wallet.usdtBalance) {
       return { ok: false, error: 'Insufficient SPL-USDC balance.' };
     }
-    setWallet((prev) => ({
-      ...prev,
-      usdtBalance: Number((prev.usdtBalance - amount).toFixed(4)),
-    }));
-    return { ok: true };
+
+    try {
+      const { txSignature } = await executeVerifiedWithdrawUsdcTx({
+        walletAddress: wallet.address,
+        destinationAddress: toAddress.trim(),
+        amountUsdc: amount,
+        embeddedSecretKey: wallet.embeddedSecretKey,
+        privySignAndSend: getPrivySolanaSigner(),
+        fallbackSol: wallet.solBalance ?? 0,
+        fallbackUsdc: wallet.usdtBalance,
+      });
+
+      setWallet((prev) => ({
+        ...prev,
+        usdtBalance: Number(Math.max(0, prev.usdtBalance - amount).toFixed(4)),
+      }));
+      void refreshWalletBalanceFromRpc();
+      spawnArcadePopup(`-${formatUsdt(amount)} USDC`, `Sent to ${shortenAddress(toAddress)}`, 'sell');
+      return { ok: true, txSignature };
+    } catch (err) {
+      return { ok: false, error: formatSolanaTxError(err) };
+    }
   };
 
   const handleExecuteSwap = useCallback(
@@ -1428,9 +1488,23 @@ export default function App() {
       const currentSol = wallet.solBalance ?? 0;
       const currentUsdc = wallet.usdtBalance ?? 0;
 
+      if (currentSol < MIN_SOL_FOR_GAS) {
+        return {
+          ok: false,
+          error: `Insufficient SOL for gas fees (${currentSol.toFixed(
+            4
+          )} SOL). Deposit at least ${MIN_SOL_FOR_GAS} SOL on Solana.`,
+        };
+      }
+
       if (params.direction === 'SOL_TO_USDC') {
-        if (params.inAmountUi <= 0 || params.inAmountUi > currentSol) {
-          return { ok: false, error: 'Insufficient SOL balance for this swap.' };
+        if (params.inAmountUi <= 0 || params.inAmountUi + MIN_SOL_FOR_GAS > currentSol) {
+          return {
+            ok: false,
+            error: `Insufficient SOL (${currentSol.toFixed(
+              4
+            )} SOL). Keep at least ${MIN_SOL_FOR_GAS} SOL for gas fees.`,
+          };
         }
       } else {
         if (params.inAmountUi <= 0 || params.inAmountUi > currentUsdc) {
@@ -1439,26 +1513,15 @@ export default function App() {
       }
 
       try {
-        const matchedPrivyWallet =
-          privySolanaWallets.find((w) => w.address === wallet.address) ??
-          privySolanaWallets[0];
-
-        const privySignAndSend = matchedPrivyWallet
-          ? async (txBytes: Uint8Array) => {
-              const result = await privySignAndSendSolanaTx({
-                transaction: txBytes,
-                wallet: matchedPrivyWallet,
-                chain: 'solana:mainnet',
-              });
-              return { signature: result.signature };
-            }
-          : undefined;
-
         const { txSignature } = await executeJupiterSwap({
+          direction: params.direction,
+          inAmountUi: params.inAmountUi,
           quoteResponse: params.quoteResponse,
           walletAddress: wallet.address,
           embeddedSecretKey: wallet.embeddedSecretKey,
-          privySignAndSend,
+          privySignAndSend: getPrivySolanaSigner(),
+          fallbackSol: currentSol,
+          fallbackUsdc: currentUsdc,
         });
 
         await refreshWalletBalanceFromRpc();
@@ -1480,7 +1543,7 @@ export default function App() {
       } catch (err) {
         return {
           ok: false,
-          error: err instanceof Error ? err.message : 'Swap failed. Please try again.',
+          error: formatSolanaTxError(err),
         };
       }
     },
@@ -1490,8 +1553,7 @@ export default function App() {
       wallet.solBalance,
       wallet.usdtBalance,
       wallet.embeddedSecretKey,
-      privySolanaWallets,
-      privySignAndSendSolanaTx,
+      getPrivySolanaSigner,
       refreshWalletBalanceFromRpc,
       spawnArcadePopup,
     ]
