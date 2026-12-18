@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpRight, Crown, Grid2X2, Plus, User } from 'lucide-react';
+import { ArrowUpRight, Crown, Plus, Swords, User } from 'lucide-react';
 import { BONDING_CURVE_CAP_SHARES, TOTAL_PLOT_SUPPLY } from '../config/constants';
 import { Plot } from '../types/territory';
 import { formatCompactUsdt, formatUsdt, shortenAddress } from '../utils/bondingCurve';
@@ -7,6 +7,7 @@ import { EmpireAvatar } from './EmpireAvatar';
 
 interface EmpireFieldGridProps {
   plots: Plot[];
+  recentTradeFlash?: { empireKey: string; side: 'buy' | 'sell'; nonce: number } | null;
   onOpenTradePage: (plot: Plot) => void;
   onCreateOnPlot: (coord: string, row: number, col: number) => void;
 }
@@ -15,21 +16,24 @@ const ROW_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 
 export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
   plots,
+  recentTradeFlash,
   onOpenTradePage,
   onCreateOnPlot,
 }) => {
   const [inspectedCoord, setInspectedCoord] = useState<string | null>(null);
 
   // Map all 100 coordinates (A1..J10) to created Empires
-  const { cellByCoord, topEmpireId, occupiedCount } = useMemo(() => {
+  const { cellByCoord, topEmpireId, topEmpirePlot, occupiedCount } = useMemo(() => {
     const claimedList = plots.filter((p) => p.claimed);
     let bestId: string | null = null;
+    let bestPlot: Plot | null = null;
     let bestMc = -1;
     for (const emp of claimedList) {
       const mc = emp.currentPrice * (emp.totalSupply || TOTAL_PLOT_SUPPLY);
       if (mc > bestMc) {
         bestMc = mc;
         bestId = emp.empireId || emp.id;
+        bestPlot = emp;
       }
     }
 
@@ -85,9 +89,18 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
       }
     }
 
+    // Sync topEmpirePlot with placed coord
+    if (bestId) {
+      const placedKing = Array.from(map.values()).find(
+        (p) => (p.empireId || p.id) === bestId
+      );
+      if (placedKing) bestPlot = placedKing;
+    }
+
     return {
       cellByCoord: map,
       topEmpireId: bestId,
+      topEmpirePlot: bestPlot,
       occupiedCount: map.size,
     };
   }, [plots]);
@@ -95,48 +108,46 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
   const inspectedPlot = inspectedCoord ? cellByCoord.get(inspectedCoord) ?? null : null;
 
   return (
-    <section className="w-full flex flex-col gap-4">
-      {/* Header & Legend */}
-      <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <section className="w-full flex flex-col gap-3.5">
+      {/* Header & Territory Counter */}
+      <div className="rounded-2xl bg-[#090a0e] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <Grid2X2 className="w-5 h-5 text-[#4ade80]" />
+            <Swords className="w-5 h-5 text-[#4ade80]" />
             <h2 className="font-display text-lg sm:text-xl font-extrabold text-white">
-              🗺️ Field (10x10 Empire Ground)
+              10x10 Warfield Territory
             </h2>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            100 on-chain territory plots. Tap any occupied Empire plot to reveal its founder and open its trading page.
+            100 live Empire plots. Tap any occupied warrior plot to trade or claim any open slot for $0 fee.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 font-mono text-xs shrink-0">
-          <div className="px-3 py-1.5 rounded-xl bg-[#15161b] border border-[#2a2c38] tabular-nums">
-            <span className="text-slate-400">Occupied: </span>
+        <div className="flex items-center gap-2.5 font-mono text-xs shrink-0">
+          <div className="px-3 py-1.5 rounded-xl bg-black border border-white/[0.08] tabular-nums">
+            <span className="text-slate-400">Active: </span>
             <span className="text-[#4ade80] font-bold">{occupiedCount}/100</span>
           </div>
-          <div className="px-3 py-1.5 rounded-xl bg-[#15161b] border border-[#2a2c38] tabular-nums">
+          <div className="px-3 py-1.5 rounded-xl bg-black border border-white/[0.08] tabular-nums">
             <span className="text-slate-400">Open: </span>
             <span className="text-white font-bold">{100 - occupiedCount}</span>
           </div>
         </div>
       </div>
 
-      {/* Interactive Plot Inspector Strip (Reveals Founder on Tap) */}
+      {/* #1 King Plot Spotlight or Selected Plot Inspector */}
       {inspectedPlot ? (
-        <div className="rounded-2xl bg-[#1c1e26] border border-[#4ade80]/55 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-[0_0_24px_rgba(74,222,128,0.14)]">
+        <div className="rounded-2xl bg-[#111319] border border-[#4ade80]/55 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-[#15161b]">
-              <EmpireAvatar
-                name={inspectedPlot.empireName}
-                ticker={inspectedPlot.ticker}
-                color={inspectedPlot.color}
-                logoUrl={inspectedPlot.logoUrl}
-                iconId={inspectedPlot.iconId}
-                size="full"
-                shape="square"
-              />
-            </div>
+            <EmpireAvatar
+              name={inspectedPlot.empireName}
+              ticker={inspectedPlot.ticker}
+              color={inspectedPlot.color}
+              logoUrl={inspectedPlot.logoUrl}
+              iconId={inspectedPlot.iconId}
+              size="row54"
+              shape="square"
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-mono text-[11px] font-extrabold text-[#4ade80]">
@@ -149,7 +160,7 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-slate-300 mt-0.5">
                 <span className="flex items-center gap-1 text-sky-300">
                   <User className="w-3 h-3" />
-                  Founder: {shortenAddress(inspectedPlot.creatorWallet || inspectedPlot.ownerWallet)}
+                  {shortenAddress(inspectedPlot.creatorWallet || inspectedPlot.ownerWallet)}
                 </span>
                 <span className="text-[#4ade80] font-bold tabular-nums">
                   MC {formatCompactUsdt(inspectedPlot.currentPrice * (inspectedPlot.totalSupply || TOTAL_PLOT_SUPPLY))}
@@ -164,14 +175,14 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
           <button
             type="button"
             onClick={() => onOpenTradePage(inspectedPlot)}
-            className="min-h-[42px] px-4 rounded-xl bg-[#4ade80] hover:brightness-110 text-[#15161b] font-extrabold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
+            className="min-h-[42px] px-4 rounded-xl bg-[#4ade80] hover:brightness-110 text-black font-extrabold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
           >
             <span>Open Trading Page</span>
             <ArrowUpRight className="w-4 h-4 stroke-[2.5]" />
           </button>
         </div>
       ) : inspectedCoord ? (
-        <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="rounded-2xl bg-[#090a0e] border border-white/[0.08] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="font-mono text-xs text-slate-300">
             Plot <strong className="text-[#4ade80]">{inspectedCoord}</strong> is unclaimed territory. Launch an Empire here for $0 fee!
           </div>
@@ -182,18 +193,62 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
               const col = Math.max(0, parseInt(inspectedCoord.slice(1), 10) - 1);
               onCreateOnPlot(inspectedCoord, row, col);
             }}
-            className="min-h-[40px] px-4 rounded-xl bg-[#4ade80] hover:brightness-110 text-[#15161b] font-extrabold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+            className="min-h-[40px] px-4 rounded-xl bg-[#4ade80] hover:brightness-110 text-black font-extrabold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>[+ Create Empire on {inspectedCoord}]</span>
+            <span>Create Empire on {inspectedCoord}</span>
           </button>
+        </div>
+      ) : topEmpirePlot ? (
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => onOpenTradePage(topEmpirePlot)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onOpenTradePage(topEmpirePlot);
+            }
+          }}
+          className="rounded-2xl bg-gradient-to-r from-[#1a1507] via-[#0d0e12] to-[#090a0e] border border-[#facc15]/55 px-3.5 py-2.5 flex items-center justify-between gap-3 cursor-pointer hover:border-[#facc15]"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <EmpireAvatar
+              name={topEmpirePlot.empireName}
+              ticker={topEmpirePlot.ticker}
+              color="#facc15"
+              logoUrl={topEmpirePlot.logoUrl}
+              iconId={topEmpirePlot.iconId}
+              size="row54"
+              shape="square"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Crown className="w-3.5 h-3.5 text-[#facc15] fill-[#facc15] shrink-0" />
+                <span className="font-mono text-[10px] font-extrabold text-[#facc15] uppercase">
+                  #1 Warfield Crown · Plot {topEmpirePlot.coord}
+                </span>
+              </div>
+              <div className="font-display text-sm sm:text-base font-extrabold text-white truncate">
+                {topEmpirePlot.empireName} (${topEmpirePlot.ticker})
+              </div>
+            </div>
+          </div>
+          <div className="text-right shrink-0">
+            <div className="font-display text-sm sm:text-base font-extrabold text-[#facc15] tabular-nums">
+              {formatCompactUsdt(
+                topEmpirePlot.currentPrice * (topEmpirePlot.totalSupply || TOTAL_PLOT_SUPPLY)
+              )}
+            </div>
+            <div className="font-mono text-[10px] text-slate-400">Market Cap</div>
+          </div>
         </div>
       ) : null}
 
-      {/* 10x10 Grid */}
-      <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-2.5 sm:p-4 overflow-x-auto">
+      {/* 10x10 Territory Grid */}
+      <div className="rounded-2xl bg-[#090a0e] border border-white/[0.08] p-2.5 sm:p-4 overflow-x-auto">
         <div className="min-w-[680px] grid grid-cols-10 gap-1.5 sm:gap-2">
-          {ROW_LABELS.map((rowChar, rIdx) =>
+          {ROW_LABELS.map((rowChar) =>
             Array.from({ length: 10 }, (_, cIdx) => {
               const coord = `${rowChar}${cIdx + 1}`;
               const emp = cellByCoord.get(coord);
@@ -208,38 +263,52 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
                   Math.round((emp.circulatingCurveShares / BONDING_CURVE_CAP_SHARES) * 100)
                 );
                 const founder = emp.creatorWallet || emp.ownerWallet;
+                const flashSide =
+                  recentTradeFlash && recentTradeFlash.empireKey === key
+                    ? recentTradeFlash.side
+                    : null;
 
                 return (
                   <button
-                    key={coord}
+                    key={`${coord}-${flashSide ? recentTradeFlash?.nonce : 'base'}`}
                     type="button"
                     title={`${emp.empireName} ($${emp.ticker}) · Founder: ${shortenAddress(founder)} · MC ${formatCompactUsdt(marketCap)}`}
                     onClick={() => {
                       setInspectedCoord(coord);
                       onOpenTradePage(emp);
                     }}
-                    className={`group relative aspect-square rounded-xl bg-[#15161b] border p-1.5 flex flex-col items-center justify-between overflow-hidden transition-all hover:scale-[1.03] active:scale-95 ${
-                      isSelected
-                        ? 'border-[#4ade80] ring-2 ring-[#4ade80]/50'
-                        : isKing
-                          ? 'border-[#facc15] shadow-[0_0_14px_rgba(250,204,21,0.28)]'
-                          : 'border-[#2f3241] hover:border-[#4ade80]'
+                    className={`group relative aspect-square rounded-xl p-1 flex flex-col items-center justify-between overflow-hidden transition-transform hover:scale-[1.04] active:scale-95 ${
+                      flashSide === 'buy'
+                        ? 'animate-price-flash-green border-2 border-[#4ade80] bg-[#0e1611]'
+                        : flashSide === 'sell'
+                          ? 'animate-price-flash-red border-2 border-[#f87171] bg-[#160e0e]'
+                          : isKing
+                            ? 'border-2 border-[#facc15] bg-gradient-to-b from-[#211a07] via-[#120f07] to-[#090a0e] animate-king-gold-glow'
+                            : isSelected
+                              ? 'border-2 border-[#4ade80] bg-[#111514]'
+                              : 'border border-white/[0.09] bg-[#101217] hover:border-[#4ade80]/70'
                     }`}
                   >
-                    <div className="w-full flex items-center justify-between gap-0.5 text-[8px] font-mono leading-none">
-                      <span className="text-slate-500">{coord}</span>
+                    <div className="w-full flex items-center justify-between gap-0.5 text-[8px] font-mono leading-none px-0.5">
+                      <span className={isKing ? 'text-[#facc15] font-bold' : 'text-slate-500'}>
+                        {coord}
+                      </span>
                       {isKing ? (
-                        <Crown className="w-2.5 h-2.5 text-[#facc15] fill-[#facc15]" />
+                        <span className="inline-flex items-center gap-0.5 text-[#facc15] font-black">
+                          <Crown className="w-2.5 h-2.5 fill-[#facc15]" />
+                          <span>#1</span>
+                        </span>
                       ) : (
                         <span className="text-[#4ade80] font-bold">{bondingPct}%</span>
                       )}
                     </div>
 
-                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg overflow-hidden shrink-0">
+                    {/* Warrior Cartoon Avatar */}
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg overflow-hidden shrink-0">
                       <EmpireAvatar
                         name={emp.empireName}
                         ticker={emp.ticker}
-                        color={emp.color}
+                        color={isKing ? '#facc15' : emp.color}
                         logoUrl={emp.logoUrl}
                         iconId={emp.iconId}
                         size="full"
@@ -247,11 +316,15 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
                       />
                     </div>
 
-                    <div className="w-full text-center leading-tight">
-                      <div className="font-mono text-[9px] font-extrabold text-white truncate">
+                    <div className="w-full text-center leading-tight px-0.5">
+                      <div className="font-display text-[9px] sm:text-[10px] font-black text-white truncate">
                         ${emp.ticker}
                       </div>
-                      <div className="font-mono text-[8px] font-bold text-[#4ade80] truncate tabular-nums">
+                      <div
+                        className={`font-mono text-[8px] font-bold truncate tabular-nums ${
+                          isKing ? 'text-[#facc15]' : 'text-[#4ade80]'
+                        }`}
+                      >
                         {formatCompactUsdt(marketCap)}
                       </div>
                     </div>
@@ -265,17 +338,17 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
                   type="button"
                   onClick={() => setInspectedCoord(coord)}
                   title={`Plot ${coord} (Unclaimed)`}
-                  className={`aspect-square rounded-xl border border-dashed p-1.5 flex flex-col items-center justify-between transition-colors ${
+                  className={`aspect-square rounded-xl border border-dashed p-1 flex flex-col items-center justify-between transition-colors ${
                     isSelected
                       ? 'bg-[#4ade80]/10 border-[#4ade80] text-[#4ade80]'
-                      : 'bg-[#15161b]/60 hover:bg-[#222532] border-[#2a2c38] hover:border-[#4ade80]/45 text-slate-600 hover:text-slate-300'
+                      : 'bg-[#050608] hover:bg-[#111319] border-white/[0.08] hover:border-[#4ade80]/45 text-slate-600 hover:text-slate-300'
                   }`}
                 >
-                  <span className="self-start font-mono text-[8px] leading-none">
+                  <span className="self-start font-mono text-[8px] leading-none px-0.5">
                     {coord}
                   </span>
-                  <Plus className="w-3 h-3 opacity-45" />
-                  <span className="font-mono text-[7px] opacity-60">OPEN</span>
+                  <Plus className="w-3 h-3 opacity-40" />
+                  <span className="font-mono text-[7px] opacity-55">OPEN</span>
                 </button>
               );
             })

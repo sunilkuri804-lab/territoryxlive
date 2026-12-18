@@ -70,7 +70,7 @@ import {
 import { AuthGateScreen } from './components/AuthGateScreen';
 import { Header } from './components/Header';
 import { HowItWorksModal } from './components/HowItWorksModal';
-import { WarMap } from './components/WarMap';
+import { SocialSubTab, WarMap } from './components/WarMap';
 import { TradePanel } from './components/TradePanel';
 import { MintModal } from './components/MintModal';
 import { WalletModal } from './components/WalletModal';
@@ -80,7 +80,8 @@ import { AdminVault } from './components/AdminVault';
 import { AdminTreasuryModal } from './components/AdminTreasuryModal';
 import { EmpireFieldGrid } from './components/EmpireFieldGrid';
 import { BottomNavDock } from './components/BottomNavDock';
-import { LiveTicker } from './components/LiveTicker';
+import { TrophyLeaderboardView } from './components/TrophyLeaderboardView';
+import { WalletPortfolioView } from './components/WalletPortfolioView';
 
 const FIELD_ROW_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 
@@ -116,6 +117,8 @@ export default function App() {
   } = usePrivy();
 
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
+  const [arenaSubTab, setArenaSubTab] = useState<SocialSubTab>('arena');
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [tradeInitialTab, setTradeInitialTab] = useState<'buy' | 'sell'>('buy');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [targetFieldPlot, setTargetFieldPlot] = useState<{
@@ -1551,13 +1554,15 @@ export default function App() {
           />
 
           <main className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-3.5 pb-6 flex flex-col gap-5">
-            <LiveTicker events={activities} />
-
             {activeTab === 'map' && (
               <WarMap
                 plots={plots}
                 activities={activities}
                 selectedPlotId={selectedPlotId}
+                activeSubTab={arenaSubTab}
+                onChangeSubTab={setArenaSubTab}
+                isSearchOpen={isSearchOpen}
+                onCloseSearch={() => setIsSearchOpen(false)}
                 onSelectPlot={handleSelectPlot}
                 onOpenMintPicker={() => {
                   setTargetFieldPlot(null);
@@ -1572,9 +1577,42 @@ export default function App() {
             {activeTab === 'field' && (
               <EmpireFieldGrid
                 plots={plots}
+                recentTradeFlash={recentTradeFlash}
                 onOpenTradePage={(plot) => handleSelectPlot(plot, 'buy')}
                 onCreateOnPlot={(coord, row, col) => {
                   setTargetFieldPlot({ coord, row, col });
+                  setIsCreateModalOpen(true);
+                }}
+              />
+            )}
+
+            {activeTab === 'trophy' && (
+              <TrophyLeaderboardView
+                plots={plots}
+                activities={activities}
+                wallet={wallet}
+                holdings={holdings}
+                onSelectPlot={handleSelectPlot}
+              />
+            )}
+
+            {activeTab === 'wallet' && (
+              <WalletPortfolioView
+                isAdmin={isAdmin}
+                wallet={wallet}
+                plots={plots}
+                holdings={holdings}
+                activities={activities}
+                creatorRewardLedger={creatorRewardLedger}
+                onDisconnect={handleDisconnectWallet}
+                onRefreshBalance={refreshWalletBalanceFromRpc}
+                onWithdrawUsdt={handleWithdrawUsdt}
+                onTradeEmpire={(plot, tab) => {
+                  setActiveTab('map');
+                  handleSelectPlot(plot, tab);
+                }}
+                onOpenMintModal={() => {
+                  setTargetFieldPlot(null);
                   setIsCreateModalOpen(true);
                 }}
               />
@@ -1601,20 +1639,33 @@ export default function App() {
 
           <BottomNavDock
             activeTab={activeTab}
-            isWalletOpen={isProfileDrawerOpen}
-            onSelectTab={(tab) => {
+            isSearchOpen={isSearchOpen}
+            onSelectArena={() => {
               setIsProfileDrawerOpen(false);
-              handleSelectTab(tab);
+              setArenaSubTab('arena');
+              handleSelectTab('map');
             }}
-            onTriggerCreate={() => {
-              setTargetFieldPlot(null);
-              setIsCreateModalOpen(true);
+            onSelectField={() => {
+              setIsProfileDrawerOpen(false);
+              handleSelectTab('field');
             }}
-            onTriggerWallet={() => {
-              setProfileInitialAction('none');
-              setIsProfileDrawerOpen(true);
+            onSelectTrophy={() => {
+              setIsProfileDrawerOpen(false);
+              handleSelectTab('trophy');
             }}
-            isAdmin={isAdmin}
+            onSelectWallet={() => {
+              setIsProfileDrawerOpen(false);
+              handleSelectTab('wallet');
+            }}
+            onToggleSearch={() => {
+              setIsProfileDrawerOpen(false);
+              if (activeTab !== 'map') {
+                handleSelectTab('map');
+                setIsSearchOpen(true);
+              } else {
+                setIsSearchOpen((prev) => !prev);
+              }
+            }}
           />
         </div>
       )}

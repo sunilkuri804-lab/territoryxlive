@@ -4,7 +4,7 @@ import { BASE_FLOOR_PRICE_USDT } from '../config/constants';
 import { Plot, PricePoint } from '../types/territory';
 import { formatSharePrice, formatUsdt } from '../utils/bondingCurve';
 
-type Timeframe = '1m' | '5m' | '15m' | '1H' | 'ALL';
+type Timeframe = '1H' | '4H' | '1D' | '1W';
 type ChartMode = 'candles' | 'area';
 
 interface NormalizedCandle {
@@ -26,8 +26,8 @@ interface SvgPriceChartProps {
 
 function formatAxisTime(ts: number, tf: Timeframe): string {
   const d = new Date(ts);
-  if (tf === 'ALL') {
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (tf === '1W' || tf === '1D') {
+    return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   }
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
@@ -67,10 +67,9 @@ function buildTimeframeCandles(
   floorPrice: number
 ): NormalizedCandle[] {
   if (normalized.length === 0) return [];
-  const tickStep = Math.max(1e-8, floorPrice * 0.015);
 
-  if (tf === '1m') {
-    const tail = normalized.slice(-16);
+  if (tf === '1H') {
+    const tail = normalized.slice(-18);
     if (tail.length >= 2 || tail.length === 0) return tail;
     const first = tail[0];
     return [
@@ -88,23 +87,19 @@ function buildTimeframeCandles(
     ];
   }
 
-  if (tf === '5m') {
-    return normalized.slice(-18);
-  }
-
-  if (tf === '15m') {
-    return normalized.slice(-22);
-  }
-
-  if (tf === '1H') {
+  if (tf === '4H') {
     return normalized.slice(-24);
+  }
+
+  if (tf === '1D') {
+    return normalized.slice(-36);
   }
 
   return normalized;
 }
 
 export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false }) => {
-  const [timeframe, setTimeframe] = useState<Timeframe>('15m');
+  const [timeframe, setTimeframe] = useState<Timeframe>('1H');
   const [chartMode, setChartMode] = useState<ChartMode>('candles');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [liveFlash, setLiveFlash] = useState<'buy' | 'sell' | null>(null);
@@ -352,7 +347,7 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
           </div>
 
           <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#1c1e26] border border-[#2a2c38]">
-            {(['1m', '5m', '15m', '1H', 'ALL'] as const).map((tf) => (
+            {(['1H', '4H', '1D', '1W'] as const).map((tf) => (
               <button
                 key={tf}
                 type="button"
@@ -360,9 +355,9 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                   setTimeframe(tf);
                   setHoverIdx(null);
                 }}
-                className={`px-1.5 sm:px-2 py-1 rounded-md font-mono text-[10px] font-bold transition-colors ${
+                className={`px-2 py-1 rounded-md font-mono text-[10px] font-bold transition-colors ${
                   timeframe === tf
-                    ? 'bg-white/15 text-[#facc15]'
+                    ? 'bg-white text-black'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -434,9 +429,26 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
               <stop offset="65%" stopColor={areaStrokeColor} stopOpacity="0.1" />
               <stop offset="100%" stopColor={areaStrokeColor} stopOpacity="0.0" />
             </linearGradient>
+            <pattern
+              id={`dotted-grid-${plot.id}`}
+              width="14"
+              height="14"
+              patternUnits="userSpaceOnUse"
+            >
+              <circle cx="2" cy="2" r="0.95" fill="rgba(255,255,255,0.12)" />
+            </pattern>
           </defs>
 
-          {/* Subtle horizontal price grid lines + Right Y-Axis price labels */}
+          {/* Dotted matrix backdrop across chart area */}
+          <rect
+            x={padLeft}
+            y={padTop}
+            width={chartW}
+            height={priceHeight}
+            fill={`url(#dotted-grid-${plot.id})`}
+          />
+
+          {/* Subtle dotted horizontal price grid lines + Right Y-Axis price labels */}
           {gridTicks.map((tick, i) => (
             <g key={`grid-${i}`}>
               <line
@@ -445,7 +457,7 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                 x2={width - padRight}
                 y2={tick.y}
                 stroke="#2a2c38"
-                strokeDasharray="3 3"
+                strokeDasharray="1.5 4"
                 strokeWidth="0.9"
               />
               <text

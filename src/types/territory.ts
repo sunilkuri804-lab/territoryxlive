@@ -155,4 +155,4 @@ export interface ReferralState {
   commissionEarnedUsdt: number;
 }
 
-export type ActiveTab = 'map' | 'field' | 'admin';
+export type ActiveTab = 'map' | 'field' | 'trophy' | 'wallet' | 'admin';

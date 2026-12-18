@@ -147,12 +147,93 @@
   animation: raid-flash 1s ease-in-out 2;
 }
 
+/* Smooth green/red price & row flash animations on live trades */
+@keyframes price-flash-green {
+  0% {
+    background-color: rgba(74, 222, 128, 0.22);
+    border-color: rgba(74, 222, 128, 0.85);
+    box-shadow: 0 0 22px rgba(74, 222, 128, 0.35);
+  }
+  100% {
+    background-color: rgba(9, 10, 14, 1);
+    border-color: rgba(255, 255, 255, 0.06);
+    box-shadow: 0 0 0 rgba(74, 222, 128, 0);
+  }
+}
+
+@keyframes price-flash-red {
+  0% {
+    background-color: rgba(248, 113, 113, 0.22);
+    border-color: rgba(248, 113, 113, 0.85);
+    box-shadow: 0 0 22px rgba(248, 113, 113, 0.35);
+  }
+  100% {
+    background-color: rgba(9, 10, 14, 1);
+    border-color: rgba(255, 255, 255, 0.06);
+    box-shadow: 0 0 0 rgba(248, 113, 113, 0);
+  }
+}
+
+@keyframes text-flash-green {
+  0% {
+    color: #4ade80;
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes text-flash-red {
+  0% {
+    color: #f87171;
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes king-gold-glow {
+  0%, 100% {
+    box-shadow: 0 0 14px rgba(250, 204, 21, 0.38), inset 0 0 10px rgba(250, 204, 21, 0.14);
+  }
+  50% {
+    box-shadow: 0 0 26px rgba(250, 204, 21, 0.72), inset 0 0 16px rgba(250, 204, 21, 0.24);
+  }
+}
+
+.animate-price-flash-green {
+  animation: price-flash-green 1.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-price-flash-red {
+  animation: price-flash-red 1.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-text-flash-green {
+  animation: text-flash-green 0.9s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-text-flash-red {
+  animation: text-flash-red 0.9s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-king-gold-glow {
+  animation: king-gold-glow 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-ticker,
   .animate-raid-shimmer,
   .animate-pump-buy,
   .animate-pump-sell,
-  .animate-raid-flash {
+  .animate-raid-flash,
+  .animate-price-flash-green,
+  .animate-price-flash-red,
+  .animate-text-flash-green,
+  .animate-text-flash-red,
+  .animate-king-gold-glow {
     animation: none;
   }
 }

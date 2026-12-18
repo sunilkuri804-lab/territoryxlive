@@ -10,9 +10,16 @@ import {
   Crown,
   ExternalLink,
   Flame,
+  Info,
+  Layers,
+  Lock,
   LogIn,
+  Megaphone,
   Plus,
   ShieldCheck,
+  Unlock,
+  UserCheck,
+  UserPlus,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -24,6 +31,7 @@ import {
   CREATOR_REWARD_PCT,
   GRADUATION_MC_USDT,
   POOL_NET_PCT,
+  SOLANA_USDT_MINT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import {
@@ -118,18 +126,36 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   onOpenProfileDrawer,
 }) => {
   const [tradeTab, setTradeTab] = useState<'buy' | 'sell'>(initialTab);
-  const [detailTab, setDetailTab] = useState<'trades' | 'holders'>('trades');
+  const [detailTab, setDetailTab] = useState<'callouts' | 'holders' | 'about' | 'pairs'>(
+    'callouts'
+  );
   const [buyAmountStr, setBuyAmountStr] = useState<string>('10');
   const [sellSharesStr, setSellSharesStr] = useState<string>('100000');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [floatingPops, setFloatingPops] = useState<ModalFloatingPop[]>([]);
   const [supabaseHoldings, setSupabaseHoldings] = useState<SupabaseUserHolding[]>([]);
+  const [isFollowingCreator, setIsFollowingCreator] = useState(false);
   const carouselActiveRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     setTradeTab(initialTab);
     setFeedbackMsg(null);
   }, [plot?.id, initialTab]);
+
+  useEffect(() => {
+    if (!plot) {
+      setIsFollowingCreator(false);
+      return;
+    }
+    const creator = plot.creatorWallet || plot.ownerWallet || '';
+    try {
+      const raw = localStorage.getItem('territoryx_followed_creators_v1');
+      const list = raw ? JSON.parse(raw) : [];
+      setIsFollowingCreator(Array.isArray(list) && list.includes(creator));
+    } catch {
+      setIsFollowingCreator(false);
+    }
+  }, [plot?.id, plot?.creatorWallet, plot?.ownerWallet]);
 
   useEffect(() => {
     if (!plot) {
@@ -632,119 +658,138 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               <SvgPriceChart plot={plot} tall />
             </section>
 
-            {/* Scroll Below: Live Trades & Top Shareholders Tabs */}
+            {/* Sub-Tabs: Callouts | Holders | About | Pairs */}
             <section
-              aria-label="Live Trades and Top Shareholders"
+              aria-label="Empire Details"
               className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] overflow-hidden"
             >
-              <div className="p-3 sm:p-4 border-b border-[#2a2c38] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#15161b] border border-[#2a2c38]">
-                  <button
-                    type="button"
-                    onClick={() => setDetailTab('trades')}
-                    className={`min-h-[38px] px-3.5 rounded-lg font-mono text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all ${
-                      detailTab === 'trades'
-                        ? 'bg-[#4ade80] text-[#15161b]'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <Activity className="w-3.5 h-3.5 shrink-0" />
-                    <span>Live Trades ({liveTrades.length})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setDetailTab('holders')}
-                    className={`min-h-[38px] px-3.5 rounded-lg font-mono text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all ${
-                      detailTab === 'holders'
-                        ? 'bg-[#facc15] text-[#15161b]'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <Users className="w-3.5 h-3.5 shrink-0" />
-                    <span>Top Shareholders ({poolStats.holders.length})</span>
-                  </button>
+              <div className="px-3 sm:px-4 pt-2.5 border-b border-white/[0.08] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
+                  {(
+                    [
+                      { id: 'callouts', label: `Callouts (${liveTrades.length})`, Icon: Megaphone },
+                      { id: 'holders', label: `Holders (${poolStats.holders.length})`, Icon: Users },
+                      { id: 'about', label: 'About', Icon: Info },
+                      { id: 'pairs', label: 'Pairs', Icon: Layers },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = detailTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setDetailTab(id)}
+                        className={`relative pb-2.5 pt-1 font-display text-xs sm:text-sm font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                          active ? 'text-white' : 'text-slate-500 hover:text-slate-300'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{label}</span>
+                        {active && (
+                          <span className="absolute left-0 right-0 bottom-0 h-[2px] rounded-full bg-[#4ade80]" />
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
-
-                <span className="font-mono text-[11px] text-slate-400">
-                  1,000,000,000 Fixed Supply ·{' '}
-                  {plot.adminFreeShares > 0
-                    ? '80% Curve / 20% Admin'
-                    : '100% Bonding Curve'}
-                </span>
               </div>
 
-              {detailTab === 'trades' && (
-                <div className="overflow-x-auto">
-                  {liveTrades.length === 0 ? (
-                    <div className="p-8 text-center text-xs font-mono text-slate-400">
-                      No trades recorded on ${plot.ticker} yet. Place the first buy on the right!
+              {detailTab === 'callouts' && (
+                <div className="flex flex-col divide-y divide-white/[0.06]">
+                  {/* Founder / Holder Callouts Feed */}
+                  <div className="p-3.5 sm:p-4 bg-[#090a0e] flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#4ade80]">
+                        {userShares > 0.001 || wallet.address === resolvedCreatorWallet ? (
+                          <Unlock className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <Lock className="w-3.5 h-3.5 text-[#facc15] shrink-0" />
+                        )}
+                        <span>
+                          {userShares > 0.001 || wallet.address === resolvedCreatorWallet
+                            ? 'Holders Only Alpha Unlocked'
+                            : 'Holders Only Alpha Locked'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-300 leading-relaxed">
+                        {userShares > 0.001 || wallet.address === resolvedCreatorWallet
+                          ? `Founder ${shortenAddress(resolvedCreatorWallet)} · Curve ${poolStats.curveFilledPct.toFixed(1)}% filled · Pool liquidity ${formatUsdt(plot.liquidityPoolUsdt)} USDT.`
+                          : `Buy any amount of $${plot.ticker} shares to unlock live holder callouts and founder momentum signals.`}
+                      </p>
                     </div>
-                  ) : (
-                    <table className="w-full text-left text-xs min-w-[580px]">
-                      <thead className="bg-[#15161b] text-slate-400 font-mono text-[11px] border-b border-[#2a2c38]">
-                        <tr>
-                          <th className="py-3 px-4 font-semibold">account</th>
-                          <th className="py-3 px-3 font-semibold">type</th>
-                          <th className="py-3 px-3 font-semibold text-right">USDT</th>
-                          <th className="py-3 px-3 font-semibold text-right">{plot.ticker}</th>
-                          <th className="py-3 px-3 font-semibold text-right">date</th>
-                          <th className="py-3 px-4 font-semibold text-right">transaction</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#2a2c38]">
-                        {liveTrades.map((row) => {
-                          const isBuy = row.side === 'BUY';
-                          const isMe = wallet.address && row.wallet === wallet.address;
-                          return (
-                            <tr key={row.id} className="hover:bg-[#22242e]/80 transition-colors">
-                              <td className="py-2.5 px-4 font-mono text-sky-300 whitespace-nowrap">
-                                <span>{shortenAddress(row.wallet)}</span>
-                                {isMe && (
-                                  <span className="ml-1.5 text-[10px] font-bold text-[#4ade80]">
-                                    (you)
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-3 whitespace-nowrap">
-                                <span
-                                  className={`font-mono text-xs font-extrabold ${
-                                    isBuy ? 'text-[#4ade80]' : 'text-[#f87171]'
-                                  }`}
-                                >
-                                  {isBuy ? 'buy' : 'sell'}
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-mono font-bold text-white tabular-nums whitespace-nowrap">
-                                {formatUsdt(row.usdtAmount)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-mono text-slate-200 tabular-nums whitespace-nowrap">
-                                {formatShares(row.sharesAmount)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-mono text-slate-400 tabular-nums whitespace-nowrap">
-                                {formatTimeAgo(row.timestamp)}
-                              </td>
-                              <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                                {row.txSignature ? (
-                                  <a
-                                    href={`https://solscan.io/tx/${row.txSignature}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-300 hover:text-[#4ade80] hover:underline"
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    {liveTrades.length === 0 ? (
+                      <div className="p-8 text-center text-xs font-mono text-slate-400">
+                        No trade callouts on ${plot.ticker} yet. Place the first buy on the right!
+                      </div>
+                    ) : (
+                      <table className="w-full text-left text-xs min-w-[560px]">
+                        <thead className="bg-[#15161b] text-slate-400 font-mono text-[11px] border-b border-[#2a2c38]">
+                          <tr>
+                            <th className="py-3 px-4 font-semibold">account</th>
+                            <th className="py-3 px-3 font-semibold">callout</th>
+                            <th className="py-3 px-3 font-semibold text-right">USDT</th>
+                            <th className="py-3 px-3 font-semibold text-right">{plot.ticker}</th>
+                            <th className="py-3 px-3 font-semibold text-right">time</th>
+                            <th className="py-3 px-4 font-semibold text-right">tx</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#2a2c38]">
+                          {liveTrades.map((row) => {
+                            const isBuy = row.side === 'BUY';
+                            const isMe = wallet.address && row.wallet === wallet.address;
+                            return (
+                              <tr key={row.id} className="hover:bg-[#22242e]/80 transition-colors">
+                                <td className="py-2.5 px-4 font-mono text-sky-300 whitespace-nowrap">
+                                  <span>{shortenAddress(row.wallet)}</span>
+                                  {isMe && (
+                                    <span className="ml-1.5 text-[10px] font-bold text-[#4ade80]">
+                                      (you)
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <span
+                                    className={`font-mono text-xs font-extrabold ${
+                                      isBuy ? 'text-[#4ade80]' : 'text-[#f87171]'
+                                    }`}
                                   >
-                                    <span>{row.txSignature.slice(0, 6)}</span>
-                                    <ExternalLink className="w-3 h-3" />
-                                  </a>
-                                ) : (
-                                  <span className="text-slate-500 font-mono text-[11px]">—</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  )}
+                                    {isBuy ? 'buy' : 'sell'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono font-bold text-white tabular-nums whitespace-nowrap">
+                                  {formatUsdt(row.usdtAmount)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono text-slate-200 tabular-nums whitespace-nowrap">
+                                  {formatShares(row.sharesAmount)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-mono text-slate-400 tabular-nums whitespace-nowrap">
+                                  {formatTimeAgo(row.timestamp)}
+                                </td>
+                                <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                                  {row.txSignature ? (
+                                    <a
+                                      href={`https://solscan.io/tx/${row.txSignature}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-300 hover:text-[#4ade80] hover:underline"
+                                    >
+                                      <span>{row.txSignature.slice(0, 6)}</span>
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  ) : (
+                                    <span className="text-slate-500 font-mono text-[11px]">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -800,6 +845,82 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       </tbody>
                     </table>
                   )}
+                </div>
+              )}
+
+              {detailTab === 'about' && (
+                <div className="p-4 flex flex-col gap-3 text-xs font-mono">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                      <div className="text-[10px] text-slate-500">Fixed Supply</div>
+                      <div className="mt-1 font-bold text-white tabular-nums">
+                        1,000,000,000
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                      <div className="text-[10px] text-slate-500">Curve / Admin Split</div>
+                      <div className="mt-1 font-bold text-[#4ade80]">
+                        {plot.adminFreeShares > 0 ? '80% / 20%' : '100% / 0%'}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                      <div className="text-[10px] text-slate-500">10x10 Field Plot</div>
+                      <div className="mt-1 font-bold text-white">{plot.coord}</div>
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3 flex flex-col gap-1.5">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Founder Wallet</span>
+                      <span className="text-sky-300">{shortenAddress(resolvedCreatorWallet)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Trade Fee Split</span>
+                      <span className="text-[#facc15]">0.3% Creator · 0.7% Admin</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Graduation Target</span>
+                      <span className="text-white">{formatCompactUsdt(GRADUATION_MC_USDT)} MC</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {detailTab === 'pairs' && (
+                <div className="p-4 flex flex-col gap-3 text-xs font-mono">
+                  <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3.5 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-display text-sm font-extrabold text-white">
+                        ${plot.ticker} / SPL-USDT
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        Solana Mainnet Bonding Curve · Mint {shortenAddress(SOLANA_USDT_MINT)}
+                      </div>
+                    </div>
+                    <span className="px-2 py-1 rounded-md bg-[#4ade80]/15 text-[#4ade80] font-bold text-[11px]">
+                      ACTIVE
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                      <div className="text-[10px] text-slate-500">Pool Liquidity</div>
+                      <div className="mt-1 font-bold text-[#facc15] tabular-nums">
+                        {formatUsdt(plot.liquidityPoolUsdt)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                      <div className="text-[10px] text-slate-500">24h Volume</div>
+                      <div className="mt-1 font-bold text-white tabular-nums">
+                        {formatUsdt(plot.volume24hUsdt)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                      <div className="text-[10px] text-slate-500">Floor Price</div>
+                      <div className="mt-1 font-bold text-slate-300 tabular-nums">
+                        {formatSharePrice(baseFloor)}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
             </section>
@@ -940,6 +1061,61 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     </div>
                   </div>
 
+                  {/* Holders only callout unlock card directly above the green Buy button */}
+                  {(() => {
+                    const isHolderUnlocked =
+                      userShares > 0.001 ||
+                      Boolean(wallet.address && wallet.address === resolvedCreatorWallet);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setDetailTab('callouts')}
+                        className={`w-full text-left rounded-xl border p-3 flex items-center justify-between gap-3 transition-colors ${
+                          isHolderUnlocked
+                            ? 'bg-[#4ade80]/10 border-[#4ade80]/35 hover:bg-[#4ade80]/15'
+                            : 'bg-[#121318] border-white/[0.1] hover:border-white/[0.2]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                              isHolderUnlocked
+                                ? 'bg-[#4ade80]/20 text-[#4ade80]'
+                                : 'bg-[#facc15]/15 text-[#facc15]'
+                            }`}
+                          >
+                            {isHolderUnlocked ? (
+                              <Unlock className="w-4 h-4" />
+                            ) : (
+                              <Lock className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-display text-xs font-extrabold text-white truncate">
+                              {isHolderUnlocked
+                                ? 'Holders only · Callouts unlocked'
+                                : 'Holders only'}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-400 truncate">
+                              {isHolderUnlocked
+                                ? `${liveTrades.length} live callouts · View alpha`
+                                : `Buy $${plot.ticker} to unlock holder callouts`}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold shrink-0 ${
+                            isHolderUnlocked
+                              ? 'bg-[#4ade80]/20 text-[#4ade80]'
+                              : 'bg-white/[0.08] text-slate-300'
+                          }`}
+                        >
+                          {poolStats.holders.length} holders
+                        </span>
+                      </button>
+                    );
+                  })()}
+
                   <button
                     type="button"
                     onClick={handleExecuteBuy}
@@ -1070,11 +1246,51 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-display font-extrabold text-sm text-white truncate">
-                    {plot.empireName} (${plot.ticker})
-                  </div>
-                  <div className="font-mono text-[11px] text-sky-300 truncate mt-0.5">
-                    founder: {shortenAddress(resolvedCreatorWallet)}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-display font-extrabold text-sm text-white truncate">
+                        {plot.empireName} (${plot.ticker})
+                      </div>
+                      <div className="font-mono text-[11px] text-sky-300 truncate mt-0.5">
+                        founder: {shortenAddress(resolvedCreatorWallet)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          const raw = localStorage.getItem('territoryx_followed_creators_v1');
+                          const arr: string[] = raw ? JSON.parse(raw) : [];
+                          const next = isFollowingCreator
+                            ? arr.filter((w) => w !== resolvedCreatorWallet)
+                            : Array.from(new Set([...arr, resolvedCreatorWallet]));
+                          localStorage.setItem(
+                            'territoryx_followed_creators_v1',
+                            JSON.stringify(next)
+                          );
+                          setIsFollowingCreator(!isFollowingCreator);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className={`min-h-[30px] px-2.5 rounded-full font-mono text-[10px] font-bold flex items-center gap-1 shrink-0 transition-all active:scale-95 ${
+                        isFollowingCreator
+                          ? 'bg-white/10 text-white border border-white/20'
+                          : 'bg-white text-black hover:bg-slate-200'
+                      }`}
+                    >
+                      {isFollowingCreator ? (
+                        <>
+                          <UserCheck className="w-3 h-3" />
+                          <span>Following</span>
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus className="w-3 h-3" />
+                          <span>Follow</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                   <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded bg-[#facc15]/15 border border-[#facc15]/40 font-mono text-[10px] font-bold text-[#facc15]">
                     0.3% Creator Reward on every trade

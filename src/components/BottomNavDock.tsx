@@ -1,108 +1,105 @@
 import React from 'react';
-import { Flame, Grid2X2, PlusCircle, ShieldCheck, Wallet } from 'lucide-react';
+import { Castle, Search, Sword, Trophy, Wallet, X } from 'lucide-react';
 import { ActiveTab } from '../types/territory';
 
 interface BottomNavDockProps {
   activeTab: ActiveTab;
-  isWalletOpen: boolean;
-  onSelectTab: (tab: ActiveTab) => void;
-  onTriggerCreate: () => void;
-  onTriggerWallet: () => void;
-  isAdmin: boolean;
+  isSearchOpen: boolean;
+  onSelectArena: () => void;
+  onSelectField: () => void;
+  onSelectTrophy: () => void;
+  onSelectWallet: () => void;
+  onToggleSearch: () => void;
 }
 
 export const BottomNavDock: React.FC<BottomNavDockProps> = ({
   activeTab,
-  isWalletOpen,
-  onSelectTab,
-  onTriggerCreate,
-  onTriggerWallet,
-  isAdmin,
+  isSearchOpen,
+  onSelectArena,
+  onSelectField,
+  onSelectTrophy,
+  onSelectWallet,
+  onToggleSearch,
 }) => {
   const navItems = [
     {
-      id: 'map' as const,
+      id: 'arena' as const,
       label: 'Arena',
-      icon: Flame,
-      active: activeTab === 'map' && !isWalletOpen,
-      onClick: () => onSelectTab('map'),
+      icon: Sword,
+      active: activeTab === 'map',
+      onClick: onSelectArena,
     },
     {
       id: 'field' as const,
       label: 'Field',
-      icon: Grid2X2,
-      active: activeTab === 'field' && !isWalletOpen,
-      onClick: () => onSelectTab('field'),
+      icon: Castle,
+      active: activeTab === 'field',
+      onClick: onSelectField,
     },
     {
-      id: 'create' as const,
-      label: 'Create',
-      icon: PlusCircle,
-      active: false,
-      isCreate: true,
-      onClick: onTriggerCreate,
+      id: 'trophy' as const,
+      label: 'Trophy Cup',
+      icon: Trophy,
+      active: activeTab === 'trophy',
+      onClick: onSelectTrophy,
     },
     {
       id: 'wallet' as const,
       label: 'Wallet',
       icon: Wallet,
-      active: isWalletOpen,
-      onClick: onTriggerWallet,
+      active: activeTab === 'wallet',
+      onClick: onSelectWallet,
     },
-    ...(isAdmin
-      ? [
-          {
-            id: 'admin' as const,
-            label: 'Admin',
-            icon: ShieldCheck,
-            active: activeTab === 'admin' && !isWalletOpen,
-            isAdminBtn: true,
-            onClick: () => onSelectTab('admin'),
-          },
-        ]
-      : []),
   ];
 
   return (
-    <nav
-      aria-label="Primary Navigation"
-      className="fixed bottom-3.5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-md"
-    >
-      <div
-        className={`bg-[#111217]/90 backdrop-blur-2xl rounded-full p-1.5 grid gap-1 shadow-[0_18px_50px_rgba(0,0,0,0.92)] border border-white/[0.12] ${
-          isAdmin ? 'grid-cols-5' : 'grid-cols-4'
-        }`}
-      >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isCreate = 'isCreate' in item && item.isCreate;
-          const isAdminBtn = 'isAdminBtn' in item && item.isAdminBtn;
+    <div className="fixed bottom-4 left-0 right-0 z-40 px-4 pointer-events-none">
+      <div className="max-w-md mx-auto flex items-center justify-between gap-3 pointer-events-auto">
+        {/* Floating 4-Icon Pill Dock (Sword, Castle, Trophy, Wallet) */}
+        <nav
+          aria-label="Primary Navigation"
+          className="flex-1 h-14 bg-[#111216]/95 backdrop-blur-2xl rounded-full px-1.5 grid grid-cols-4 items-center gap-1 shadow-[0_16px_48px_rgba(0,0,0,0.92)] border border-white/[0.12]"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={item.label}
+                title={item.label}
+                onClick={item.onClick}
+                className={`h-11 rounded-full flex items-center justify-center transition-all active:scale-95 ${
+                  item.active
+                    ? 'bg-white text-black shadow-[0_4px_16px_rgba(255,255,255,0.18)]'
+                    : 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
+                }`}
+              >
+                <Icon className="w-5 h-5 shrink-0" strokeWidth={item.active ? 2.4 : 2} />
+              </button>
+            );
+          })}
+        </nav>
 
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={item.onClick}
-              className={`min-h-[44px] rounded-full flex flex-col items-center justify-center gap-0.5 px-1 transition-all active:scale-95 ${
-                item.active
-                  ? isAdminBtn
-                    ? 'bg-[#facc15] text-black font-extrabold'
-                    : 'bg-white text-black font-extrabold shadow-[0_4px_16px_rgba(255,255,255,0.2)]'
-                  : isCreate
-                    ? 'text-[#4ade80] hover:bg-white/[0.06] font-bold'
-                    : isAdminBtn
-                      ? 'text-[#facc15] hover:bg-white/[0.06] font-semibold'
-                      : 'text-slate-400 hover:text-white hover:bg-white/[0.06] font-semibold'
-              }`}
-            >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span className="text-[10px] tracking-tight leading-none whitespace-nowrap">
-                {item.label}
-              </span>
-            </button>
-          );
-        })}
+        {/* Circular Search Button on Bottom Right */}
+        <button
+          type="button"
+          aria-label={isSearchOpen ? 'Close search' : 'Search Empires'}
+          title={isSearchOpen ? 'Close search' : 'Search Empires'}
+          onClick={onToggleSearch}
+          className={`w-14 h-14 rounded-full backdrop-blur-2xl border flex items-center justify-center shrink-0 shadow-[0_16px_48px_rgba(0,0,0,0.92)] transition-all active:scale-95 ${
+            isSearchOpen
+              ? 'bg-[#4ade80] border-[#4ade80] text-black'
+              : 'bg-[#111216]/95 border-white/[0.12] text-white hover:border-white/30'
+          }`}
+        >
+          {isSearchOpen ? (
+            <X className="w-5 h-5 stroke-[2.5]" />
+          ) : (
+            <Search className="w-5 h-5 stroke-[2.2]" />
+          )}
+        </button>
       </div>
-    </nav>
+    </div>
   );
 };
