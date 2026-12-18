@@ -24,13 +24,11 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
-  ADMIN_FEE_PCT,
   ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
   CREATOR_REWARD_PCT,
   GRADUATION_MC_USDT,
-  POOL_NET_PCT,
   SOLANA_USDT_MINT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
@@ -874,8 +872,8 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       <span className="text-sky-300">{shortenAddress(resolvedCreatorWallet)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-400">Trade Fee Split</span>
-                      <span className="text-[#facc15]">0.3% Creator · 0.7% Admin</span>
+                      <span className="text-slate-400">Creator Reward</span>
+                      <span className="text-[#facc15]">0.3% Creator Reward</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">Graduation Target</span>
@@ -1044,19 +1042,17 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-400">
-                        curve ({(POOL_NET_PCT * 100).toFixed(0)}%)
-                      </span>
+                      <span className="text-slate-400">bonding curve pool</span>
                       <span className="text-slate-200 tabular-nums">
                         {formatUsdt(buyQuote.netCurveUsdt)}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">
-                        creator ({(CREATOR_REWARD_PCT * 100).toFixed(1)}%) / admin ({(ADMIN_FEE_PCT * 100).toFixed(1)}%)
+                        {(CREATOR_REWARD_PCT * 100).toFixed(1)}% Creator Reward
                       </span>
                       <span className="text-[#4ade80] tabular-nums">
-                        {formatUsdt(buyQuote.creatorRewardUsdt, 4)} / {formatUsdt(buyQuote.adminTaxUsdt, 4)}
+                        {formatUsdt(buyQuote.creatorRewardUsdt, 4)}
                       </span>
                     </div>
                   </div>
@@ -1171,17 +1167,17 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
                   <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3 flex flex-col gap-1.5 font-mono text-[11px]">
                     <div className="flex justify-between">
-                      <span className="text-slate-400">you receive (99%)</span>
+                      <span className="text-slate-400">you receive</span>
                       <span className="font-bold text-[#4ade80] tabular-nums">
                         {formatUsdt(sellQuote.netPayoutUsdt)} USDT
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">
-                        creator ({(CREATOR_REWARD_PCT * 100).toFixed(1)}%) / admin ({(ADMIN_FEE_PCT * 100).toFixed(1)}%)
+                        {(CREATOR_REWARD_PCT * 100).toFixed(1)}% Creator Reward
                       </span>
                       <span className="text-[#facc15] tabular-nums">
-                        {formatUsdt(sellQuote.creatorRewardUsdt, 4)} / {formatUsdt(sellQuote.adminTaxUsdt, 4)}
+                        {formatUsdt(sellQuote.creatorRewardUsdt, 4)}
                       </span>
                     </div>
                   </div>
@@ -1304,7 +1300,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </span>
                 <span className="flex items-center gap-1 truncate">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
-                  <span>0.7% → {shortenAddress(adminWallet)}</span>
+                  <span>0.3% Creator Reward</span>
                 </span>
               </div>
             </div>

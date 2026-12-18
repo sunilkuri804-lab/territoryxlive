@@ -10,7 +10,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  ADMIN_FEE_PCT,
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
   CREATOR_REWARD_PCT,
@@ -23,7 +22,6 @@ import {
   formatSharePrice,
   formatShares,
   formatUsdt,
-  shortenAddress,
 } from '../utils/bondingCurve';
 import { EmpireAvatar } from './EmpireAvatar';
 
@@ -77,7 +75,7 @@ export const MintModal: React.FC<MintModalProps> = ({
   isOpen,
   onClose,
   wallet,
-  adminWallet,
+  adminWallet: _adminWallet,
   targetPlot,
   onCreateCoin,
   onOpenWalletModal,
@@ -209,7 +207,7 @@ export const MintModal: React.FC<MintModalProps> = ({
                   + Create Empire
                 </h2>
                 <span className="px-2 py-0.5 rounded bg-[#4ade80]/15 border border-[#4ade80]/40 font-mono text-[10px] font-extrabold text-[#4ade80]">
-                  $0 FEE
+                  $0 LAUNCH
                 </span>
                 {targetPlot && (
                   <span className="px-2 py-0.5 rounded bg-[#facc15]/15 border border-[#facc15]/40 font-mono text-[10px] font-extrabold text-[#facc15]">
@@ -505,19 +503,13 @@ export const MintModal: React.FC<MintModalProps> = ({
                 <span className="text-[#4ade80] font-bold">80% Curve (800M) / 20% Admin (200M)</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Creation Fee</span>
+                <span className="text-slate-400">Launch Cost</span>
                 <span className="text-[#4ade80] font-bold">$0.00 USDT (Free)</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Creator Reward</span>
                 <span className="text-[#facc15] font-bold">
                   {(CREATOR_REWARD_PCT * 100).toFixed(1)}% Creator Reward on every trade
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Platform Fee</span>
-                <span className="text-white">
-                  {(ADMIN_FEE_PCT * 100).toFixed(1)}% ({shortenAddress(adminWallet)})
                 </span>
               </div>
             </div>

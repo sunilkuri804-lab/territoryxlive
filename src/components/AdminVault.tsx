@@ -140,7 +140,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
               Admin Vault &amp; 20% Share Holdings
             </h1>
             <p className="text-xs text-slate-400">
-              {ADMIN_EMAIL} · 20% (200M shares) per Empire in Supabase <span className="font-mono text-slate-300">user_holdings</span> + 0.7% Trade Fees.
+              {ADMIN_EMAIL} · 20% (200M shares) per Empire in Supabase <span className="font-mono text-slate-300">user_holdings</span>.
             </p>
           </div>
         </div>
@@ -187,7 +187,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
         </div>
 
         <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4">
-          <div className="text-xs text-slate-400">0.7% Admin Trade Fees</div>
+          <div className="text-xs text-slate-400">Treasury Sweep Volume</div>
           <div className="mt-1 font-mono text-xl sm:text-2xl font-bold text-[#4ade80] tabular-nums">
             {formatUsdt(totalTxTaxesUsdt, 4)}
           </div>
@@ -197,7 +197,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
         </div>
 
         <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4">
-          <div className="text-xs text-slate-400">Unclaimed Fee USDT</div>
+          <div className="text-xs text-slate-400">Unclaimed Treasury USDT</div>
           <div className="mt-1 font-mono text-xl sm:text-2xl font-bold text-white tabular-nums">
             {formatUsdt(availableToWithdrawUsdt, 4)}
           </div>
@@ -348,16 +348,16 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
         </div>
       </div>
 
-      {/* Fee Ledger */}
+      {/* Treasury Ledger */}
       <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] overflow-hidden">
         <div className="p-4 border-b border-white/[0.08] flex items-center justify-between">
-          <h2 className="text-sm font-bold text-white">0.7% Admin Fee Ledger</h2>
+          <h2 className="text-sm font-bold text-white">Treasury Settlement Ledger</h2>
           <span className="font-mono text-xs text-slate-400">{ledger.length} entries</span>
         </div>
         <div className="max-h-[340px] overflow-y-auto divide-y divide-white/[0.06]">
           {ledger.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate-500">
-              No 0.7% trade fees collected yet.
+              No treasury settlements recorded yet.
             </div>
           ) : (
             ledger.slice(0, 40).map((entry) => (
@@ -367,7 +367,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-[#facc15]">0.7% FEE</span>
+                    <span className="font-mono font-bold text-[#facc15]">SETTLED</span>
                     <span className="text-slate-200 truncate">{entry.empireName}</span>
                     <span className="font-mono text-slate-500">{entry.plotCoord}</span>
                   </div>
@@ -430,7 +430,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
                       PHANTOM WITHDRAW
                     </span>
                     <span className="font-semibold text-white truncate">
-                      Protocol 0.7% Fee Sweep
+                      Treasury USDT Sweep
                     </span>
                   </div>
                   <div className="mt-1 font-mono text-[11px] text-slate-400">

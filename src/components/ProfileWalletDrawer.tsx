@@ -625,7 +625,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
               {createdEmpires.length === 0 ? (
                 <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-5 text-center flex flex-col items-center gap-3">
                   <p className="text-xs text-slate-400">
-                    Launch any coin with 1 Billion supply for $0 creation fee and earn 0.3% SPL-USDT on every Buy &amp; Sell.
+                    Launch any coin with 1 Billion supply for $0 and earn 0.3% Creator Reward in SPL-USDT on every Buy &amp; Sell.
                   </p>
                   <button
                     type="button"
@@ -635,7 +635,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                     }}
                     className="px-4 py-2 rounded-xl bg-[#4ade80] text-[#15161b] font-extrabold text-xs"
                   >
-                    + Create Coin ($0 Fee)
+                    + Create Coin ($0)
                   </button>
                 </div>
               ) : (

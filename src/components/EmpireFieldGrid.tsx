@@ -119,7 +119,7 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
             </h2>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            100 live Empire plots. Tap any occupied warrior plot to trade or claim any open slot for $0 fee.
+            100 live Empire plots. Tap any occupied warrior plot to trade or claim any open slot for $0.
           </p>
         </div>
 
@@ -184,7 +184,7 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
       ) : inspectedCoord ? (
         <div className="rounded-2xl bg-[#090a0e] border border-white/[0.08] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="font-mono text-xs text-slate-300">
-            Plot <strong className="text-[#4ade80]">{inspectedCoord}</strong> is unclaimed territory. Launch an Empire here for $0 fee!
+            Plot <strong className="text-[#4ade80]">{inspectedCoord}</strong> is unclaimed territory. Launch an Empire here for $0!
           </div>
           <button
             type="button"
