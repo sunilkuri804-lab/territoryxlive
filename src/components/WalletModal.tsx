@@ -196,7 +196,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </h2>
               </div>
               <p className="text-xs text-slate-400 mt-1">
-                Privy Email OTP &amp; Google Login · Non-custodial Solana wallet ($0.00 starting USDT)
+                Privy Email OTP &amp; Google Login · Non-custodial Solana wallet ($0.00 starting USDC)
               </p>
             </div>
             <button

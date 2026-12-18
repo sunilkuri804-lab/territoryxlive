@@ -174,7 +174,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
             <Lock className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
             <span>Authentication Required</span>
           </span>
-          <span className="text-[#4ade80] font-bold">Starts at $0.00 USDT</span>
+          <span className="text-[#4ade80] font-bold">Starts at $0.00 USDC</span>
         </div>
 
         {/* Email OTP Form */}

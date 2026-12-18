@@ -145,7 +145,7 @@ export const MintModal: React.FC<MintModalProps> = ({
     }
     if (parsedInitialBuy > 0 && parsedInitialBuy > wallet.usdtBalance) {
       setError(
-        `Insufficient SPL-USDT balance (${formatUsdt(wallet.usdtBalance)}). Deposit USDT or set initial buy to $0.`
+        `Insufficient SPL-USDC balance (${formatUsdt(wallet.usdtBalance)}). Deposit USDC, swap SOL in Wallet, or set initial buy to $0.`
       );
       return;
     }
@@ -395,7 +395,7 @@ export const MintModal: React.FC<MintModalProps> = ({
                   htmlFor="initial-buy-usdt"
                   className="text-xs font-semibold text-white"
                 >
-                  How much USDT do you want to buy initially?
+                  How much USDC do you want to buy initially?
                 </label>
                 <span className="font-mono text-[10px] text-slate-400 shrink-0">
                   Optional
@@ -414,7 +414,7 @@ export const MintModal: React.FC<MintModalProps> = ({
                   className="w-full h-11 rounded-xl bg-[#1c1e26] border border-[#2a2c38] focus:border-[#4ade80] focus:outline-none px-3.5 pr-16 font-mono text-sm font-bold text-white tabular-nums"
                 />
                 <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-[#4ade80]">
-                  USDT
+                  USDC
                 </span>
               </div>
 
@@ -504,7 +504,7 @@ export const MintModal: React.FC<MintModalProps> = ({
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Launch Cost</span>
-                <span className="text-[#4ade80] font-bold">$0.00 USDT (Free)</span>
+                <span className="text-[#4ade80] font-bold">$0.00 USDC (Free)</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Creator Reward</span>

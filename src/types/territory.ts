@@ -4,7 +4,8 @@ export interface WalletState {
   connected: boolean;
   provider: WalletProviderType;
   address: string | null;
-  usdtBalance: number;
+  usdtBalance: number; // Live SPL-USDC balance
+  solBalance?: number; // Live native SOL balance
   chainLabel: string;
   authMethod?: 'email' | 'google';
   displayName?: string;

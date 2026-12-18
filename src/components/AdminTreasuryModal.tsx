@@ -109,7 +109,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-2xl bg-black border border-white/[0.08] p-3">
               <div className="text-[10px] font-mono uppercase text-slate-400">
-                Unclaimed USDT
+                Unclaimed USDC
               </div>
               <div className="mt-1 font-mono text-lg font-extrabold text-[#4ade80] tabular-nums">
                 {formatUsdt(availableToWithdrawUsdt, 4)}

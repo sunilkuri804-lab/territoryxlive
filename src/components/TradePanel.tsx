@@ -29,7 +29,7 @@ import {
   BONDING_CURVE_CAP_SHARES,
   CREATOR_REWARD_PCT,
   GRADUATION_MC_USDT,
-  SOLANA_USDT_MINT,
+  SOLANA_USDC_MINT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import {
@@ -414,18 +414,18 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       return;
     }
     if (buyUsdt <= 0) {
-      setFeedbackMsg('Enter a valid USDT amount.');
+      setFeedbackMsg('Enter a valid USDC amount.');
       return;
     }
     if (buyUsdt > wallet.usdtBalance) {
-      setFeedbackMsg('Insufficient SPL-USDT balance. Deposit SPL-USDT into your wallet.');
+      setFeedbackMsg('Insufficient SPL-USDC balance. Deposit USDC or swap SOL in Wallet.');
       return;
     }
     const received = buyQuote?.sharesReceived ?? 0;
     onBuy(plot.id, buyUsdt);
     spawnFloatingPop(
       `+${formatShares(received)} $${plot.ticker}`,
-      `-${formatUsdt(buyUsdt)} USDT`,
+      `-${formatUsdt(buyUsdt)} USDC`,
       'buy'
     );
     setFeedbackMsg(`Bought ${formatFullShares(received)} $${plot.ticker} shares.`);
@@ -448,7 +448,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     const netUsdt = sellQuote?.netPayoutUsdt ?? 0;
     onSell(plot.id, sellShares);
     spawnFloatingPop(
-      `+${formatUsdt(netUsdt)} USDT`,
+      `+${formatUsdt(netUsdt)} USDC`,
       `-${formatShares(sellShares)} $${plot.ticker}`,
       'sell'
     );
@@ -551,7 +551,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   className="min-h-[34px] px-2.5 rounded-lg hover:bg-[#252834] font-mono text-xs font-extrabold text-white flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Wallet className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
-                  <span>{formatUsdt(wallet.usdtBalance)} USDT</span>
+                  <span>{formatUsdt(wallet.usdtBalance)} USDC</span>
                 </button>
                 <button
                   type="button"
@@ -711,7 +711,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       </div>
                       <p className="mt-1 text-xs text-slate-300 leading-relaxed">
                         {userShares > 0.001 || wallet.address === resolvedCreatorWallet
-                          ? `Founder ${shortenAddress(resolvedCreatorWallet)} · Curve ${poolStats.curveFilledPct.toFixed(1)}% filled · Pool liquidity ${formatUsdt(plot.liquidityPoolUsdt)} USDT.`
+                          ? `Founder ${shortenAddress(resolvedCreatorWallet)} · Curve ${poolStats.curveFilledPct.toFixed(1)}% filled · Pool liquidity ${formatUsdt(plot.liquidityPoolUsdt)} USDC.`
                           : `Buy any amount of $${plot.ticker} shares to unlock live holder callouts and founder momentum signals.`}
                       </p>
                     </div>
@@ -728,7 +728,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                           <tr>
                             <th className="py-3 px-4 font-semibold">account</th>
                             <th className="py-3 px-3 font-semibold">callout</th>
-                            <th className="py-3 px-3 font-semibold text-right">USDT</th>
+                            <th className="py-3 px-3 font-semibold text-right">USDC</th>
                             <th className="py-3 px-3 font-semibold text-right">{plot.ticker}</th>
                             <th className="py-3 px-3 font-semibold text-right">time</th>
                             <th className="py-3 px-4 font-semibold text-right">tx</th>
@@ -888,10 +888,10 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3.5 flex items-center justify-between gap-3">
                     <div>
                       <div className="font-display text-sm font-extrabold text-white">
-                        ${plot.ticker} / SPL-USDT
+                        ${plot.ticker} / SPL-USDC
                       </div>
                       <div className="text-[10px] text-slate-400 mt-0.5">
-                        Solana Mainnet Bonding Curve · Mint {shortenAddress(SOLANA_USDT_MINT)}
+                        Solana Mainnet Bonding Curve · Mint {shortenAddress(SOLANA_USDC_MINT)}
                       </div>
                     </div>
                     <span className="px-2 py-1 rounded-md bg-[#4ade80]/15 text-[#4ade80] font-bold text-[11px]">
@@ -997,7 +997,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 <div className="flex flex-col gap-3">
                   <div>
                     <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-1">
-                      <label htmlFor="buy-usdt-input">amount (USDT)</label>
+                      <label htmlFor="buy-usdt-input">amount (USDC)</label>
                       <span className="tabular-nums">bal: {formatUsdt(wallet.usdtBalance)}</span>
                     </div>
                     <div className="relative">
@@ -1011,7 +1011,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         className="w-full h-11 rounded-xl bg-[#15161b] border border-[#2a2c38] focus:border-[#4ade80] focus:outline-none px-3.5 pr-16 font-mono text-sm font-bold text-white tabular-nums"
                       />
                       <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-[#4ade80]">
-                        USDT
+                        USDC
                       </span>
                     </div>
 
@@ -1169,7 +1169,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     <div className="flex justify-between">
                       <span className="text-slate-400">you receive</span>
                       <span className="font-bold text-[#4ade80] tabular-nums">
-                        {formatUsdt(sellQuote.netPayoutUsdt)} USDT
+                        {formatUsdt(sellQuote.netPayoutUsdt)} USDC
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -1296,7 +1296,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
               <div className="pt-2.5 border-t border-[#2a2c38] flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
                 <span className="text-[#facc15] font-bold tabular-nums">
-                  Earned: {formatUsdt(plot.creatorRewardsEarned ?? 0, 4)} USDT
+                  Earned: {formatUsdt(plot.creatorRewardsEarned ?? 0, 4)} USDC
                 </span>
                 <span className="flex items-center gap-1 truncate">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />

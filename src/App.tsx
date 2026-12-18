@@ -2,6 +2,10 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { usePrivy } from '@privy-io/react-auth';
 import {
+  useSignAndSendTransaction as usePrivySolanaSignAndSend,
+  useWallets as usePrivySolanaWallets,
+} from '@privy-io/react-auth/solana';
+import {
   ADMIN_EMAIL,
   ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
@@ -37,7 +41,12 @@ import {
   markWalletKeyBackedUp,
   saveWalletSession,
 } from './utils/embeddedWallet';
-import { fetchSolanaMainnetUsdtBalance } from './utils/solanaBalance';
+import { fetchSolanaMainnetBalances } from './utils/solanaBalance';
+import {
+  executeJupiterSwap,
+  JupiterQuoteResponse,
+  SwapDirection,
+} from './utils/jupiterSwap';
 import {
   computeAtomicSplitPreview,
   executeAtomicUsdtSplitTransfer,
@@ -115,6 +124,8 @@ export default function App() {
     user: privyUser,
     logout: privyLogout,
   } = usePrivy();
+  const { wallets: privySolanaWallets } = usePrivySolanaWallets();
+  const { signAndSendTransaction: privySignAndSendSolanaTx } = usePrivySolanaSignAndSend();
 
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
   const [arenaSubTab, setArenaSubTab] = useState<SocialSubTab>('arena');
@@ -153,19 +164,21 @@ export default function App() {
     []
   );
 
-  // Sync live Solana Mainnet SPL-USDT balance for active wallet
+  // Sync live Solana Mainnet SPL-USDC & native SOL balances for active wallet
   const refreshWalletBalanceFromRpc = useCallback(async (): Promise<{
     balance: number;
+    usdcBalance: number;
+    solBalance: number;
     syncedFromRpc: boolean;
   }> => {
     if (!wallet.connected || !wallet.address) {
-      return { balance: 0, syncedFromRpc: false };
+      return { balance: 0, usdcBalance: 0, solBalance: 0, syncedFromRpc: false };
     }
-    const res = await fetchSolanaMainnetUsdtBalance(wallet.address);
+    const res = await fetchSolanaMainnetBalances(wallet.address);
     if (res.syncedFromRpc) {
       setWallet((prev) =>
         prev.connected && prev.address === wallet.address
-          ? { ...prev, usdtBalance: res.balance }
+          ? { ...prev, usdtBalance: res.usdcBalance, solBalance: res.solBalance }
           : prev
       );
     }
@@ -177,15 +190,15 @@ export default function App() {
     saveWalletSession(wallet);
   }, [wallet]);
 
-  // Sync live Solana SPL-USDT balance when wallet connects
+  // Sync live Solana SPL-USDC & SOL balances when wallet connects
   useEffect(() => {
     if (!wallet.connected || !wallet.address) return;
     let active = true;
-    fetchSolanaMainnetUsdtBalance(wallet.address).then((res) => {
+    fetchSolanaMainnetBalances(wallet.address).then((res) => {
       if (!active || !res.syncedFromRpc) return;
       setWallet((prev) =>
         prev.connected && prev.address === wallet.address
-          ? { ...prev, usdtBalance: res.balance }
+          ? { ...prev, usdtBalance: res.usdcBalance, solBalance: res.solBalance }
           : prev
       );
     });
@@ -235,7 +248,7 @@ export default function App() {
         privyWalletAddress: privySolAddress,
       });
 
-      const bal = await fetchSolanaMainnetUsdtBalance(embedded.address);
+      const bal = await fetchSolanaMainnetBalances(embedded.address);
       if (!active) return;
 
       setWallet((prev) => {
@@ -243,13 +256,15 @@ export default function App() {
           prev.connected &&
           prev.email === embedded.email &&
           prev.address === embedded.address &&
-          prev.usdtBalance === bal.balance
+          prev.usdtBalance === bal.usdcBalance &&
+          (prev.solBalance ?? 0) === bal.solBalance
         ) {
           return prev;
         }
         return {
           ...embedded,
-          usdtBalance: bal.balance,
+          usdtBalance: bal.usdcBalance,
+          solBalance: bal.solBalance,
         };
       });
     };
@@ -274,11 +289,12 @@ export default function App() {
         email: sbUser.email,
         displayName: sbUser.displayName,
       });
-      const bal = await fetchSolanaMainnetUsdtBalance(created.address);
+      const bal = await fetchSolanaMainnetBalances(created.address);
       if (!active) return;
       setWallet({
         ...created,
-        usdtBalance: bal.balance,
+        usdtBalance: bal.usdcBalance,
+        solBalance: bal.solBalance,
       });
     });
     return () => {
@@ -598,7 +614,7 @@ export default function App() {
 
     const initialBuy = Math.max(0, Number(params.initialBuyUsdt) || 0);
     if (initialBuy > 0 && initialBuy > wallet.usdtBalance) {
-      return { ok: false, error: 'Insufficient SPL-USDT balance for initial buy.' };
+      return { ok: false, error: 'Insufficient SPL-USDC balance for initial buy.' };
     }
 
     const usedCoords = new Set(plots.filter((p) => p.claimed).map((p) => p.coord));
@@ -863,7 +879,7 @@ export default function App() {
 
       spawnArcadePopup(
         `+${formatShares(creatorTokensBought)} $${params.ticker}`,
-        `Launched · -${formatUsdt(initialBuy)} USDT`,
+        `Launched · -${formatUsdt(initialBuy)} USDC`,
         'buy'
       );
     } else {
@@ -1126,7 +1142,7 @@ export default function App() {
 
     spawnArcadePopup(
       `+${formatShares(quote.sharesReceived)} $${plot.ticker}`,
-      `-${formatUsdt(grossUsdt)} USDT`,
+      `-${formatUsdt(grossUsdt)} USDC`,
       'buy'
     );
   };
@@ -1357,7 +1373,7 @@ export default function App() {
     });
 
     spawnArcadePopup(
-      `+${formatUsdt(quote.netPayoutUsdt)} USDT`,
+      `+${formatUsdt(quote.netPayoutUsdt)} USDC`,
       `-${formatShares(sharesToSell)} $${plot.ticker}`,
       'sell'
     );
@@ -1376,6 +1392,7 @@ export default function App() {
       provider: null,
       address: null,
       usdtBalance: 0,
+      solBalance: 0,
       chainLabel: 'Disconnected',
     });
   };
@@ -1385,10 +1402,10 @@ export default function App() {
       return { ok: false, error: 'Enter a valid destination Solana wallet address.' };
     }
     if (amount <= 0) {
-      return { ok: false, error: 'Enter a valid USDT amount.' };
+      return { ok: false, error: 'Enter a valid USDC amount.' };
     }
     if (amount > wallet.usdtBalance) {
-      return { ok: false, error: 'Insufficient SPL-USDT balance.' };
+      return { ok: false, error: 'Insufficient SPL-USDC balance.' };
     }
     setWallet((prev) => ({
       ...prev,
@@ -1396,6 +1413,89 @@ export default function App() {
     }));
     return { ok: true };
   };
+
+  const handleExecuteSwap = useCallback(
+    async (params: {
+      direction: SwapDirection;
+      inAmountUi: number;
+      outAmountUi: number;
+      quoteResponse: JupiterQuoteResponse;
+    }): Promise<{ ok: boolean; txSignature?: string; error?: string }> => {
+      if (!wallet.connected || !wallet.address) {
+        return { ok: false, error: 'Connect your wallet first.' };
+      }
+
+      const currentSol = wallet.solBalance ?? 0;
+      const currentUsdc = wallet.usdtBalance ?? 0;
+
+      if (params.direction === 'SOL_TO_USDC') {
+        if (params.inAmountUi <= 0 || params.inAmountUi > currentSol) {
+          return { ok: false, error: 'Insufficient SOL balance for this swap.' };
+        }
+      } else {
+        if (params.inAmountUi <= 0 || params.inAmountUi > currentUsdc) {
+          return { ok: false, error: 'Insufficient USDC balance for this swap.' };
+        }
+      }
+
+      try {
+        const matchedPrivyWallet =
+          privySolanaWallets.find((w) => w.address === wallet.address) ??
+          privySolanaWallets[0];
+
+        const privySignAndSend = matchedPrivyWallet
+          ? async (txBytes: Uint8Array) => {
+              const result = await privySignAndSendSolanaTx({
+                transaction: txBytes,
+                wallet: matchedPrivyWallet,
+                chain: 'solana:mainnet',
+              });
+              return { signature: result.signature };
+            }
+          : undefined;
+
+        const { txSignature } = await executeJupiterSwap({
+          quoteResponse: params.quoteResponse,
+          walletAddress: wallet.address,
+          embeddedSecretKey: wallet.embeddedSecretKey,
+          privySignAndSend,
+        });
+
+        await refreshWalletBalanceFromRpc();
+        window.setTimeout(() => {
+          void refreshWalletBalanceFromRpc();
+        }, 1800);
+
+        const outLabel =
+          params.direction === 'SOL_TO_USDC'
+            ? `+${params.outAmountUi.toFixed(2)} USDC`
+            : `+${params.outAmountUi.toFixed(4)} SOL`;
+        const inLabel =
+          params.direction === 'SOL_TO_USDC'
+            ? `-${params.inAmountUi.toFixed(4)} SOL`
+            : `-${params.inAmountUi.toFixed(2)} USDC`;
+
+        spawnArcadePopup(outLabel, `Swapped ${inLabel}`, 'buy');
+        return { ok: true, txSignature };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Swap failed. Please try again.',
+        };
+      }
+    },
+    [
+      wallet.connected,
+      wallet.address,
+      wallet.solBalance,
+      wallet.usdtBalance,
+      wallet.embeddedSecretKey,
+      privySolanaWallets,
+      privySignAndSendSolanaTx,
+      refreshWalletBalanceFromRpc,
+      spawnArcadePopup,
+    ]
+  );
 
   const handleWithdrawAllToPhantom = () => {
     if (!isAdmin) return;
@@ -1474,10 +1574,11 @@ export default function App() {
             email,
             displayName: email.split('@')[0],
           });
-          const bal = await fetchSolanaMainnetUsdtBalance(embedded.address);
+          const bal = await fetchSolanaMainnetBalances(embedded.address);
           setWallet({
             ...embedded,
-            usdtBalance: bal.balance,
+            usdtBalance: bal.usdcBalance,
+            solBalance: bal.solBalance,
           });
         }}
       />
@@ -1607,6 +1708,7 @@ export default function App() {
                 onDisconnect={handleDisconnectWallet}
                 onRefreshBalance={refreshWalletBalanceFromRpc}
                 onWithdrawUsdt={handleWithdrawUsdt}
+                onExecuteSwap={handleExecuteSwap}
                 onTradeEmpire={(plot, tab) => {
                   setActiveTab('map');
                   handleSelectPlot(plot, tab);

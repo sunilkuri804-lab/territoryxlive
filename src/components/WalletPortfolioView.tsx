@@ -1,7 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowDownToLine,
+  ArrowUpDown,
   ArrowUpRight,
   Check,
   Coins,
@@ -10,6 +11,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   LogOut,
   Plus,
   RefreshCw,
@@ -18,7 +20,7 @@ import {
 import {
   ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
-  SOLANA_USDT_MINT,
+  SOLANA_USDC_MINT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import {
@@ -35,6 +37,13 @@ import {
   shortenAddress,
 } from '../utils/bondingCurve';
 import { exportWalletCredentials } from '../utils/embeddedWallet';
+import {
+  fetchJupiterQuote,
+  fetchSolToUsdcSpotRate,
+  JupiterQuoteResponse,
+  SwapDirection,
+  SwapQuotePreview,
+} from '../utils/jupiterSwap';
 import { EmpireAvatar } from './EmpireAvatar';
 
 type PortfolioTab = 'open' | 'closed' | 'activity' | 'rewards';
@@ -48,8 +57,19 @@ interface WalletPortfolioViewProps {
   activities: ActivityEvent[];
   creatorRewardLedger: CreatorRewardEntry[];
   onDisconnect: () => void;
-  onRefreshBalance: () => Promise<{ balance: number; syncedFromRpc: boolean }>;
+  onRefreshBalance: () => Promise<{
+    balance: number;
+    usdcBalance?: number;
+    solBalance?: number;
+    syncedFromRpc: boolean;
+  }>;
   onWithdrawUsdt: (toAddress: string, amount: number) => { ok: boolean; error?: string };
+  onExecuteSwap: (params: {
+    direction: SwapDirection;
+    inAmountUi: number;
+    outAmountUi: number;
+    quoteResponse: JupiterQuoteResponse;
+  }) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onTradeEmpire: (plot: Plot, tab: 'buy' | 'sell') => void;
   onOpenMintModal: () => void;
 }
@@ -71,6 +91,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   onDisconnect,
   onRefreshBalance,
   onWithdrawUsdt,
+  onExecuteSwap,
   onTradeEmpire,
   onOpenMintModal,
 }) => {
@@ -88,6 +109,67 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   const [withdrawAmt, setWithdrawAmt] = useState('');
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const chartSvgRef = useRef<SVGSVGElement | null>(null);
+
+  // Jupiter SOL <-> USDC Swap State
+  const [swapDirection, setSwapDirection] = useState<SwapDirection>('SOL_TO_USDC');
+  const [swapAmountStr, setSwapAmountStr] = useState('');
+  const [spotRate, setSpotRate] = useState<number | null>(null);
+  const [quotePreview, setQuotePreview] = useState<SwapQuotePreview | null>(null);
+  const [quotingSwap, setQuotingSwap] = useState(false);
+  const [swapping, setSwapping] = useState(false);
+  const [swapError, setSwapError] = useState<string | null>(null);
+  const [swapSuccessSig, setSwapSuccessSig] = useState<string | null>(null);
+
+  const solBalance = wallet.solBalance ?? 0;
+  const usdcBalance = wallet.usdtBalance ?? 0;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchSolToUsdcSpotRate(controller.signal).then((rate) => {
+      if (rate && rate > 0) setSpotRate(rate);
+    });
+    return () => controller.abort();
+  }, []);
+
+  const parsedSwapAmount = Math.max(0, parseFloat(swapAmountStr) || 0);
+
+  useEffect(() => {
+    if (parsedSwapAmount <= 0) {
+      setQuotePreview(null);
+      setQuotingSwap(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setQuotingSwap(true);
+    setSwapError(null);
+
+    const timer = window.setTimeout(() => {
+      fetchJupiterQuote({
+        direction: swapDirection,
+        amount: parsedSwapAmount,
+        slippageBps: 50,
+        signal: controller.signal,
+      })
+        .then((res) => {
+          setQuotePreview(res);
+          setQuotingSwap(false);
+        })
+        .catch((err) => {
+          if (controller.signal.aborted) return;
+          setQuotePreview(null);
+          setQuotingSwap(false);
+          setSwapError(
+            err instanceof Error ? err.message : 'Unable to fetch Jupiter quote.'
+          );
+        });
+    }, 320);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [swapDirection, parsedSwapAmount]);
 
   const plotByEmpire = useMemo(() => {
     const map = new Map<string, Plot>();
@@ -290,12 +372,12 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   const handleRefreshLiveBalance = async () => {
     setRefreshingBal(true);
     setActionMsg(null);
-    const { balance, syncedFromRpc } = await onRefreshBalance();
+    const { balance, solBalance: nextSol, syncedFromRpc } = await onRefreshBalance();
     setRefreshingBal(false);
     setActionMsg(
       syncedFromRpc
-        ? `Solana Mainnet SPL-USDT synced: ${formatUsdt(balance)} USDT.`
-        : `Solana RPC temporarily unreachable. Current balance: ${formatUsdt(balance)} USDT.`
+        ? `Solana Mainnet synced: ${formatUsdt(balance)} USDC · ${(nextSol ?? 0).toFixed(4)} SOL.`
+        : `Solana RPC temporarily unreachable. Current balance: ${formatUsdt(balance)} USDC.`
     );
   };
 
@@ -321,11 +403,73 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
     const amt = parseFloat(withdrawAmt) || 0;
     const res = onWithdrawUsdt(withdrawTo.trim(), amt);
     if (res.ok) {
-      setActionMsg(`Sent ${formatUsdt(amt)} USDT to ${shortenAddress(withdrawTo.trim())}.`);
+      setActionMsg(`Sent ${formatUsdt(amt)} USDC to ${shortenAddress(withdrawTo.trim())}.`);
       setWithdrawTo('');
       setWithdrawAmt('');
     } else {
       setActionMsg(res.error ?? 'Withdrawal failed.');
+    }
+  };
+
+  const handleFlipSwap = () => {
+    setSwapDirection((prev) => (prev === 'SOL_TO_USDC' ? 'USDC_TO_SOL' : 'SOL_TO_USDC'));
+    setQuotePreview(null);
+    setSwapError(null);
+    setSwapSuccessSig(null);
+  };
+
+  const handleSetSwapFraction = (fraction: number) => {
+    setSwapError(null);
+    setSwapSuccessSig(null);
+    if (swapDirection === 'SOL_TO_USDC') {
+      // Reserve ~0.002 SOL on MAX so network gas remains covered
+      const spendable = fraction >= 1 ? Math.max(0, solBalance - 0.002) : solBalance * fraction;
+      setSwapAmountStr(spendable > 0 ? spendable.toFixed(4) : '0');
+    } else {
+      const spendable = usdcBalance * fraction;
+      setSwapAmountStr(spendable > 0 ? spendable.toFixed(2) : '0');
+    }
+  };
+
+  const handleSwapSubmit = async () => {
+    setSwapError(null);
+    setSwapSuccessSig(null);
+    if (!wallet.connected || !wallet.address) {
+      setSwapError('Log in to swap SOL and USDC.');
+      return;
+    }
+    if (parsedSwapAmount <= 0 || !quotePreview) {
+      setSwapError('Enter an amount and wait for the Jupiter quote.');
+      return;
+    }
+    if (swapDirection === 'SOL_TO_USDC' && parsedSwapAmount > solBalance) {
+      setSwapError(`Insufficient SOL balance (${solBalance.toFixed(4)} SOL).`);
+      return;
+    }
+    if (swapDirection === 'USDC_TO_SOL' && parsedSwapAmount > usdcBalance) {
+      setSwapError(`Insufficient USDC balance (${formatUsdt(usdcBalance)}).`);
+      return;
+    }
+    if (solBalance < 0.0005) {
+      setSwapError('Deposit a small amount of SOL (~0.002 SOL) to cover Solana network fees.');
+      return;
+    }
+
+    setSwapping(true);
+    const res = await onExecuteSwap({
+      direction: swapDirection,
+      inAmountUi: parsedSwapAmount,
+      outAmountUi: quotePreview.outAmountUi,
+      quoteResponse: quotePreview.quote,
+    });
+    setSwapping(false);
+
+    if (res.ok && res.txSignature) {
+      setSwapSuccessSig(res.txSignature);
+      setSwapAmountStr('');
+      setQuotePreview(null);
+    } else {
+      setSwapError(res.error || 'Swap failed. Please verify balances and try again.');
     }
   };
 
@@ -365,8 +509,8 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
             type="button"
             onClick={handleRefreshLiveBalance}
             disabled={refreshingBal}
-            title="Sync Solana SPL-USDT"
-            aria-label="Sync Solana SPL-USDT"
+            title="Sync Solana USDC & SOL"
+            aria-label="Sync Solana USDC & SOL"
             className="w-10 h-10 rounded-full bg-[#111216] hover:bg-[#191b22] border border-white/[0.1] text-slate-300 flex items-center justify-center transition-colors"
           >
             <RefreshCw className={`w-4 h-4 text-[#4ade80] ${refreshingBal ? 'animate-spin' : ''}`} />
@@ -395,15 +539,15 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         </div>
       </div>
 
-      {/* 2. Big $0.00 Balance + Interactive PnL Line Chart */}
+      {/* 2. Big $0.00 USDC Balance + Interactive PnL Line Chart */}
       <div className="rounded-3xl bg-[#090a0e] border border-white/[0.08] p-4 flex flex-col gap-3">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="font-mono text-[11px] text-slate-400">
-              SPL-USDT Cash + Holdings
+              USDC Cash · Solana Mainnet
             </div>
             <div className="mt-0.5 font-display text-4xl font-black text-white tracking-tight tabular-nums">
-              {formatUsdt(wallet.usdtBalance)}
+              {formatUsdt(usdcBalance)}
             </div>
             <div className="mt-1 flex items-center gap-2 font-mono text-xs tabular-nums">
               <span className="text-slate-400">
@@ -494,6 +638,41 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
           )}
         </svg>
 
+        {/* Two-Currency Balances Strip: USDC & SOL Only */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-2xl bg-black border border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-6 h-6 rounded-full bg-[#2775CA] text-white font-mono text-[10px] font-black flex items-center justify-center shrink-0">
+                $
+              </span>
+              <div className="min-w-0">
+                <div className="font-display text-xs font-extrabold text-white">USDC</div>
+                <div className="font-mono text-[9px] text-slate-500">Trading Asset</div>
+              </div>
+            </div>
+            <div className="text-right font-mono text-xs font-extrabold text-[#4ade80] tabular-nums">
+              {formatUsdt(usdcBalance)}
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-black border border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#9945FF] to-[#14F195] text-black font-mono text-[10px] font-black flex items-center justify-center shrink-0">
+                S
+              </span>
+              <div className="min-w-0">
+                <div className="font-display text-xs font-extrabold text-white">SOL</div>
+                <div className="font-mono text-[9px] text-slate-500">
+                  {spotRate ? `≈ ${formatUsdt(solBalance * spotRate)}` : 'Solana Gas'}
+                </div>
+              </div>
+            </div>
+            <div className="text-right font-mono text-xs font-extrabold text-white tabular-nums">
+              {solBalance.toFixed(4)}
+            </div>
+          </div>
+        </div>
+
         {/* 3. Side-by-Side Green Deposit & Dark Receive Buttons */}
         <div className="grid grid-cols-2 gap-2.5">
           <button
@@ -527,7 +706,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         <div className="rounded-2xl bg-[#0d0e12] border border-[#4ade80]/35 p-4 flex flex-col gap-2.5 text-xs">
           <div className="flex items-center justify-between">
             <span className="font-display font-bold text-sm text-[#4ade80]">
-              Deposit Solana Mainnet SPL-USDT
+              Deposit Solana Mainnet USDC or SOL
             </span>
             <button
               type="button"
@@ -539,8 +718,8 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
             </button>
           </div>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Send SPL-USDT (Mint:{' '}
-            <span className="font-mono text-slate-200">{shortenAddress(SOLANA_USDT_MINT)}</span>)
+            Send SPL-USDC (Mint:{' '}
+            <span className="font-mono text-slate-200">{shortenAddress(SOLANA_USDC_MINT)}</span>) or native SOL
             to your embedded Solana address below, then tap Check Balance.
           </p>
           <div className="flex items-center gap-2">
@@ -585,7 +764,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.12] p-4 flex flex-col gap-2.5 text-xs">
           <div className="flex items-center justify-between">
             <span className="font-display font-bold text-sm text-white">
-              Receive SOL &amp; SPL-USDT
+              Receive SOL &amp; USDC
             </span>
             <button
               type="button"
@@ -627,7 +806,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
           className="rounded-2xl bg-[#0d0e12] border border-sky-400/35 p-4 flex flex-col gap-2.5 text-xs"
         >
           <div className="font-display font-bold text-sm text-sky-300">
-            Withdraw SPL-USDT (Solana)
+            Withdraw SPL-USDC (Solana)
           </div>
           <input
             type="text"
@@ -643,14 +822,14 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
               step="any"
               value={withdrawAmt}
               onChange={(e) => setWithdrawAmt(e.target.value)}
-              placeholder="Amount USDT"
+              placeholder="Amount USDC"
               className="flex-1 h-10 rounded-xl bg-black border border-white/[0.1] px-3 font-mono text-xs text-white focus:border-[#4ade80] focus:outline-none"
             />
             <button
               type="submit"
               className="h-10 px-4 rounded-xl bg-[#4ade80] text-black font-extrabold text-xs shrink-0"
             >
-              Send USDT
+              Send USDC
             </button>
           </div>
         </form>
@@ -729,6 +908,212 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         </div>
       )}
 
+      {/* Built-in Pump.fun-Style SOL ⇄ USDC Swap Card (Jupiter API) */}
+      <div className="rounded-3xl bg-[#090a0e] border border-white/[0.08] p-4 flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="font-display text-sm font-extrabold text-white">
+              Swap {swapDirection === 'SOL_TO_USDC' ? 'SOL → USDC' : 'USDC → SOL'}
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-white/[0.06] font-mono text-[10px] font-bold text-[#4ade80]">
+              Jupiter
+            </span>
+          </div>
+          {spotRate && (
+            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              1 SOL ≈ {formatUsdt(spotRate)} USDC
+            </span>
+          )}
+        </div>
+
+        {/* You Pay Box */}
+        <div className="rounded-2xl bg-black border border-white/[0.08] p-3 flex flex-col gap-2">
+          <div className="flex items-center justify-between font-mono text-[11px] text-slate-400">
+            <span>You Pay</span>
+            <span className="tabular-nums">
+              Bal:{' '}
+              <strong className="text-white">
+                {swapDirection === 'SOL_TO_USDC'
+                  ? `${solBalance.toFixed(4)} SOL`
+                  : `${formatUsdt(usdcBalance)} USDC`}
+              </strong>
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#111319] border border-white/[0.1] shrink-0">
+              {swapDirection === 'SOL_TO_USDC' ? (
+                <>
+                  <span className="w-5 h-5 rounded-full bg-gradient-to-br from-[#9945FF] to-[#14F195] text-black font-mono text-[9px] font-black flex items-center justify-center">
+                    S
+                  </span>
+                  <span className="font-display text-xs font-extrabold text-white">SOL</span>
+                </>
+              ) : (
+                <>
+                  <span className="w-5 h-5 rounded-full bg-[#2775CA] text-white font-mono text-[9px] font-black flex items-center justify-center">
+                    $
+                  </span>
+                  <span className="font-display text-xs font-extrabold text-white">USDC</span>
+                </>
+              )}
+            </div>
+
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={swapAmountStr}
+              onChange={(e) => {
+                setSwapAmountStr(e.target.value);
+                setSwapSuccessSig(null);
+              }}
+              placeholder="0.00"
+              aria-label="Swap input amount"
+              className="w-full bg-transparent text-right font-mono text-xl font-black text-white focus:outline-none tabular-nums placeholder:text-slate-600"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-1.5">
+            {[
+              { label: '25%', f: 0.25 },
+              { label: '50%', f: 0.5 },
+              { label: 'MAX', f: 1 },
+            ].map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={() => handleSetSwapFraction(chip.f)}
+                className="px-2 py-0.5 rounded-md bg-[#14161c] hover:bg-[#1d2029] border border-white/[0.08] font-mono text-[10px] font-bold text-slate-300 transition-colors"
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Center Flip Button */}
+        <div className="flex justify-center -my-3.5 z-10">
+          <button
+            type="button"
+            onClick={handleFlipSwap}
+            aria-label="Flip swap direction between SOL and USDC"
+            className="w-9 h-9 rounded-full bg-[#14161c] hover:bg-[#1e212b] border border-white/[0.16] text-[#4ade80] flex items-center justify-center shadow-lg transition-transform active:scale-90"
+          >
+            <ArrowUpDown className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* You Receive Box */}
+        <div className="rounded-2xl bg-black border border-white/[0.08] p-3 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between font-mono text-[11px] text-slate-400">
+            <span>You Receive</span>
+            <span className="tabular-nums">
+              Bal:{' '}
+              <strong className="text-slate-200">
+                {swapDirection === 'SOL_TO_USDC'
+                  ? `${formatUsdt(usdcBalance)} USDC`
+                  : `${solBalance.toFixed(4)} SOL`}
+              </strong>
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#111319] border border-white/[0.1] shrink-0">
+              {swapDirection === 'SOL_TO_USDC' ? (
+                <>
+                  <span className="w-5 h-5 rounded-full bg-[#2775CA] text-white font-mono text-[9px] font-black flex items-center justify-center">
+                    $
+                  </span>
+                  <span className="font-display text-xs font-extrabold text-white">USDC</span>
+                </>
+              ) : (
+                <>
+                  <span className="w-5 h-5 rounded-full bg-gradient-to-br from-[#9945FF] to-[#14F195] text-black font-mono text-[9px] font-black flex items-center justify-center">
+                    S
+                  </span>
+                  <span className="font-display text-xs font-extrabold text-white">SOL</span>
+                </>
+              )}
+            </div>
+
+            <div className="font-mono text-xl font-black text-[#4ade80] tabular-nums truncate">
+              {quotingSwap
+                ? '...'
+                : quotePreview
+                  ? swapDirection === 'SOL_TO_USDC'
+                    ? quotePreview.outAmountUi.toFixed(2)
+                    : quotePreview.outAmountUi.toFixed(5)
+                  : '0.00'}
+            </div>
+          </div>
+
+          {quotePreview && (
+            <div className="flex items-center justify-between font-mono text-[10px] text-slate-500 pt-0.5">
+              <span className="truncate">
+                Route: {quotePreview.routeLabels.join(' · ') || 'Jupiter Best Route'}
+              </span>
+              <span className="shrink-0 tabular-nums">
+                Slippage 0.5% · Impact {quotePreview.priceImpactPct.toFixed(2)}%
+              </span>
+            </div>
+          )}
+        </div>
+
+        {swapError && (
+          <div className="px-3 py-2 rounded-xl bg-[#f87171]/15 border border-[#f87171]/35 font-mono text-[11px] text-rose-200">
+            {swapError}
+          </div>
+        )}
+
+        {swapSuccessSig && (
+          <div className="px-3 py-2 rounded-xl bg-[#4ade80]/15 border border-[#4ade80]/40 font-mono text-[11px] text-[#4ade80] flex items-center justify-between gap-2">
+            <span>Swap confirmed on Solana Mainnet!</span>
+            <a
+              href={`https://solscan.io/tx/${swapSuccessSig}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-bold text-white hover:underline shrink-0"
+            >
+              <span>Solscan</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={handleSwapSubmit}
+          disabled={
+            swapping ||
+            quotingSwap ||
+            parsedSwapAmount <= 0 ||
+            !quotePreview
+          }
+          className={`w-full h-12 rounded-2xl font-display font-extrabold text-sm flex items-center justify-center gap-2 transition-all ${
+            swapping || quotingSwap || parsedSwapAmount <= 0 || !quotePreview
+              ? 'bg-[#14161c] text-slate-500 border border-white/[0.08] cursor-not-allowed'
+              : 'bg-[#4ade80] hover:brightness-110 text-black shadow-[0_0_24px_rgba(74,222,128,0.28)] active:scale-[0.98]'
+          }`}
+        >
+          {swapping ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Signing &amp; Swapping...</span>
+            </>
+          ) : quotingSwap ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Fetching Jupiter Quote...</span>
+            </>
+          ) : (
+            <span>
+              {swapDirection === 'SOL_TO_USDC' ? 'Swap SOL → USDC' : 'Swap USDC → SOL'}
+            </span>
+          )}
+        </button>
+      </div>
+
       {/* 4. Open | Closed | Activity | Rewards Tabs */}
       <div className="flex items-center gap-5 border-b border-white/[0.08] overflow-x-auto no-scrollbar">
         {(
@@ -763,7 +1148,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         <div className="flex flex-col gap-2">
           {openPositions.length === 0 ? (
             <div className="rounded-2xl bg-[#090a0e] border border-white/[0.07] p-6 text-center text-xs font-mono text-slate-400">
-              No open Empire positions yet. Deposit SPL-USDT and buy shares in the Arena.
+              No open Empire positions yet. Deposit USDC (or swap SOL → USDC above) and buy shares in the Arena.
             </div>
           ) : (
             openPositions.map(({ holding, plot }) => {
@@ -934,7 +1319,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
                 <span>0.3% Creator Rewards Earned</span>
               </div>
               <div className="mt-1 font-display text-2xl font-black text-[#4ade80] tabular-nums">
-                {formatUsdt(totalCreatorRewardsEarned, 4)} USDT
+                {formatUsdt(totalCreatorRewardsEarned, 4)} USDC
               </div>
             </div>
             <button
@@ -974,7 +1359,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
               </div>
               <div className="text-right shrink-0">
                 <div className="font-mono text-xs font-extrabold text-[#4ade80] tabular-nums">
-                  +{formatUsdt(plot.creatorRewardsEarned ?? 0, 4)} USDT
+                  +{formatUsdt(plot.creatorRewardsEarned ?? 0, 4)} USDC
                 </div>
                 <div className="font-mono text-[10px] text-slate-500">
                   Pool {formatUsdt(plot.liquidityPoolUsdt)}

@@ -1,4 +1,8 @@
-import { SOLANA_RPC_URL, SOLANA_USDT_MINT } from '../config/constants';
+import {
+  SOLANA_RPC_URL,
+  SOLANA_USDC_DECIMALS,
+  SOLANA_USDC_MINT,
+} from '../config/constants';
 
 const FALLBACK_RPCS = [
   SOLANA_RPC_URL,
@@ -23,66 +27,105 @@ interface JsonRpcParsedTokenAccount {
   };
 }
 
+export interface SolanaWalletBalancesResult {
+  balance: number; // Alias for usdcBalance
+  usdcBalance: number;
+  solBalance: number;
+  syncedFromRpc: boolean;
+}
+
 /**
- * Queries real Solana Mainnet SPL-USDT (Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB)
- * balance for the given wallet address via JSON-RPC `getTokenAccountsByOwner`.
- * Strictly returns 0 ($0.00 USDT) if unfunded or no ATA exists yet.
+ * Queries real Solana Mainnet SPL-USDC (EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v)
+ * and native SOL balances for the given wallet address via JSON-RPC.
+ * Strictly returns 0 if unfunded or no ATA exists yet.
  */
-export async function fetchSolanaMainnetUsdtBalance(
+export async function fetchSolanaMainnetBalances(
   ownerAddress: string | null | undefined
-): Promise<{ balance: number; syncedFromRpc: boolean }> {
+): Promise<SolanaWalletBalancesResult> {
   const addr = (ownerAddress ?? '').trim();
   if (!addr || addr.length < 32) {
-    return { balance: 0, syncedFromRpc: false };
+    return { balance: 0, usdcBalance: 0, solBalance: 0, syncedFromRpc: false };
   }
 
-  const body = JSON.stringify({
+  const usdcBody = JSON.stringify({
     jsonrpc: '2.0',
     id: 1,
     method: 'getTokenAccountsByOwner',
     params: [
       addr,
-      { mint: SOLANA_USDT_MINT },
+      { mint: SOLANA_USDC_MINT },
       { encoding: 'jsonParsed', commitment: 'confirmed' },
     ],
+  });
+
+  const solBody = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'getBalance',
+    params: [addr, { commitment: 'confirmed' }],
   });
 
   for (const rpcUrl of FALLBACK_RPCS) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        signal: controller.signal,
-      });
+      const timer = setTimeout(() => controller.abort(), 6000);
+
+      const [usdcRes, solRes] = await Promise.all([
+        fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: usdcBody,
+          signal: controller.signal,
+        }),
+        fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: solBody,
+          signal: controller.signal,
+        }),
+      ]);
+
       clearTimeout(timer);
 
-      if (!res.ok) continue;
-      const json = (await res.json()) as {
+      if (!usdcRes.ok || !solRes.ok) continue;
+
+      const usdcJson = (await usdcRes.json()) as {
         result?: { value?: JsonRpcParsedTokenAccount[] };
         error?: unknown;
       };
-      if (json.error || !json.result) continue;
+      const solJson = (await solRes.json()) as {
+        result?: { value?: number };
+        error?: unknown;
+      };
 
-      const accounts = json.result.value ?? [];
-      let totalUsdt = 0;
+      if (usdcJson.error || !usdcJson.result || solJson.error || !solJson.result) {
+        continue;
+      }
+
+      const accounts = usdcJson.result.value ?? [];
+      let totalUsdc = 0;
       for (const acc of accounts) {
         const tokenAmount = acc.account?.data?.parsed?.info?.tokenAmount;
         if (!tokenAmount) continue;
         if (typeof tokenAmount.uiAmount === 'number') {
-          totalUsdt += tokenAmount.uiAmount;
+          totalUsdc += tokenAmount.uiAmount;
         } else if (tokenAmount.uiAmountString) {
-          totalUsdt += Number(tokenAmount.uiAmountString) || 0;
+          totalUsdc += Number(tokenAmount.uiAmountString) || 0;
         } else if (tokenAmount.amount) {
-          const decimals = tokenAmount.decimals ?? 6;
-          totalUsdt += Number(tokenAmount.amount) / Math.pow(10, decimals);
+          const decimals = tokenAmount.decimals ?? SOLANA_USDC_DECIMALS;
+          totalUsdc += Number(tokenAmount.amount) / Math.pow(10, decimals);
         }
       }
 
+      const lamports = Number(solJson.result.value ?? 0);
+      const totalSol = Number.isFinite(lamports) ? Math.max(0, lamports / 1_000_000_000) : 0;
+      const cleanUsdc = Number(Math.max(0, totalUsdc).toFixed(4));
+      const cleanSol = Number(totalSol.toFixed(6));
+
       return {
-        balance: Number(Math.max(0, totalUsdt).toFixed(4)),
+        balance: cleanUsdc,
+        usdcBalance: cleanUsdc,
+        solBalance: cleanSol,
         syncedFromRpc: true,
       };
     } catch {
@@ -90,5 +133,11 @@ export async function fetchSolanaMainnetUsdtBalance(
     }
   }
 
-  return { balance: 0, syncedFromRpc: false };
+  return { balance: 0, usdcBalance: 0, solBalance: 0, syncedFromRpc: false };
+}
+
+export async function fetchSolanaMainnetUsdtBalance(
+  ownerAddress: string | null | undefined
+): Promise<SolanaWalletBalancesResult> {
+  return fetchSolanaMainnetBalances(ownerAddress);
 }

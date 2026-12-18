@@ -213,7 +213,7 @@ export const TrophyLeaderboardView: React.FC<TrophyLeaderboardViewProps> = ({
           Total Arena Pool
         </span>
         <div className="font-display text-3xl sm:text-4xl font-black text-[#4ade80] tabular-nums tracking-tight">
-          {formatUsdt(totalArenaPoolUsdt)} USDT
+          {formatUsdt(totalArenaPoolUsdt)} USDC
         </div>
         <div className="font-mono text-[11px] text-slate-400 tabular-nums">
           {range} Volume {formatUsdt(periodVolumeUsdt)} · {periodTradesCount} trades ·{' '}

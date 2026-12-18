@@ -66,7 +66,7 @@ export const HowItWorksModal: React.FC<HowItWorksModalProps> = ({
               <span className="text-white font-bold">[+ Create Empire]</span> to launch for $0.
             </li>
             <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
-              <span className="text-[#4ade80] font-bold">step 2:</span> buy &amp; sell Shares anytime on the bonding curve with SPL-USDT (0.3% Creator Reward on every trade).
+              <span className="text-[#4ade80] font-bold">step 2:</span> buy &amp; sell Shares anytime on the bonding curve with SPL-USDC (0.3% Creator Reward on every trade).
             </li>
             <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
               <span className="text-[#facc15] font-bold">step 3:</span> lead the board for the{' '}

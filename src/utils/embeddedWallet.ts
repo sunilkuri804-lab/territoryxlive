@@ -212,6 +212,7 @@ export async function createPrivyEmbeddedWalletAsync(params: {
     provider: 'privy',
     address: publicKey,
     usdtBalance: 0,
+    solBalance: 0,
     chainLabel: 'Solana Mainnet · Privy',
     authMethod: params.method,
     displayName: params.displayName || params.email.split('@')[0],
@@ -301,6 +302,7 @@ export function loadPersistentWalletSession(): WalletState {
     provider: null,
     address: null,
     usdtBalance: 0,
+    solBalance: 0,
     chainLabel: 'Disconnected',
   };
 }

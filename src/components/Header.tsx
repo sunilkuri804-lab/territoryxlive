@@ -103,8 +103,8 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="font-display text-xl sm:text-2xl font-black tracking-tight text-white tabular-nums group-hover:text-[#4ade80] transition-colors">
                 {wallet.connected ? formatUsdt(wallet.usdtBalance) : '$0.00'}
               </span>
-              <span className="font-mono text-[10px] font-bold text-slate-400">
-                USDT
+              <span className="font-mono text-[10px] font-bold text-[#4ade80]">
+                USDC
               </span>
             </div>
             <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500 truncate">

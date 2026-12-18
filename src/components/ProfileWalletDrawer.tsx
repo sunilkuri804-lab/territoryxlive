@@ -17,7 +17,7 @@ import {
 import {
   ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
-  SOLANA_USDT_MINT,
+  SOLANA_USDC_MINT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import { CreatorRewardEntry, Plot, UserHolding, WalletState } from '../types/territory';
@@ -41,7 +41,7 @@ interface ProfileWalletDrawerProps {
   holdings: Record<string, UserHolding>;
   creatorRewardLedger: CreatorRewardEntry[];
   onDisconnect: () => void;
-  onRefreshBalance: () => Promise<{ balance: number; syncedFromRpc: boolean }>;
+  onRefreshBalance: () => Promise<{ balance: number; usdcBalance?: number; solBalance?: number; syncedFromRpc: boolean }>;
   onWithdrawUsdt: (toAddress: string, amount: number) => { ok: boolean; error?: string };
   onTradeEmpire: (plot: Plot, tab: 'buy' | 'sell') => void;
   onOpenMintModal: () => void;
@@ -135,12 +135,12 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
   const handleRefreshLiveBalance = async () => {
     setRefreshingBal(true);
     setActionMsg(null);
-    const { balance, syncedFromRpc } = await onRefreshBalance();
+    const { balance, solBalance, syncedFromRpc } = await onRefreshBalance();
     setRefreshingBal(false);
     setActionMsg(
       syncedFromRpc
-        ? `Live Solana Mainnet SPL-USDT balance synced: ${formatUsdt(balance)} USDT.`
-        : `Solana RPC temporarily unreachable. Current wallet balance: ${formatUsdt(balance)} USDT.`
+        ? `Solana Mainnet synced: ${formatUsdt(balance)} USDC · ${(solBalance ?? 0).toFixed(4)} SOL.`
+        : `Solana RPC temporarily unreachable. Current balance: ${formatUsdt(balance)} USDC.`
     );
   };
 
@@ -166,7 +166,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
     const amt = parseFloat(withdrawAmt) || 0;
     const res = onWithdrawUsdt(withdrawTo.trim(), amt);
     if (res.ok) {
-      setActionMsg(`Sent ${formatUsdt(amt)} USDT to ${shortenAddress(withdrawTo.trim())}.`);
+      setActionMsg(`Sent ${formatUsdt(amt)} USDC to ${shortenAddress(withdrawTo.trim())}.`);
       setWithdrawTo('');
       setWithdrawAmt('');
     } else {
@@ -259,23 +259,29 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
             </div>
           </div>
 
-          {/* Live SPL-USDT Balance Card */}
+          {/* Live USDC & SOL Balance Card */}
           <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-4 flex flex-col gap-3.5">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                  Real SPL-USDT Balance (Solana Mainnet)
+                  Solana Mainnet Balance (USDC &amp; SOL)
                 </div>
                 <div className="mt-1 font-mono text-2xl sm:text-3xl font-extrabold text-white tabular-nums">
                   {formatUsdt(wallet.usdtBalance)}{' '}
-                  <span className="text-sm font-bold text-[#4ade80]">USDT</span>
+                  <span className="text-sm font-bold text-[#4ade80]">USDC</span>
+                </div>
+                <div className="mt-1 font-mono text-xs text-slate-300 tabular-nums">
+                  SOL Balance:{' '}
+                  <span className="font-bold text-white">
+                    {(wallet.solBalance ?? 0).toFixed(4)} SOL
+                  </span>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={handleRefreshLiveBalance}
                 disabled={refreshingBal}
-                title="Sync live Solana Mainnet SPL-USDT balance"
+                title="Sync live Solana Mainnet USDC & SOL balances"
                 className="min-h-[34px] px-2.5 rounded-lg bg-[#1c1e26] hover:bg-[#252834] border border-[#2a2c38] text-[11px] font-mono font-bold text-slate-200 flex items-center gap-1.5"
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-[#4ade80] ${refreshingBal ? 'animate-spin' : ''}`} />
@@ -335,14 +341,14 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
             </div>
           </div>
 
-          {/* Deposit SPL-USDT (Real Solana Mainnet Only) */}
+          {/* Deposit USDC or SOL (Real Solana Mainnet Only) */}
           {activeAction === 'deposit' && (
             <div className="rounded-xl bg-[#15161b] border border-[#4ade80]/35 p-3.5 flex flex-col gap-2.5 text-xs">
               <div className="font-bold text-[#4ade80]">
-                Deposit Solana Mainnet SPL-USDT
+                Deposit Solana Mainnet USDC or SOL
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                Send real SPL-USDT (Mint: <span className="font-mono text-slate-200">{shortenAddress(SOLANA_USDT_MINT)}</span>) on Solana Mainnet to your embedded wallet address below, then click <strong className="text-white">Check Balance</strong>.
+                Send real SPL-USDC (Mint: <span className="font-mono text-slate-200">{shortenAddress(SOLANA_USDC_MINT)}</span>) or native SOL on Solana Mainnet to your embedded wallet address below, then tap <strong className="text-white">Check Balance</strong>. (Swap SOL → USDC inside the Wallet tab!)
               </p>
               <div className="flex items-center gap-2">
                 <input
@@ -387,7 +393,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
               onSubmit={handleWithdrawSubmit}
               className="rounded-xl bg-[#15161b] border border-sky-400/35 p-3.5 flex flex-col gap-2.5 text-xs"
             >
-              <div className="font-bold text-sky-300">Withdraw SPL-USDT (Solana)</div>
+              <div className="font-bold text-sky-300">Withdraw SPL-USDC (Solana)</div>
               <input
                 type="text"
                 value={withdrawTo}
@@ -402,14 +408,14 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                   step="any"
                   value={withdrawAmt}
                   onChange={(e) => setWithdrawAmt(e.target.value)}
-                  placeholder="Amount USDT"
+                  placeholder="Amount USDC"
                   className="flex-1 h-10 rounded-xl bg-[#1c1e26] border border-[#2a2c38] px-3 font-mono text-xs text-white focus:border-[#4ade80] focus:outline-none"
                 />
                 <button
                   type="submit"
                   className="h-10 px-4 rounded-xl bg-[#4ade80] text-[#15161b] font-extrabold text-xs shrink-0"
                 >
-                  Send USDT
+                  Send USDC
                 </button>
               </div>
             </form>
@@ -523,7 +529,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
             <div className="flex flex-col gap-2.5 pb-1">
               {heldEmpires.length === 0 ? (
                 <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-5 text-center text-xs text-slate-400">
-                  No tokens held yet. Deposit SPL-USDT and buy any coin on the live bonding curve.
+                  No tokens held yet. Deposit USDC (or SOL &amp; swap) and buy any coin on the live bonding curve.
                 </div>
               ) : (
                 heldEmpires.map(({ holding, plot }) => {
@@ -614,7 +620,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                     <span>Creator Rewards Earned (0.3% / Trade)</span>
                   </div>
                   <div className="mt-1 font-mono text-lg font-extrabold text-[#4ade80] tabular-nums">
-                    {formatUsdt(totalCreatorRewardsEarned, 4)} USDT
+                    {formatUsdt(totalCreatorRewardsEarned, 4)} USDC
                   </div>
                 </div>
                 <span className="px-2.5 py-1 rounded-lg bg-[#4ade80]/15 border border-[#4ade80]/35 font-mono text-[10px] font-bold text-[#4ade80] shrink-0">
@@ -625,7 +631,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
               {createdEmpires.length === 0 ? (
                 <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-5 text-center flex flex-col items-center gap-3">
                   <p className="text-xs text-slate-400">
-                    Launch any coin with 1 Billion supply for $0 and earn 0.3% Creator Reward in SPL-USDT on every Buy &amp; Sell.
+                    Launch any coin with 1 Billion supply for $0 and earn 0.3% Creator Reward in SPL-USDC on every Buy &amp; Sell.
                   </p>
                   <button
                     type="button"
@@ -672,12 +678,12 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                     <div className="rounded-lg bg-[#1c1e26] border border-[#2a2c38] px-3 py-2 flex items-center justify-between text-[11px] font-mono">
                       <span className="text-slate-400">0.3% Creator Rewards</span>
                       <span className="font-extrabold text-[#4ade80] tabular-nums">
-                        +{formatUsdt(plot.creatorRewardsEarned ?? 0, 4)} USDT
+                        +{formatUsdt(plot.creatorRewardsEarned ?? 0, 4)} USDC
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between font-mono text-[11px] text-slate-300 px-1">
-                      <span>Curve Pool: {formatUsdt(plot.liquidityPoolUsdt)} USDT</span>
+                      <span>Curve Pool: {formatUsdt(plot.liquidityPoolUsdt)} USDC</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -700,7 +706,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                       Recent 0.3% Creator Reward Payouts
                     </span>
                     <span className="font-mono text-[10px] text-slate-400">
-                      SPL-USDT · Solscan
+                      SPL-USDC · Solscan
                     </span>
                   </div>
                   <div className="divide-y divide-[#2a2c38] max-h-48 overflow-y-auto">
