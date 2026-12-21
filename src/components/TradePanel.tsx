@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Crown,
   ExternalLink,
   Info,
   Layers,
@@ -17,6 +18,7 @@ import {
   Share2,
   ShieldCheck,
   Star,
+  Swords,
   Unlock,
   UserCheck,
   UserPlus,
@@ -34,12 +36,18 @@ import {
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import {
+  formatWarCountdown,
+  useGlobalClock,
+} from '../context/GlobalClockContext';
+import {
   ActivityEvent,
   Plot,
   SupabaseUserHolding,
   UserHolding,
   WalletState,
 } from '../types/territory';
+import { EmpireWar } from '../types/war';
+import { resolveEmpireFeeProfile } from '../utils/warFeeRules';
 import {
   calculateBuyQuote,
   calculateSellQuote,
@@ -83,6 +91,8 @@ interface TradePanelProps {
   onOpenWalletModal: () => void;
   onOpenProfileDrawer: (initialAction?: 'none' | 'deposit') => void;
   onOpenMeteoraTrade?: (poolAddress?: string) => void;
+  wars?: EmpireWar[];
+  onChallengeEmpire?: (defenderPlot: Plot) => void;
 }
 
 interface ModalFloatingPop {
@@ -147,7 +157,10 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   onOpenWalletModal,
   onOpenProfileDrawer,
   onOpenMeteoraTrade,
+  wars = [],
+  onChallengeEmpire,
 }) => {
+  const { now: clockNow } = useGlobalClock();
   const [tradeTab, setTradeTab] = useState<'buy' | 'sell'>(initialTab);
   const [detailTab, setDetailTab] = useState<'callouts' | 'holders' | 'about' | 'pairs'>(
     'callouts'
@@ -290,6 +303,15 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   const buyUsdt = parseFloat(buyAmountStr) || 0;
   const sellShares = parseFloat(sellSharesStr) || 0;
 
+  const activeFeeProfile = useMemo(() => {
+    if (!plot) {
+      return resolveEmpireFeeProfile('', wars, clockNow);
+    }
+    return resolveEmpireFeeProfile(plot.empireId || plot.id, wars, clockNow);
+  }, [plot, wars, clockNow]);
+
+  const activeCreatorPctLabel = `${(activeFeeProfile.creatorFeePct * 100).toFixed(1)}%`;
+
   const buyQuote = useMemo(() => {
     if (!plot) return null;
     const baseFloor =
@@ -304,9 +326,11 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       false,
       maxAvail,
       baseFloor,
-      slope
+      slope,
+      activeFeeProfile.creatorFeePct,
+      activeFeeProfile.adminFeePct
     );
-  }, [plot, buyUsdt]);
+  }, [plot, buyUsdt, activeFeeProfile.creatorFeePct, activeFeeProfile.adminFeePct]);
 
   const sellQuote = useMemo(() => {
     if (!plot) return null;
@@ -321,9 +345,11 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       plot.liquidityPoolUsdt,
       false,
       baseFloor,
-      slope
+      slope,
+      activeFeeProfile.creatorFeePct,
+      activeFeeProfile.adminFeePct
     );
-  }, [plot, sellShares, userShares]);
+  }, [plot, sellShares, userShares, activeFeeProfile.creatorFeePct, activeFeeProfile.adminFeePct]);
 
   // Real Live Trades ONLY
   const liveTrades: TradeHistoryRow[] = useMemo(() => {
@@ -553,7 +579,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       false,
       maxAvail,
       baseFloor,
-      slope
+      slope,
+      activeFeeProfile.creatorFeePct,
+      activeFeeProfile.adminFeePct
     );
     const received = quote.sharesReceived;
 
@@ -624,7 +652,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       plot.liquidityPoolUsdt,
       false,
       baseFloor,
-      slope
+      slope,
+      activeFeeProfile.creatorFeePct,
+      activeFeeProfile.adminFeePct
     );
     const netUsdt = quote.netPayoutUsdt;
 
@@ -783,6 +813,33 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               {gainFromFloorPct.toFixed(2)}%
             </span>
           </div>
+        </section>
+
+        {/* War Champion Banner + Challenge to 12H War Action */}
+        <section className="flex flex-wrap items-center justify-between gap-2">
+          {activeFeeProfile.isChampion ? (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#facc15]/15 border border-[#facc15]/45 font-mono text-[11px] font-bold text-[#facc15]">
+              <Crown className="w-3.5 h-3.5 fill-[#facc15] shrink-0" />
+              <span>
+                War Champion · 0.5% Fee ({formatWarCountdown(activeFeeProfile.championUntil, clockNow)})
+              </span>
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/[0.08] font-mono text-[11px] text-slate-300">
+              <span>Standard Reward: {(CREATOR_REWARD_PCT * 100).toFixed(1)}% Creator Reward</span>
+            </div>
+          )}
+
+          {onChallengeEmpire && (
+            <button
+              type="button"
+              onClick={() => onChallengeEmpire(plot)}
+              className="min-h-[34px] px-3.5 rounded-xl bg-[#facc15] hover:brightness-110 text-black font-display text-xs font-extrabold inline-flex items-center gap-1.5 transition-all active:scale-95"
+            >
+              <Swords className="w-3.5 h-3.5 shrink-0" />
+              <span>Challenge to 12H War</span>
+            </button>
+          )}
         </section>
 
         {/* Pump.fun 2-Column Layout: Left (38vh Chart + Sub-tabs), Right (Desktop Trade Card + Bonding Curve) */}
@@ -1014,7 +1071,11 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">Creator Reward</span>
-                      <span className="text-[#facc15]">0.3% Creator Reward</span>
+                      <span className="text-[#facc15]">
+                        {activeFeeProfile.isChampion
+                          ? '👑 0.5% War Champion Reward'
+                          : '0.3% Creator Reward'}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">Graduation Target</span>
@@ -1228,7 +1289,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">
-                        {(CREATOR_REWARD_PCT * 100).toFixed(1)}% Creator Reward
+                        {activeFeeProfile.isChampion
+                          ? `👑 Champion ${activeCreatorPctLabel} Fee`
+                          : `${activeCreatorPctLabel} Creator Reward`}
                       </span>
                       <span className="text-[#4ade80] tabular-nums">
                         {formatUsdt(buyQuote.creatorRewardUsdt, 4)}
@@ -1308,7 +1371,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">
-                        {(CREATOR_REWARD_PCT * 100).toFixed(1)}% Creator Reward
+                        {activeFeeProfile.isChampion
+                          ? `👑 Champion ${activeCreatorPctLabel} Fee`
+                          : `${activeCreatorPctLabel} Creator Reward`}
                       </span>
                       <span className="text-[#facc15] tabular-nums">
                         {formatUsdt(sellQuote.creatorRewardUsdt, 4)}
@@ -1482,7 +1547,11 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </span>
                 <span className="flex items-center gap-1 truncate text-[#4ade80]">
                   <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>0.3% Creator Reward</span>
+                  <span>
+                    {activeFeeProfile.isChampion
+                      ? '👑 0.5% War Champion Reward'
+                      : '0.3% Creator Reward'}
+                  </span>
                 </span>
               </div>
             </div>
@@ -1555,7 +1624,11 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </span>
               )}
             </span>
-            <span className="text-[#facc15] font-semibold">0.3% Creator Reward</span>
+            <span className="text-[#facc15] font-semibold">
+              {activeFeeProfile.isChampion
+                ? '👑 0.5% War Champion Fee'
+                : '0.3% Creator Reward'}
+            </span>
           </div>
 
           {!hasUsdcBalance ? (

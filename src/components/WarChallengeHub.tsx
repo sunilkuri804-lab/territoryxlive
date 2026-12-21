@@ -1,0 +1,472 @@
+import React, { memo, useEffect, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Crown,
+  Database,
+  Inbox,
+  Swords,
+  Trophy,
+  X,
+} from 'lucide-react';
+import {
+  formatWarCountdown,
+  useGlobalClock,
+} from '../context/GlobalClockContext';
+import { EmpireWar, WAR_PAGE_SIZE, WarPageResult } from '../types/war';
+import { formatUsdt, shortenAddress } from '../utils/bondingCurve';
+import { EMPIRE_WARS_SQL_SCHEMA, fetchWarsPage } from '../utils/warService';
+import { EmpireAvatar } from './EmpireAvatar';
+
+type WarHubTab = 'active' | 'inbox' | 'champions' | 'history';
+
+interface WarChallengeHubProps {
+  wars: EmpireWar[];
+  connectedWallet: string | null;
+  pendingInboxCount: number;
+  onAcceptWar: (warId: string) => void;
+  onDeclineWar: (warId: string) => void;
+  onOpenChallengePicker: () => void;
+  onOpenEmpireById: (empireId: string) => void;
+}
+
+interface WarRowProps {
+  war: EmpireWar;
+  now: number;
+  mode: WarHubTab;
+  canRespond: boolean;
+  onAccept: (warId: string) => void;
+  onDecline: (warId: string) => void;
+  onOpenEmpire: (empireId: string) => void;
+}
+
+const WarBattleRow = memo<WarRowProps>(
+  ({ war, now, mode, canRespond, onAccept, onDecline, onOpenEmpire }) => {
+    const totalVol = war.challengerVolume + war.defenderVolume;
+    const challengerPct =
+      totalVol > 0 ? Math.min(100, Math.max(0, (war.challengerVolume / totalVol) * 100)) : 50;
+    const defenderPct = 100 - challengerPct;
+    const isChallengerWinner = war.winnerId === war.challengerId;
+    const isDefenderWinner = war.winnerId === war.defenderId;
+    const isChampionLive =
+      war.status === 'ended' && Boolean(war.winnerId) && (war.championUntil ?? 0) > now;
+
+    const timerText =
+      mode === 'active'
+        ? formatWarCountdown(war.endsAt, now)
+        : mode === 'champions'
+          ? formatWarCountdown(war.championUntil, now)
+          : '';
+
+    return (
+      <article
+        style={{ contentVisibility: 'auto', containIntrinsicSize: '124px' }}
+        className={`rounded-2xl bg-[#090a0e] border p-3.5 flex flex-col gap-3 transition-colors ${
+          isChampionLive
+            ? 'border-[#facc15]/45'
+            : mode === 'active'
+              ? 'border-[#4ade80]/30'
+              : 'border-white/[0.08]'
+        }`}
+      >
+        {/* Top Row: Status + Global-Clock Countdown */}
+        <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+          <div className="flex items-center gap-2 min-w-0">
+            {mode === 'active' && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#4ade80]/15 text-[#4ade80] font-bold">
+                <Swords className="w-3 h-3" />
+                <span>LIVE 12H WAR</span>
+              </span>
+            )}
+            {mode === 'inbox' && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#facc15]/15 text-[#facc15] font-bold">
+                <Inbox className="w-3 h-3" />
+                <span>PENDING INVITE</span>
+              </span>
+            )}
+            {mode === 'champions' && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#facc15]/20 text-[#facc15] font-extrabold">
+                <Crown className="w-3 h-3 fill-[#facc15]" />
+                <span>War Champion · 0.5% Fee</span>
+              </span>
+            )}
+            {mode === 'history' && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.06] text-slate-300 font-bold uppercase">
+                <Trophy className="w-3 h-3" />
+                <span>{war.winnerId ? 'Settled' : 'Tie'}</span>
+              </span>
+            )}
+          </div>
+
+          {timerText && (
+            <span
+              className={`font-mono font-extrabold tabular-nums ${
+                mode === 'champions' ? 'text-[#facc15]' : 'text-[#4ade80]'
+              }`}
+            >
+              {timerText}
+            </span>
+          )}
+        </div>
+
+        {/* VS Fighters Row */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onOpenEmpire(war.challengerId)}
+            className="flex items-center gap-2 min-w-0 text-left hover:opacity-90 transition-opacity"
+          >
+            <EmpireAvatar
+              name={war.challengerName}
+              ticker={war.challengerTicker}
+              color={war.challengerColor}
+              logoUrl={war.challengerLogoUrl}
+              size="sm"
+              shape="square"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1">
+                {isChallengerWinner && (
+                  <Crown className="w-3 h-3 text-[#facc15] fill-[#facc15] shrink-0" />
+                )}
+                <span className="font-display text-xs sm:text-sm font-bold text-white truncate">
+                  {war.challengerName}
+                </span>
+              </div>
+              <div className="font-mono text-[10px] text-slate-400 truncate">
+                ${war.challengerTicker} ·{' '}
+                <strong className="text-[#4ade80] tabular-nums">
+                  {formatUsdt(war.challengerVolume, 2)}
+                </strong>
+              </div>
+            </div>
+          </button>
+
+          <span className="px-2 py-0.5 rounded bg-white/[0.06] font-mono text-[10px] font-black text-slate-300">
+            VS
+          </span>
+
+          <button
+            type="button"
+            onClick={() => onOpenEmpire(war.defenderId)}
+            className="flex items-center justify-end gap-2 min-w-0 text-right hover:opacity-90 transition-opacity"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center justify-end gap-1">
+                <span className="font-display text-xs sm:text-sm font-bold text-white truncate">
+                  {war.defenderName}
+                </span>
+                {isDefenderWinner && (
+                  <Crown className="w-3 h-3 text-[#facc15] fill-[#facc15] shrink-0" />
+                )}
+              </div>
+              <div className="font-mono text-[10px] text-slate-400 truncate">
+                <strong className="text-[#f87171] tabular-nums">
+                  {formatUsdt(war.defenderVolume, 2)}
+                </strong>{' '}
+                · ${war.defenderTicker}
+              </div>
+            </div>
+            <EmpireAvatar
+              name={war.defenderName}
+              ticker={war.defenderTicker}
+              color={war.defenderColor}
+              logoUrl={war.defenderLogoUrl}
+              size="sm"
+              shape="square"
+            />
+          </button>
+        </div>
+
+        {/* Tug-of-War Volume Bar for Active / Ended Battles */}
+        {mode !== 'inbox' && (
+          <div className="flex flex-col gap-1">
+            <div className="h-2.5 w-full rounded-full bg-[#161820] border border-white/[0.06] overflow-hidden flex">
+              <div
+                className="h-full bg-[#4ade80] transition-all duration-300"
+                style={{ width: `${challengerPct}%` }}
+              />
+              <div
+                className="h-full bg-[#f87171] transition-all duration-300"
+                style={{ width: `${defenderPct}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
+              <span>{challengerPct.toFixed(0)}% vol</span>
+              <span>Total {formatUsdt(totalVol, 2)}</span>
+              <span>{defenderPct.toFixed(0)}% vol</span>
+            </div>
+          </div>
+        )}
+
+        {/* Inbox Accept / Decline Controls */}
+        {mode === 'inbox' && (
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+            <span className="font-mono text-[10px] text-slate-400 truncate">
+              From {shortenAddress(war.challengerCreatorWallet)}
+            </span>
+            {canRespond ? (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onAccept(war.id)}
+                  className="min-h-[34px] px-3.5 rounded-lg bg-[#4ade80] hover:brightness-110 text-black font-extrabold text-xs transition-all active:scale-95"
+                >
+                  Accept War
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDecline(war.id)}
+                  className="min-h-[34px] px-3 rounded-lg bg-[#171922] hover:bg-[#f87171]/20 border border-white/[0.1] text-slate-200 font-bold text-xs flex items-center gap-1 transition-all"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Decline</span>
+                </button>
+              </div>
+            ) : (
+              <span className="font-mono text-[10px] text-slate-500">
+                Awaiting defender
+              </span>
+            )}
+          </div>
+        )}
+      </article>
+    );
+  }
+);
+WarBattleRow.displayName = 'WarBattleRow';
+
+export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
+  wars,
+  connectedWallet,
+  pendingInboxCount,
+  onAcceptWar,
+  onDeclineWar,
+  onOpenChallengePicker,
+  onOpenEmpireById,
+}) => {
+  const { now } = useGlobalClock();
+  const [hubTab, setHubTab] = useState<WarHubTab>('active');
+  const [page, setPage] = useState(1);
+  const [pageData, setPageData] = useState<WarPageResult>({
+    items: [],
+    totalCount: 0,
+    page: 1,
+    pageSize: WAR_PAGE_SIZE,
+    totalPages: 1,
+    source: 'local',
+  });
+  const [showSchema, setShowSchema] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
+
+  useEffect(() => {
+    setPage(1);
+  }, [hubTab]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const statusParam =
+      hubTab === 'active'
+        ? 'active'
+        : hubTab === 'inbox'
+          ? 'pending'
+          : hubTab === 'champions'
+            ? 'champions'
+            : 'ended';
+
+    void fetchWarsPage({ status: statusParam, page, pageSize: WAR_PAGE_SIZE }, wars).then(
+      (res) => {
+        if (!cancelled) setPageData(res);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [hubTab, page, wars]);
+
+  const handleCopySchema = async () => {
+    try {
+      await navigator.clipboard.writeText(EMPIRE_WARS_SQL_SCHEMA);
+      setCopiedSql(true);
+      setTimeout(() => setCopiedSql(false), 1800);
+    } catch {
+      setCopiedSql(true);
+    }
+  };
+
+  return (
+    <section className="flex flex-col gap-3">
+      {/* Header Banner */}
+      <div className="rounded-2xl bg-[#0b0c10] border border-white/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Swords className="w-4 h-4 text-[#facc15]" />
+            <h2 className="font-display text-base sm:text-lg font-extrabold text-white">
+              1v1 Empire Wars (12H Battles)
+            </h2>
+            <span className="px-2 py-0.5 rounded bg-[#facc15]/15 border border-[#facc15]/35 font-mono text-[10px] font-bold text-[#facc15]">
+              Winner: 0.5% Fee (12H)
+            </span>
+          </div>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Highest 12-hour trading volume wins War Champion (0.5% creator reward). All other Empires stay at 0.3%.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowSchema((prev) => !prev)}
+            className="min-h-[38px] px-3 rounded-xl bg-[#151720] hover:bg-[#1e212d] border border-white/[0.08] font-mono text-[11px] font-bold text-slate-300 flex items-center gap-1.5"
+          >
+            <Database className="w-3.5 h-3.5 text-[#4ade80]" />
+            <span className="hidden sm:inline">SQL Indexes</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenChallengePicker}
+            className="min-h-[38px] px-4 rounded-xl bg-[#facc15] hover:brightness-110 text-black font-display font-extrabold text-xs flex items-center gap-1.5 active:scale-95"
+          >
+            <Swords className="w-3.5 h-3.5" />
+            <span>Challenge Empire</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Optional Copyable Indexed SQL Schema */}
+      {showSchema && (
+        <div className="rounded-2xl bg-black border border-[#4ade80]/30 p-3.5 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[11px] font-bold text-[#4ade80]">
+              Supabase Indexed Schema (100,000+ Concurrent Wars)
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCopySchema()}
+              className="px-2.5 py-1 rounded-lg bg-[#161922] hover:bg-[#222634] font-mono text-[10px] font-bold text-white inline-flex items-center gap-1"
+            >
+              {copiedSql ? (
+                <Check className="w-3 h-3 text-[#4ade80]" />
+              ) : (
+                <Copy className="w-3 h-3" />
+              )}
+              <span>{copiedSql ? 'Copied' : 'Copy SQL'}</span>
+            </button>
+          </div>
+          <pre className="max-h-48 overflow-auto rounded-xl bg-[#0b0d12] border border-white/[0.06] p-3 font-mono text-[10px] text-slate-300 leading-relaxed">
+            {EMPIRE_WARS_SQL_SCHEMA}
+          </pre>
+        </div>
+      )}
+
+      {/* Hub Filter Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        {(
+          [
+            { id: 'active', label: 'Active Wars', Icon: Swords },
+            {
+              id: 'inbox',
+              label:
+                pendingInboxCount > 0 ? `War Inbox (${pendingInboxCount})` : 'War Inbox',
+              Icon: Inbox,
+            },
+            { id: 'champions', label: 'Champions', Icon: Crown },
+            { id: 'history', label: 'History', Icon: Trophy },
+          ] as const
+        ).map(({ id, label, Icon }) => {
+          const isActive = hubTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setHubTab(id)}
+              className={`min-h-[36px] px-3.5 rounded-full font-mono text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition-all ${
+                isActive
+                  ? id === 'champions'
+                    ? 'bg-[#facc15] border-[#facc15] text-black'
+                    : 'bg-[#4ade80] border-[#4ade80] text-black'
+                  : 'bg-[#0e1015] border-white/[0.08] text-slate-300 hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Paginated 20-Item Grid */}
+      {pageData.items.length === 0 ? (
+        <div className="rounded-2xl bg-[#090a0e] border border-white/[0.08] p-8 text-center flex flex-col items-center gap-3">
+          <Swords className="w-6 h-6 text-slate-600" />
+          <p className="text-xs font-mono text-slate-400 max-w-sm">
+            {hubTab === 'inbox'
+              ? 'No pending war invites right now. Challenge any Empire to kick off a 12-hour battle!'
+              : hubTab === 'champions'
+                ? 'No active War Champions yet. Win a 12H battle to unlock the 0.5% creator reward crown!'
+                : 'No wars in this category yet.'}
+          </p>
+          <button
+            type="button"
+            onClick={onOpenChallengePicker}
+            className="px-4 py-2 rounded-full bg-[#facc15] text-black font-display text-xs font-extrabold"
+          >
+            Start 12H Challenge
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+          {pageData.items.map((war) => {
+            const canRespond =
+              !war.defenderCreatorWallet ||
+              !connectedWallet ||
+              war.defenderCreatorWallet === connectedWallet;
+            return (
+              <WarBattleRow
+                key={war.id}
+                war={war}
+                now={now}
+                mode={hubTab}
+                canRespond={canRespond}
+                onAccept={onAcceptWar}
+                onDecline={onDeclineWar}
+                onOpenEmpire={onOpenEmpireById}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {/* Pagination Bar (20 items per page) */}
+      <div className="flex items-center justify-between gap-2 pt-1 font-mono text-[11px] text-slate-400">
+        <span>
+          Page <strong className="text-white">{pageData.page}</strong> of{' '}
+          <strong className="text-white">{pageData.totalPages}</strong> ·{' '}
+          {pageData.totalCount} total (20/page)
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={page <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="min-h-[34px] px-2.5 rounded-lg bg-[#11131a] border border-white/[0.08] text-slate-200 disabled:opacity-40 inline-flex items-center gap-1"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+            <span>Prev</span>
+          </button>
+          <button
+            type="button"
+            disabled={page >= pageData.totalPages}
+            onClick={() => setPage((p) => Math.min(pageData.totalPages, p + 1))}
+            className="min-h-[34px] px-2.5 rounded-lg bg-[#11131a] border border-white/[0.08] text-slate-200 disabled:opacity-40 inline-flex items-center gap-1"
+          >
+            <span>Next</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+};

@@ -2,6 +2,7 @@ import './polyfills';
 import { createRoot } from 'react-dom/client';
 import { PrivyProvider } from '@privy-io/react-auth';
 import { PRIVY_APP_ID } from './config/constants';
+import { GlobalClockProvider } from './context/GlobalClockContext';
 import App from './App.tsx';
 import './index.css';
 
@@ -31,6 +32,8 @@ createRoot(document.getElementById('root')!).render(
       },
     }}
   >
-    <App />
+    <GlobalClockProvider>
+      <App />
+    </GlobalClockProvider>
   </PrivyProvider>
 );

@@ -97,6 +97,36 @@ export interface StoredMeteoraPool {
 const CONFIG_STORAGE_KEY = 'territoryx_meteora_partner_config_v1';
 const POOLS_STORAGE_KEY = 'territoryx_meteora_pools_v1';
 
+// 5-second stale-while-revalidate RPC cache + in-flight request deduplication
+// Prevents Solana RPC rate-limiting under 100,000+ concurrent war views.
+export const METEORA_POOL_CACHE_TTL_MS = 5_000;
+const METEORA_POOL_STALE_MAX_MS = 60_000;
+
+interface PoolProgressCacheEntry {
+  data: MeteoraPoolProgress;
+  fetchedAt: number;
+}
+
+const poolProgressCache = new Map<string, PoolProgressCacheEntry>();
+const poolProgressInFlight = new Map<string, Promise<MeteoraPoolProgress>>();
+
+function buildPoolCacheKey(connection: Connection, poolAddress: string): string {
+  return `${connection.rpcEndpoint}::${poolAddress.trim()}`;
+}
+
+export function invalidatePoolProgressCache(poolAddress?: string): void {
+  if (!poolAddress) {
+    poolProgressCache.clear();
+    return;
+  }
+  const needle = `::${poolAddress.trim()}`;
+  for (const key of poolProgressCache.keys()) {
+    if (key.endsWith(needle)) {
+      poolProgressCache.delete(key);
+    }
+  }
+}
+
 /** Creates a v1.x Connection matching Meteora DBC SDK internals. */
 export function createMeteoraConnection(network: MeteoraNetwork): Connection {
   return new Connection(METEORA_NETWORK_RPCS[network], 'confirmed');
@@ -443,6 +473,7 @@ export async function buyOnCurve(
   });
 
   const txSignature = await signSendAndConfirm(connection, wallet, tx);
+  invalidatePoolProgressCache(poolAddress);
   const estimatedOutRaw = quote.outputAmount ?? minOut;
   const estimatedTokens = Number(estimatedOutRaw.toString()) / 10 ** METEORA_TOKEN_DECIMALS;
 
@@ -502,6 +533,7 @@ export async function sellOnCurve(
   });
 
   const txSignature = await signSendAndConfirm(connection, wallet, tx);
+  invalidatePoolProgressCache(poolAddress);
   const estimatedOutRaw = quote.outputAmount ?? minOut;
   const estimatedSol = Number(estimatedOutRaw.toString()) / LAMPORTS_PER_SOL;
 
@@ -512,11 +544,7 @@ export async function sellOnCurve(
   };
 }
 
-/**
- * Reads live locked SOL reserve and bonding curve progress (0% to 100%)
- * directly from Meteora's on-chain VirtualPool & PoolConfig accounts.
- */
-export async function getPoolProgress(
+async function fetchPoolProgressUncached(
   connection: Connection,
   poolAddress: string
 ): Promise<MeteoraPoolProgress> {
@@ -550,4 +578,61 @@ export async function getPoolProgress(
     isMigrated: Boolean(state.isMigrated),
     sqrtPrice: state.sqrtPrice?.toString?.() ?? '0',
   };
+}
+
+/**
+ * Reads live locked SOL reserve and bonding curve progress (0% to 100%)
+ * directly from Meteora's on-chain VirtualPool & PoolConfig accounts.
+ * Uses a 5-second stale-while-revalidate (SWR) cache with in-flight deduplication
+ * so heavy concurrent traffic never rate-limits Solana RPC.
+ */
+export async function getPoolProgress(
+  connection: Connection,
+  poolAddress: string,
+  options?: { forceRefresh?: boolean }
+): Promise<MeteoraPoolProgress> {
+  const cleanAddress = poolAddress.trim();
+  const cacheKey = buildPoolCacheKey(connection, cleanAddress);
+  const now = Date.now();
+  const cached = poolProgressCache.get(cacheKey);
+
+  if (!options?.forceRefresh && cached) {
+    const ageMs = now - cached.fetchedAt;
+    if (ageMs < METEORA_POOL_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    if (ageMs < METEORA_POOL_STALE_MAX_MS) {
+      // Return stale value immediately while refreshing in the background
+      if (!poolProgressInFlight.has(cacheKey)) {
+        const bgFetch = fetchPoolProgressUncached(connection, cleanAddress)
+          .then((fresh) => {
+            poolProgressCache.set(cacheKey, { data: fresh, fetchedAt: Date.now() });
+            return fresh;
+          })
+          .catch(() => cached.data)
+          .finally(() => {
+            poolProgressInFlight.delete(cacheKey);
+          });
+        poolProgressInFlight.set(cacheKey, bgFetch);
+      }
+      return cached.data;
+    }
+  }
+
+  const existingInFlight = poolProgressInFlight.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const request = fetchPoolProgressUncached(connection, cleanAddress)
+    .then((fresh) => {
+      poolProgressCache.set(cacheKey, { data: fresh, fetchedAt: Date.now() });
+      return fresh;
+    })
+    .finally(() => {
+      poolProgressInFlight.delete(cacheKey);
+    });
+
+  poolProgressInFlight.set(cacheKey, request);
+  return request;
 }

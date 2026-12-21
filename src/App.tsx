@@ -99,7 +99,22 @@ import {
   MeteoraVaultModal,
   type MeteoraModalTab,
 } from './components/MeteoraVaultModal';
+import { WarChallengeModal } from './components/WarChallengeModal';
+import { useGlobalClock } from './context/GlobalClockContext';
 import { getPhantomProvider } from './lib/meteoraDbc';
+import { EmpireWar } from './types/war';
+import { resolveEmpireFeeProfile } from './utils/warFeeRules';
+import {
+  activateWar,
+  applyTradeVolumeToWars,
+  buildWarChallenge,
+  declineWar,
+  fetchRelevantWarsForApp,
+  loadLocalWars,
+  saveLocalWars,
+  settleExpiredWarsInList,
+  syncWarToBackend,
+} from './utils/warService';
 
 const FIELD_ROW_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 
@@ -187,6 +202,124 @@ export default function App() {
       }, 1750);
     },
     []
+  );
+
+  // High-scale 1v1 Empire Wars state (single global 1s clock, zero per-war intervals)
+  const { now: globalNow } = useGlobalClock();
+  const [wars, setWars] = useState<EmpireWar[]>(() => loadLocalWars());
+  const [isWarChallengeModalOpen, setIsWarChallengeModalOpen] = useState(false);
+  const [challengeTargetDefender, setChallengeTargetDefender] = useState<Plot | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchRelevantWarsForApp().then((loaded) => {
+      if (active) setWars(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Settle any expired active 12H wars driven purely by the single global clock
+  useEffect(() => {
+    const hasExpired = wars.some(
+      (w) => w.status === 'active' && w.endsAt != null && w.endsAt <= globalNow
+    );
+    if (!hasExpired) return;
+    const { updated, changed } = settleExpiredWarsInList(wars, globalNow);
+    if (changed.length > 0) {
+      setWars(updated);
+      saveLocalWars(updated);
+      for (const settled of changed) {
+        void syncWarToBackend(settled);
+      }
+    }
+  }, [globalNow, wars]);
+
+  const pendingInboxCount = useMemo(() => {
+    return wars.filter((w) => {
+      if (w.status !== 'pending') return false;
+      if (!wallet.address || !w.defenderCreatorWallet) return true;
+      return w.defenderCreatorWallet === wallet.address;
+    }).length;
+  }, [wars, wallet.address]);
+
+  const handleOpenChallengeModal = useCallback((defenderPlot: Plot | null = null) => {
+    setChallengeTargetDefender(defenderPlot);
+    setIsWarChallengeModalOpen(true);
+  }, []);
+
+  const handleSendWarChallenge = useCallback(
+    (challenger: Plot, defender: Plot): { ok: boolean; error?: string } => {
+      const cId = challenger.empireId || challenger.id;
+      const dId = defender.empireId || defender.id;
+      if (cId === dId) {
+        return { ok: false, error: 'Cannot challenge the same Empire.' };
+      }
+      const alreadyExists = wars.some(
+        (w) =>
+          (w.status === 'pending' || w.status === 'active') &&
+          ((w.challengerId === cId && w.defenderId === dId) ||
+            (w.challengerId === dId && w.defenderId === cId))
+      );
+      if (alreadyExists) {
+        return {
+          ok: false,
+          error: 'An active or pending 12H War already exists between these two Empires.',
+        };
+      }
+      const newWar = buildWarChallenge(challenger, defender);
+      const next = [newWar, ...wars];
+      setWars(next);
+      saveLocalWars(next);
+      void syncWarToBackend(newWar);
+      spawnArcadePopup(
+        `⚔️ $${challenger.ticker} vs $${defender.ticker}`,
+        '12H War Invite Sent!',
+        'mint'
+      );
+      return { ok: true };
+    },
+    [wars, spawnArcadePopup]
+  );
+
+  const handleAcceptWar = useCallback(
+    (warId: string) => {
+      const now = Date.now();
+      let activated: EmpireWar | null = null;
+      const next = wars.map((w) => {
+        if (w.id === warId && w.status === 'pending') {
+          activated = activateWar(w, now);
+          return activated;
+        }
+        return w;
+      });
+      if (!activated) return;
+      setWars(next);
+      saveLocalWars(next);
+      void syncWarToBackend(activated);
+      spawnArcadePopup('⚔️ 12H WAR STARTED!', 'Highest Volume Wins 0.5%', 'buy');
+    },
+    [wars, spawnArcadePopup]
+  );
+
+  const handleDeclineWar = useCallback(
+    (warId: string) => {
+      const now = Date.now();
+      let declined: EmpireWar | null = null;
+      const next = wars.map((w) => {
+        if (w.id === warId && w.status === 'pending') {
+          declined = declineWar(w, now);
+          return declined;
+        }
+        return w;
+      });
+      if (!declined) return;
+      setWars(next);
+      saveLocalWars(next);
+      void syncWarToBackend(declined);
+    },
+    [wars]
   );
 
   // Sync live Solana Mainnet SPL-USDC & native SOL balances for active wallet
@@ -615,6 +748,7 @@ export default function App() {
       isLoginOpen: isLoginModalOpen,
       isAdminTreasuryOpen: isAdminTreasuryModalOpen,
       isMeteoraOpen: isMeteoraModalOpen,
+      isWarChallengeOpen: isWarChallengeModalOpen,
       isSearchOpen,
     };
     const navKey = JSON.stringify(navSnapshot);
@@ -662,6 +796,7 @@ export default function App() {
     isLoginModalOpen,
     isAdminTreasuryModalOpen,
     isMeteoraModalOpen,
+    isWarChallengeModalOpen,
     isSearchOpen,
   ]);
 
@@ -699,6 +834,7 @@ export default function App() {
             isLoginOpen?: boolean;
             isAdminTreasuryOpen?: boolean;
             isMeteoraOpen?: boolean;
+            isWarChallengeOpen?: boolean;
             isSearchOpen?: boolean;
           }
         | undefined;
@@ -716,6 +852,7 @@ export default function App() {
         setIsLoginModalOpen(Boolean(nav.isLoginOpen));
         setIsAdminTreasuryModalOpen(Boolean(nav.isAdminTreasuryOpen && isAdmin));
         setIsMeteoraModalOpen(Boolean(nav.isMeteoraOpen));
+        setIsWarChallengeModalOpen(Boolean(nav.isWarChallengeOpen));
         setIsSearchOpen(Boolean(nav.isSearchOpen));
       }
     };
@@ -1105,13 +1242,17 @@ export default function App() {
         ? plot.initialPriceUsdt
         : BASE_FLOOR_PRICE_USDT;
     const slope = getEffectiveSlope(baseFloor, BONDING_CURVE_CAP_SHARES);
+    const buyEmpireKey = plot.empireId || plot.id;
+    const feeProfile = resolveEmpireFeeProfile(buyEmpireKey, wars, Date.now());
     const quote = calculateBuyQuote(
       grossUsdt,
       plot.circulatingCurveShares,
       false,
       maxAvail,
       baseFloor,
-      slope
+      slope,
+      feeProfile.creatorFeePct,
+      feeProfile.adminFeePct
     );
 
     if (quote.sharesReceived <= 0) {
@@ -1133,6 +1274,8 @@ export default function App() {
         totalUsdc: grossUsdt,
         fallbackSol: wallet.solBalance ?? 0,
         fallbackUsdc: wallet.usdtBalance,
+        creatorFeePct: feeProfile.creatorFeePct,
+        adminFeePct: feeProfile.adminFeePct,
       });
     } catch (err) {
       return { ok: false, error: formatSolanaTxError(err) };
@@ -1303,6 +1446,17 @@ export default function App() {
       ),
     ]);
 
+    // Record live 1v1 War trading volume
+    const { updated: updatedWarsAfterBuy, touched: touchedBuyWars } =
+      applyTradeVolumeToWars(wars, buyKey, grossUsdt, now);
+    if (touchedBuyWars.length > 0) {
+      setWars(updatedWarsAfterBuy);
+      saveLocalWars(updatedWarsAfterBuy);
+      for (const w of touchedBuyWars) {
+        void syncWarToBackend(w);
+      }
+    }
+
     void refreshWalletBalanceFromRpc();
     spawnArcadePopup(
       `+${formatShares(quote.sharesReceived)} $${plot.ticker}`,
@@ -1342,13 +1496,16 @@ export default function App() {
         : BASE_FLOOR_PRICE_USDT;
     const slope = getEffectiveSlope(baseFloor, BONDING_CURVE_CAP_SHARES);
 
+    const sellFeeProfile = resolveEmpireFeeProfile(holdingKey, wars, Date.now());
     const quote = calculateSellQuote(
       sharesToSell,
       plot.circulatingCurveShares,
       plot.liquidityPoolUsdt,
       false,
       baseFloor,
-      slope
+      slope,
+      sellFeeProfile.creatorFeePct,
+      sellFeeProfile.adminFeePct
     );
 
     // 1. Execute and strictly confirm the Solana sell transaction on-chain BEFORE modifying state or Supabase
@@ -1534,6 +1691,17 @@ export default function App() {
         newVolume
       ),
     ]);
+
+    // Record live 1v1 War trading volume
+    const { updated: updatedWarsAfterSell, touched: touchedSellWars } =
+      applyTradeVolumeToWars(wars, holdingKey, quote.grossPayoutUsdt, now);
+    if (touchedSellWars.length > 0) {
+      setWars(updatedWarsAfterSell);
+      saveLocalWars(updatedWarsAfterSell);
+      for (const w of touchedSellWars) {
+        void syncWarToBackend(w);
+      }
+    }
 
     void refreshWalletBalanceFromRpc();
     spawnArcadePopup(
@@ -1834,6 +2002,8 @@ export default function App() {
             setIsProfileDrawerOpen(true);
           }}
           onOpenMeteoraTrade={(poolAddress) => openMeteoraVault('trade', poolAddress || '')}
+          wars={wars}
+          onChallengeEmpire={(defender) => handleOpenChallengeModal(defender)}
         />
       ) : (
         <div className="pb-28">
@@ -1874,6 +2044,16 @@ export default function App() {
                 recentTradeFlash={recentTradeFlash}
                 wallet={wallet}
                 holdings={holdings}
+                wars={wars}
+                pendingInboxCount={pendingInboxCount}
+                onChallengeEmpire={(defender) => handleOpenChallengeModal(defender)}
+                onOpenChallengePicker={() => handleOpenChallengeModal(null)}
+                onAcceptWar={handleAcceptWar}
+                onDeclineWar={handleDeclineWar}
+                onOpenEmpireById={(empireId) => {
+                  const target = plots.find((p) => (p.empireId || p.id) === empireId);
+                  if (target) handleSelectPlot(target, 'buy');
+                }}
               />
             )}
 
@@ -2074,6 +2254,15 @@ export default function App() {
         privyWalletAddress={wallet.address}
         onClose={() => navigateBackOneStep(() => setIsMeteoraModalOpen(false))}
         onPhantomConnected={(addr) => setConnectedPhantomAddress(addr)}
+      />
+
+      <WarChallengeModal
+        isOpen={isWarChallengeModalOpen}
+        targetDefender={challengeTargetDefender}
+        allEmpires={rankedEmpires}
+        connectedWallet={wallet.address}
+        onClose={() => navigateBackOneStep(() => setIsWarChallengeModalOpen(false))}
+        onSendChallenge={handleSendWarChallenge}
       />
     </div>
   );

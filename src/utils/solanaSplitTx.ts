@@ -335,6 +335,8 @@ export async function executeVerifiedBuySplitTx(params: {
   totalUsdc: number;
   fallbackSol?: number;
   fallbackUsdc?: number;
+  creatorFeePct?: number;
+  adminFeePct?: number;
 }): Promise<AtomicUsdtSplitResult> {
   const totalUsdc = Math.max(0, Number(params.totalUsdc) || 0);
   if (totalUsdc <= 0) {
@@ -349,8 +351,10 @@ export async function executeVerifiedBuySplitTx(params: {
     fallbackUsdc: params.fallbackUsdc,
   });
 
-  const adminFeeUsdt = Number((totalUsdc * ADMIN_FEE_PCT).toFixed(6));
-  const creatorRewardUsdt = Number((totalUsdc * CREATOR_REWARD_PCT).toFixed(6));
+  const effectiveCreatorPct = params.creatorFeePct ?? CREATOR_REWARD_PCT;
+  const effectiveAdminPct = params.adminFeePct ?? ADMIN_FEE_PCT;
+  const adminFeeUsdt = Number((totalUsdc * effectiveAdminPct).toFixed(6));
+  const creatorRewardUsdt = Number((totalUsdc * effectiveCreatorPct).toFixed(6));
   const poolUsdt = Number(Math.max(0, totalUsdc - adminFeeUsdt - creatorRewardUsdt).toFixed(6));
 
   const resolvedAdmin = params.adminWallet || ADMIN_PHANTOM_WALLET;
@@ -381,8 +385,8 @@ export async function executeVerifiedBuySplitTx(params: {
 
   const scale = 10 ** SOLANA_USDC_DECIMALS;
   const totalUnits = BigInt(Math.max(0, Math.round(totalUsdc * scale)));
-  const adminUnits = BigInt(Math.max(0, Math.round(totalUsdc * ADMIN_FEE_PCT * scale)));
-  const creatorUnits = BigInt(Math.max(0, Math.round(totalUsdc * CREATOR_REWARD_PCT * scale)));
+  const adminUnits = BigInt(Math.max(0, Math.round(totalUsdc * effectiveAdminPct * scale)));
+  const creatorUnits = BigInt(Math.max(0, Math.round(totalUsdc * effectiveCreatorPct * scale)));
   const poolUnits =
     totalUnits > adminUnits + creatorUnits ? totalUnits - adminUnits - creatorUnits : 0n;
 

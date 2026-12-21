@@ -63,11 +63,15 @@ export function calculateBuyQuote(
   _hasActiveReferrer = false,
   maxPurchasableShares = TOTAL_PLOT_SUPPLY,
   baseFloorPrice = BASE_FLOOR_PRICE_USDT,
-  slope = CURVE_SLOPE
+  slope = CURVE_SLOPE,
+  creatorFeePctOverride?: number,
+  adminFeePctOverride?: number
 ): BuyQuote {
   const safeGross = Math.max(0, grossUsdt);
-  const adminTaxUsdt = safeGross * ADMIN_FEE_PCT;
-  const creatorRewardUsdt = safeGross * CREATOR_REWARD_PCT;
+  const effectiveCreatorPct = creatorFeePctOverride ?? CREATOR_REWARD_PCT;
+  const effectiveAdminPct = adminFeePctOverride ?? ADMIN_FEE_PCT;
+  const adminTaxUsdt = safeGross * effectiveAdminPct;
+  const creatorRewardUsdt = safeGross * effectiveCreatorPct;
   const netCurveUsdt = Math.max(0, safeGross - adminTaxUsdt - creatorRewardUsdt);
 
   const oldPrice = priceAtCurveShares(currentCurveShares, baseFloorPrice, slope);
@@ -119,7 +123,9 @@ export function calculateSellQuote(
   liquidityPoolUsdt: number,
   _hasActiveReferrer = false,
   baseFloorPrice = BASE_FLOOR_PRICE_USDT,
-  slope = CURVE_SLOPE
+  slope = CURVE_SLOPE,
+  creatorFeePctOverride?: number,
+  adminFeePctOverride?: number
 ): SellQuote {
   const safeShares = Math.max(0, Math.min(sharesToSell, currentCurveShares));
   const oldPrice = priceAtCurveShares(currentCurveShares, baseFloorPrice, slope);
@@ -134,8 +140,10 @@ export function calculateSellQuote(
     grossPayoutUsdt = liquidityPoolUsdt;
   }
 
-  const adminTaxUsdt = grossPayoutUsdt * ADMIN_FEE_PCT;
-  const creatorRewardUsdt = grossPayoutUsdt * CREATOR_REWARD_PCT;
+  const effectiveCreatorPct = creatorFeePctOverride ?? CREATOR_REWARD_PCT;
+  const effectiveAdminPct = adminFeePctOverride ?? ADMIN_FEE_PCT;
+  const adminTaxUsdt = grossPayoutUsdt * effectiveAdminPct;
+  const creatorRewardUsdt = grossPayoutUsdt * effectiveCreatorPct;
   const netPayoutUsdt = Math.max(0, grossPayoutUsdt - adminTaxUsdt - creatorRewardUsdt);
   const newPrice = priceAtCurveShares(newCurveShares, baseFloorPrice, slope);
   const priceImpactPct = oldPrice > 0 ? ((newPrice - oldPrice) / oldPrice) * 100 : 0;

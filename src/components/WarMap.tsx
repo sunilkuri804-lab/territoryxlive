@@ -1,16 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Crown, Flame, Plus, Search, X } from 'lucide-react';
+import { Crown, Flame, Plus, Search, Swords, X } from 'lucide-react';
 import {
   BONDING_CURVE_CAP_SHARES,
   GRADUATION_MC_USDT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
+import { useGlobalClock } from '../context/GlobalClockContext';
 import { ActivityEvent, Plot, UserHolding, WalletState } from '../types/territory';
+import { EmpireWar } from '../types/war';
 import { formatCompactUsdt, formatShares } from '../utils/bondingCurve';
+import {
+  buildActiveChampionsMap,
+  buildActiveWarEmpireSet,
+} from '../utils/warFeeRules';
 import { EmpireAvatar } from './EmpireAvatar';
 import { LiveTicker } from './LiveTicker';
+import { WarChallengeHub } from './WarChallengeHub';
 
-export type SocialSubTab = 'arena' | 'following' | 'top';
+export type SocialSubTab = 'arena' | 'wars' | 'following' | 'top';
 
 interface WarMapProps {
   plots: Plot[];
@@ -25,6 +32,13 @@ interface WarMapProps {
   recentTradeFlash: { empireKey: string; side: 'buy' | 'sell'; nonce: number } | null;
   wallet: WalletState;
   holdings: Record<string, UserHolding>;
+  wars: EmpireWar[];
+  pendingInboxCount: number;
+  onChallengeEmpire: (defenderPlot: Plot) => void;
+  onOpenChallengePicker: () => void;
+  onAcceptWar: (warId: string) => void;
+  onDeclineWar: (warId: string) => void;
+  onOpenEmpireById: (empireId: string) => void;
 }
 
 const FOLLOWS_STORAGE_KEY = 'territoryx_followed_creators_v1';
@@ -62,7 +76,15 @@ export const WarMap: React.FC<WarMapProps> = ({
   recentTradeFlash,
   wallet,
   holdings,
+  wars,
+  pendingInboxCount,
+  onChallengeEmpire,
+  onOpenChallengePicker,
+  onAcceptWar,
+  onDeclineWar,
+  onOpenEmpireById,
 }) => {
+  const { now } = useGlobalClock();
   const [searchQuery, setSearchQuery] = useState('');
   const [followedCreators, setFollowedCreators] = useState<string[]>(() =>
     loadFollowedCreators()
@@ -182,6 +204,8 @@ export const WarMap: React.FC<WarMapProps> = ({
   }, [plots, tradesCountByEmpire]);
 
   const kingEmpire = empireRows[0] ?? null;
+  const activeChampionsMap = useMemo(() => buildActiveChampionsMap(wars, now), [wars, now]);
+  const activeWarEmpireSet = useMemo(() => buildActiveWarEmpireSet(wars, now), [wars, now]);
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -233,6 +257,10 @@ export const WarMap: React.FC<WarMapProps> = ({
           {(
             [
               { id: 'arena', label: 'Arena' },
+              {
+                id: 'wars',
+                label: pendingInboxCount > 0 ? `Wars (${pendingInboxCount})` : 'Wars',
+              },
               { id: 'following', label: 'Following' },
               { id: 'top', label: 'Top Empires' },
             ] as const
@@ -249,7 +277,11 @@ export const WarMap: React.FC<WarMapProps> = ({
               >
                 <span>{tab.label}</span>
                 {active && (
-                  <span className="absolute left-0 right-0 bottom-0 h-[2px] rounded-full bg-[#4ade80]" />
+                  <span
+                    className={`absolute left-0 right-0 bottom-0 h-[2px] rounded-full ${
+                      tab.id === 'wars' ? 'bg-[#facc15]' : 'bg-[#4ade80]'
+                    }`}
+                  />
                 )}
               </button>
             );
@@ -292,8 +324,21 @@ export const WarMap: React.FC<WarMapProps> = ({
         </div>
       )}
 
+      {/* Dedicated 1v1 Empire Wars Hub (Paginated 20/page, Single Global 1s Clock) */}
+      {activeSubTab === 'wars' && (
+        <WarChallengeHub
+          wars={wars}
+          connectedWallet={wallet.address}
+          pendingInboxCount={pendingInboxCount}
+          onAcceptWar={onAcceptWar}
+          onDeclineWar={onDeclineWar}
+          onOpenChallengePicker={onOpenChallengePicker}
+          onOpenEmpireById={onOpenEmpireById}
+        />
+      )}
+
       {/* Compact #1 King of the Empire Row */}
-      {kingEmpire && !isSearchOpen && !searchQuery.trim() && activeSubTab !== 'following' && (
+      {activeSubTab !== 'wars' && kingEmpire && !isSearchOpen && !searchQuery.trim() && activeSubTab !== 'following' && (
         <div
           role="button"
           tabIndex={0}
@@ -351,7 +396,7 @@ export const WarMap: React.FC<WarMapProps> = ({
       )}
 
       {/* Empty Search / Following State */}
-      {filteredRows.length === 0 && (
+      {activeSubTab !== 'wars' && filteredRows.length === 0 && (
         <div className="rounded-2xl bg-[#090a0e] border border-white/[0.07] p-8 text-center flex flex-col items-center gap-3">
           <p className="text-xs sm:text-sm text-slate-400 font-mono max-w-md">
             {activeSubTab === 'following'
@@ -373,12 +418,14 @@ export const WarMap: React.FC<WarMapProps> = ({
       )}
 
       {/* Sleek Mobile Crypto Compact Coin Rows with Smooth Green/Red Price Flash */}
-      {filteredRows.length > 0 && (
+      {activeSubTab !== 'wars' && filteredRows.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
           {filteredRows.map(({ plot, key, rank, changePct, marketCap, bondingPct, tradesCount }) => {
             const isPumping = changePct >= 0;
             const isSelected = selectedPlotId === plot.id;
             const isHot = rank <= 3 || tradesCount > 0 || changePct > 0;
+            const isChampion = activeChampionsMap.has(key);
+            const isInActiveWar = activeWarEmpireSet.has(key);
             const userHolding = holdings[key]?.shares ?? 0;
 
             const manualFlash =
@@ -396,7 +443,9 @@ export const WarMap: React.FC<WarMapProps> = ({
                   ? 'animate-price-flash-red border-[#f87171]'
                   : isSelected
                     ? 'border-[#4ade80]/70 bg-[#101218]'
-                    : 'border-white/[0.06] hover:border-white/[0.14] hover:bg-[#101218]';
+                    : isChampion
+                      ? 'border-[#facc15]/45 hover:border-[#facc15]/75 hover:bg-[#101218]'
+                      : 'border-white/[0.06] hover:border-white/[0.14] hover:bg-[#101218]';
 
             const mcFlashTextClass =
               tradeFlashSide === 'buy'
@@ -417,77 +466,110 @@ export const WarMap: React.FC<WarMapProps> = ({
                     onSelectPlot(plot, 'buy');
                   }
                 }}
-                className={`min-h-[72px] px-3 py-2.5 rounded-2xl bg-[#090a0e] border flex items-center gap-3 cursor-pointer transition-colors active:scale-[0.99] ${flashClass}`}
+                style={{ contentVisibility: 'auto', containIntrinsicSize: '96px' }}
+                className={`min-h-[82px] px-3 py-2.5 rounded-2xl bg-[#090a0e] border flex flex-col gap-2 cursor-pointer transition-colors active:scale-[0.99] ${flashClass}`}
               >
-                {/* Left: 54px Warrior Cartoon Avatar */}
-                <EmpireAvatar
-                  name={plot.empireName}
-                  ticker={plot.ticker}
-                  color={plot.color}
-                  logoUrl={plot.logoUrl}
-                  iconId={plot.iconId}
-                  size="row54"
-                  shape="square"
-                />
+                <div className="flex items-center gap-3">
+                  {/* Left: 54px Warrior Cartoon Avatar */}
+                  <EmpireAvatar
+                    name={plot.empireName}
+                    ticker={plot.ticker}
+                    color={plot.color}
+                    logoUrl={plot.logoUrl}
+                    iconId={plot.iconId}
+                    size="row54"
+                    shape="square"
+                  />
 
-                {/* Middle: Empire Name + HOT Badge + Clean Ticker Metadata */}
-                <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <h3 className="font-display text-[15px] font-bold text-white truncate">
-                      {plot.empireName}
-                    </h3>
-                    {isHot && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-500/20 text-[#fb923c] font-mono text-[10px] font-extrabold leading-none shrink-0">
-                        <Flame className="w-2.5 h-2.5 fill-[#fb923c]" />
-                        <span>HOT</span>
-                      </span>
-                    )}
+                  {/* Middle: Empire Name + HOT / Champion / Live War Badges */}
+                  <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <h3 className="font-display text-[15px] font-bold text-white truncate">
+                        {plot.empireName}
+                      </h3>
+                      {isChampion && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#facc15]/20 text-[#facc15] font-mono text-[10px] font-extrabold leading-none shrink-0">
+                          <Crown className="w-2.5 h-2.5 fill-[#facc15]" />
+                          <span>0.5%</span>
+                        </span>
+                      )}
+                      {isInActiveWar && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#4ade80]/15 text-[#4ade80] font-mono text-[10px] font-extrabold leading-none shrink-0">
+                          <Swords className="w-2.5 h-2.5" />
+                          <span>WAR</span>
+                        </span>
+                      )}
+                      {isHot && !isChampion && !isInActiveWar && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-500/20 text-[#fb923c] font-mono text-[10px] font-extrabold leading-none shrink-0">
+                          <Flame className="w-2.5 h-2.5 fill-[#fb923c]" />
+                          <span>HOT</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-400 truncate tabular-nums">
+                      <span className="text-slate-300 font-semibold">${plot.ticker}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{plot.coord}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{tradesCount} trades</span>
+                      {bondingPct > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{bondingPct}%</span>
+                        </>
+                      )}
+                      {userHolding > 0.001 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[#4ade80] font-bold">
+                            You {formatShares(userHolding)}
+                          </span>
+                        </>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-400 truncate tabular-nums">
-                    <span className="text-slate-300 font-semibold">${plot.ticker}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{plot.coord}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{tradesCount} trades</span>
-                    {bondingPct > 0 && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{bondingPct}%</span>
-                      </>
-                    )}
-                    {userHolding > 0.001 && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-[#4ade80] font-bold">
-                          You {formatShares(userHolding)}
-                        </span>
-                      </>
-                    )}
+                  {/* Right: Bold White Market Cap + Green Percentage Badge */}
+                  <div className="shrink-0 flex flex-col items-end justify-center gap-1 text-right">
+                    <span
+                      className={`font-display text-[15px] font-extrabold tabular-nums leading-none transition-colors ${mcFlashTextClass}`}
+                    >
+                      {formatCompactUsdt(marketCap)}
+                    </span>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-md font-mono text-[11px] font-extrabold tabular-nums leading-none transition-all ${
+                        tradeFlashSide === 'buy'
+                          ? 'bg-[#4ade80] text-black'
+                          : tradeFlashSide === 'sell'
+                            ? 'bg-[#f87171] text-black'
+                            : isPumping
+                              ? 'bg-[#4ade80]/15 text-[#4ade80]'
+                              : 'bg-[#f87171]/15 text-[#f87171]'
+                      }`}
+                    >
+                      {isPumping ? '+' : ''}
+                      {changePct.toFixed(1)}%
+                    </span>
                   </div>
                 </div>
 
-                {/* Right: Bold White Market Cap + Green Percentage Badge */}
-                <div className="shrink-0 flex flex-col items-end justify-center gap-1 text-right">
-                  <span
-                    className={`font-display text-[15px] font-extrabold tabular-nums leading-none transition-colors ${mcFlashTextClass}`}
-                  >
-                    {formatCompactUsdt(marketCap)}
+                {/* Compact Challenge Action Row on Every Empire Card */}
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.05]">
+                  <span className="font-mono text-[10px] text-slate-500">
+                    {isChampion ? '👑 War Champion · 0.5% creator fee' : '0.3% Creator Reward'}
                   </span>
-                  <span
-                    className={`inline-flex items-center px-2 py-0.5 rounded-md font-mono text-[11px] font-extrabold tabular-nums leading-none transition-all ${
-                      tradeFlashSide === 'buy'
-                        ? 'bg-[#4ade80] text-black'
-                        : tradeFlashSide === 'sell'
-                          ? 'bg-[#f87171] text-black'
-                          : isPumping
-                            ? 'bg-[#4ade80]/15 text-[#4ade80]'
-                            : 'bg-[#f87171]/15 text-[#f87171]'
-                    }`}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onChallengeEmpire(plot);
+                    }}
+                    className="min-h-[26px] px-2.5 rounded-lg bg-[#facc15]/10 hover:bg-[#facc15]/20 border border-[#facc15]/35 font-mono text-[10px] font-bold text-[#facc15] inline-flex items-center gap-1 transition-colors active:scale-95"
                   >
-                    {isPumping ? '+' : ''}
-                    {changePct.toFixed(1)}%
-                  </span>
+                    <Swords className="w-3 h-3" />
+                    <span>Challenge to 12H War</span>
+                  </button>
                 </div>
               </div>
             );
