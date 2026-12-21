@@ -47,6 +47,7 @@ import {
   SwapQuotePreview,
 } from '../utils/jupiterSwap';
 import { EmpireAvatar } from './EmpireAvatar';
+import { WarriorAvatar } from './WarriorAvatar';
 
 type PortfolioTab = 'open' | 'closed' | 'activity' | 'rewards';
 
@@ -518,12 +519,12 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
       {/* 1. User Warrior Cartoon Avatar + Address Header */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <EmpireAvatar
-            name={wallet.displayName || 'Trader'}
-            ticker={wallet.address?.slice(0, 4) || 'SOL'}
-            color="#4ade80"
-            size="row54"
+          <WarriorAvatar
+            seed={wallet.address || wallet.email || wallet.displayName || 'territoryx-warrior'}
+            size={54}
             shape="square"
+            interactive
+            showShuffleHint
           />
           <div className="min-w-0">
             <div className="font-display text-base font-extrabold text-white truncate">

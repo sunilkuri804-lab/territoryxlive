@@ -10,11 +10,32 @@ export const PRIVY_APP_ID =
 export const ADMIN_EMAIL = 'sunilkuri804@gmail.com';
 export const ADMIN_WALLET_STORAGE_KEY = 'territory_admin_wallet';
 
+// Legacy external/old wallets that must be purged and overwritten everywhere
+const LEGACY_PURGED_WALLETS = new Set([
+  'FC5EpkBBoS85atoLLERYoTZFEP7ofk9PuwceCc1s1kQ5',
+  '9XEcqn4CfftDGx3DJLdHgPc7KoF9YPUgeQvHaBztCEt2',
+]);
+
+export function isLegacyPurgedWallet(address?: string | null): boolean {
+  const trimmed = (address ?? '').trim();
+  if (!trimmed) return false;
+  return (
+    LEGACY_PURGED_WALLETS.has(trimmed) ||
+    trimmed.startsWith('FC5EpkBB') ||
+    trimmed.endsWith('1s1kQ5') ||
+    trimmed.startsWith('9XEcqn4C')
+  );
+}
+
 function readCachedAdminWallet(): string {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      const saved = window.localStorage.getItem(ADMIN_WALLET_STORAGE_KEY) || '';
-      return saved.trim();
+      const saved = (window.localStorage.getItem(ADMIN_WALLET_STORAGE_KEY) || '').trim();
+      if (isLegacyPurgedWallet(saved)) {
+        window.localStorage.removeItem(ADMIN_WALLET_STORAGE_KEY);
+        return '';
+      }
+      return saved;
     }
   } catch {
     // ignore storage errors
@@ -30,7 +51,7 @@ export function getAdminWallet(): string {
 
 export function setActiveAdminWallet(address: string): void {
   const normalized = (address ?? '').trim();
-  if (!normalized || normalized.length < 32) return;
+  if (!normalized || normalized.length < 32 || isLegacyPurgedWallet(normalized)) return;
   activeAdminWallet = normalized;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {

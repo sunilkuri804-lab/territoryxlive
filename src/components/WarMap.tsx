@@ -31,6 +31,7 @@ interface WarMapProps {
   onOpenMintPicker: () => void;
   recentTradeFlash: { empireKey: string; side: 'buy' | 'sell'; nonce: number } | null;
   wallet: WalletState;
+  isAdmin?: boolean;
   holdings: Record<string, UserHolding>;
   wars: EmpireWar[];
   pendingInboxCount: number;
@@ -75,6 +76,7 @@ export const WarMap: React.FC<WarMapProps> = ({
   onOpenMintPicker,
   recentTradeFlash,
   wallet,
+  isAdmin = false,
   holdings,
   wars,
   pendingInboxCount,
@@ -328,7 +330,9 @@ export const WarMap: React.FC<WarMapProps> = ({
       {activeSubTab === 'wars' && (
         <WarChallengeHub
           wars={wars}
+          plots={plots}
           connectedWallet={wallet.address}
+          isAdmin={isAdmin}
           pendingInboxCount={pendingInboxCount}
           onAcceptWar={onAcceptWar}
           onDeclineWar={onDeclineWar}

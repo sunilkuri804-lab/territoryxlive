@@ -25,15 +25,32 @@ import { formatShares, formatUsdt, shortenAddress } from '../utils/bondingCurve'
 import { getDevnetSolscanUrl } from '../lib/territoryContract';
 import { EmpireAvatar } from './EmpireAvatar';
 import { ContractVerifiedBadge } from './ContractVerifiedBadge';
+import { AdminWithdrawForm } from './AdminWithdrawForm';
 
 interface AdminVaultProps {
   plots: Plot[];
   adminHoldings: SupabaseUserHolding[];
   adminWallet: string;
+  solBalance: number;
+  usdcBalance: number;
   totalTxTaxesUsdt: number;
   withdrawnUsdt: number;
   ledger: AdminLedgerEntry[];
   payoutHistory: AdminPayoutEntry[];
+  onRefreshBalance: () => Promise<{
+    balance: number;
+    usdcBalance?: number;
+    solBalance?: number;
+    syncedFromRpc: boolean;
+  }>;
+  onSendSol: (
+    toAddress: string,
+    amountSol: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
+  onSendUsdc: (
+    toAddress: string,
+    amountUsdc: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onWithdrawAllToAdmin: () => void;
   onResetArena: () => void;
   onOpenEmpire?: (plot: Plot) => void;
@@ -43,10 +60,15 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
   plots,
   adminHoldings,
   adminWallet,
+  solBalance,
+  usdcBalance,
   totalTxTaxesUsdt,
   withdrawnUsdt,
   ledger,
   payoutHistory,
+  onRefreshBalance,
+  onSendSol,
+  onSendUsdc,
   onWithdrawAllToAdmin,
   onResetArena,
   onOpenEmpire,
@@ -358,6 +380,15 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
             <span>{copied ? 'Copied' : 'Copy Address'}</span>
           </button>
         </div>
+
+        <AdminWithdrawForm
+          walletAddress={displayWallet}
+          solBalance={solBalance}
+          usdcBalance={usdcBalance}
+          onRefreshBalance={onRefreshBalance}
+          onSendSol={onSendSol}
+          onSendUsdc={onSendUsdc}
+        />
       </div>
 
       {/* Treasury Ledger */}

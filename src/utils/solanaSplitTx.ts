@@ -574,3 +574,72 @@ export async function executeVerifiedWithdrawUsdcTx(params: {
 
   return { txSignature };
 }
+
+/**
+ * Executes and confirms an on-chain native SOL transfer (SystemProgram.transfer)
+ * signed strictly by the user's/Admin's built-in Privy Solana wallet.
+ */
+export async function executeVerifiedWithdrawSolTx(params: {
+  walletAddress: string;
+  destinationAddress: string;
+  amountSol: number;
+  embeddedSecretKey?: string;
+  privySignAndSend?: PrivySignAndSendFn;
+  fallbackSol?: number;
+  fallbackUsdc?: number;
+}): Promise<{ txSignature: string }> {
+  const { walletAddress, destinationAddress, amountSol } = params;
+  if (!destinationAddress || destinationAddress.trim().length < 32) {
+    throw new Error('Enter a valid destination Solana wallet address.');
+  }
+  if (!Number.isFinite(amountSol) || amountSol <= 0) {
+    throw new Error('Enter a valid SOL withdrawal amount.');
+  }
+
+  ensureBufferPolyfill();
+  const {
+    PublicKey: PublicKeyClass,
+    SystemProgram,
+    Transaction: TransactionClass,
+  } = await import('@solana/web3.js');
+
+  let destPubkey: PublicKey;
+  try {
+    destPubkey = new PublicKeyClass(destinationAddress.trim());
+  } catch {
+    throw new Error('Invalid destination Solana wallet address.');
+  }
+
+  const lamports = BigInt(Math.max(1, Math.round(amountSol * 1_000_000_000)));
+  const feeReserveSol = 0.00001;
+
+  await verifyOnChainTradeBalances({
+    walletAddress,
+    requiredUsdc: 0,
+    requiredSolTotal: amountSol + feeReserveSol,
+    fallbackSol: params.fallbackSol,
+    fallbackUsdc: params.fallbackUsdc,
+  });
+
+  const txSignature = await signBroadcastAndConfirmLegacyTx({
+    walletAddress,
+    embeddedSecretKey: params.embeddedSecretKey,
+    privySignAndSend: params.privySignAndSend,
+    buildTx: ({ payerPubkey, blockhash }) => {
+      const tx = new TransactionClass({
+        feePayer: payerPubkey,
+        recentBlockhash: blockhash,
+      });
+      tx.add(
+        SystemProgram.transfer({
+          fromPubkey: payerPubkey,
+          toPubkey: destPubkey,
+          lamports,
+        })
+      );
+      return tx;
+    },
+  });
+
+  return { txSignature };
+}

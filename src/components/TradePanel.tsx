@@ -61,6 +61,7 @@ import {
 } from '../utils/bondingCurve';
 import { fetchAllHoldingsForEmpireFromSupabase } from '../utils/supabaseClient';
 import { EmpireAvatar } from './EmpireAvatar';
+import { WarriorAvatar } from './WarriorAvatar';
 import { ContractVerifiedBadge } from './ContractVerifiedBadge';
 import { SvgPriceChart } from './SvgPriceChart';
 import {
@@ -787,6 +788,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 onClick={handleCopyAddress}
                 className="mt-0.5 inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-400 hover:text-white transition-colors"
               >
+                <WarriorAvatar seed={resolvedCreatorWallet} size={16} shape="circle" />
                 <span>{shortenAddress(resolvedCreatorWallet)}</span>
                 {copiedAddr ? (
                   <Check className="w-3 h-3 text-[#4ade80]" />
@@ -952,12 +954,15 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                             return (
                               <tr key={row.id} className="hover:bg-white/[0.03] transition-colors">
                                 <td className="py-2.5 px-4 font-mono text-sky-300 whitespace-nowrap">
-                                  <span>{shortenAddress(row.wallet)}</span>
-                                  {isMe && (
-                                    <span className="ml-1.5 text-[10px] font-bold text-[#4ade80]">
-                                      (you)
-                                    </span>
-                                  )}
+                                  <div className="inline-flex items-center gap-2">
+                                    <WarriorAvatar seed={row.wallet} size={22} shape="circle" />
+                                    <span>{shortenAddress(row.wallet)}</span>
+                                    {isMe && (
+                                      <span className="text-[10px] font-bold text-[#4ade80]">
+                                        (you)
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="py-2.5 px-3 whitespace-nowrap">
                                   <span
@@ -1029,16 +1034,19 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                               {idx + 1}
                             </td>
                             <td className="py-2.5 px-3 font-mono text-sky-300 whitespace-nowrap">
-                              <span>{shortenAddress(holder.wallet)}</span>
-                              {holder.label && (
-                                <span
-                                  className={`ml-1.5 text-[10px] font-bold ${
-                                    holder.isYou ? 'text-[#4ade80]' : 'text-[#facc15]'
-                                  }`}
-                                >
-                                  ({holder.label})
-                                </span>
-                              )}
+                              <div className="inline-flex items-center gap-2">
+                                <WarriorAvatar seed={holder.wallet} size={22} shape="circle" />
+                                <span>{shortenAddress(holder.wallet)}</span>
+                                {holder.label && (
+                                  <span
+                                    className={`text-[10px] font-bold ${
+                                      holder.isYou ? 'text-[#4ade80]' : 'text-[#facc15]'
+                                    }`}
+                                  >
+                                    ({holder.label})
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono text-white tabular-nums whitespace-nowrap">
                               {formatShares(holder.shares)}
@@ -1102,9 +1110,12 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         </a>
                       </div>
                     )}
-                    <div className="flex justify-between">
+                    <div className="flex justify-between items-center">
                       <span className="text-slate-400">Founder Wallet</span>
-                      <span className="text-sky-300">{shortenAddress(resolvedCreatorWallet)}</span>
+                      <span className="inline-flex items-center gap-1.5 text-sky-300">
+                        <WarriorAvatar seed={resolvedCreatorWallet} size={18} shape="circle" />
+                        <span>{shortenAddress(resolvedCreatorWallet)}</span>
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">Creator Reward</span>

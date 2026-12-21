@@ -144,3 +144,31 @@ EXCEPTION
   WHEN duplicate_object THEN NULL;
   WHEN undefined_object THEN NULL;
 END $$;
+
+-- Platform Config table storing the active in-app Admin Privy Solana wallet
+CREATE TABLE IF NOT EXISTS public.platform_config (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.platform_config ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'platform_config' AND policyname = 'Allow public read platform_config'
+  ) THEN
+    CREATE POLICY "Allow public read platform_config" ON public.platform_config FOR SELECT USING (true);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'platform_config' AND policyname = 'Allow public upsert platform_config'
+  ) THEN
+    CREATE POLICY "Allow public upsert platform_config" ON public.platform_config FOR INSERT WITH CHECK (true);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'platform_config' AND policyname = 'Allow public update platform_config'
+  ) THEN
+    CREATE POLICY "Allow public update platform_config" ON public.platform_config FOR UPDATE USING (true) WITH CHECK (true);
+  END IF;
+END $$;

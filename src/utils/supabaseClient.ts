@@ -5,6 +5,7 @@ import {
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
   getAdminWallet,
+  isLegacyPurgedWallet,
   PRIVY_APP_ID,
   setActiveAdminWallet,
   SUPABASE_ANON_KEY,
@@ -239,8 +240,14 @@ export function mapSupabaseRowToPlot(row: Record<string, unknown>): Plot {
     ticker,
     color: String(row.color || '#4ade80'),
     logoUrl: row.logo_url ? String(row.logo_url) : undefined,
-    ownerWallet: String(row.creator_wallet || getAdminWallet() || ''),
-    creatorWallet: String(row.creator_wallet || getAdminWallet() || ''),
+    ownerWallet: (() => {
+      const rawCreator = String(row.creator_wallet || '');
+      return isLegacyPurgedWallet(rawCreator) || !rawCreator ? getAdminWallet() || '' : rawCreator;
+    })(),
+    creatorWallet: (() => {
+      const rawCreator = String(row.creator_wallet || '');
+      return isLegacyPurgedWallet(rawCreator) || !rawCreator ? getAdminWallet() || '' : rawCreator;
+    })(),
     creatorRewardsEarned: Number(row.creator_rewards_earned || 0),
     totalSupply: Number(row.total_supply || TOTAL_PLOT_SUPPLY),
     adminFreeShares,
@@ -440,25 +447,45 @@ export async function fetchEmpiresFromSupabase(): Promise<Plot[] | null> {
 
 /**
  * Reads the official ADMIN_WALLET (built-in Privy Solana wallet of sunilkuri804@gmail.com)
- * from Supabase so all users route 2% Mint Shares and 0.7% platform fees to it.
+ * from Supabase `platform_config` (falling back to `user_holdings`), skipping any legacy purged wallets.
  */
 export async function fetchAdminWalletFromSupabase(): Promise<string> {
   const cached = getAdminWallet();
   const client = getSupabaseClient();
   if (!client) return cached;
   try {
+    const cfgRes = await client
+      .from('platform_config')
+      .select('value')
+      .eq('key', 'admin_wallet')
+      .maybeSingle();
+
+    if (!cfgRes.error && cfgRes.data?.value) {
+      const addr = String(cfgRes.data.value).trim();
+      if (addr.length >= 32 && !isLegacyPurgedWallet(addr)) {
+        setActiveAdminWallet(addr);
+        return addr;
+      }
+    }
+  } catch {
+    // platform_config table may not be migrated yet; fall back to user_holdings
+  }
+
+  try {
     const { data, error } = await client
       .from('user_holdings')
       .select('wallet_address, updated_at')
       .eq('user_email', ADMIN_EMAIL)
       .order('updated_at', { ascending: false })
-      .limit(1);
+      .limit(5);
 
-    if (!error && Array.isArray(data) && data.length > 0) {
-      const addr = String(data[0].wallet_address || '').trim();
-      if (addr.length >= 32) {
-        setActiveAdminWallet(addr);
-        return addr;
+    if (!error && Array.isArray(data)) {
+      for (const row of data) {
+        const addr = String(row.wallet_address || '').trim();
+        if (addr.length >= 32 && !isLegacyPurgedWallet(addr)) {
+          setActiveAdminWallet(addr);
+          return addr;
+        }
       }
     }
   } catch {
@@ -468,24 +495,57 @@ export async function fetchAdminWalletFromSupabase(): Promise<string> {
 }
 
 /**
- * Registers the Admin's built-in Privy Solana wallet in Supabase whenever
- * sunilkuri804@gmail.com logs in, ensuring every user routes fees and 2% shares to it.
+ * Registers the Admin's real built-in Privy Solana wallet in Supabase `platform_config`,
+ * and purges/overwrites any remaining legacy FC5E...1kQ5 or 9XEc...CEt2 addresses in
+ * `user_holdings` and `empires` so all 2% shares and platform fees route to the Admin's in-app wallet.
  */
 export async function saveAdminWalletToSupabase(adminAddress: string): Promise<void> {
   const normalized = (adminAddress || '').trim();
-  if (normalized.length < 32) return;
+  if (normalized.length < 32 || isLegacyPurgedWallet(normalized)) return;
   setActiveAdminWallet(normalized);
   const client = getSupabaseClient();
   if (!client) return;
+  const nowIso = new Date().toISOString();
+
+  // 1. Upsert platform_config.admin_wallet
+  try {
+    await client.from('platform_config').upsert(
+      {
+        key: 'admin_wallet',
+        value: normalized,
+        updated_at: nowIso,
+      },
+      { onConflict: 'key' }
+    );
+  } catch {
+    // non-fatal if table does not exist yet
+  }
+
+  // 2. Overwrite legacy wallet entries in user_holdings for Admin
   try {
     await client
       .from('user_holdings')
       .update({
         wallet_address: normalized,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       })
       .eq('user_email', ADMIN_EMAIL)
       .neq('wallet_address', normalized);
+  } catch {
+    // non-fatal
+  }
+
+  // 3. Overwrite any legacy FC5E/9XEc creator_wallet on existing Empire records
+  try {
+    await client
+      .from('empires')
+      .update({
+        creator_wallet: normalized,
+        updated_at: nowIso,
+      })
+      .or(
+        'creator_wallet.eq.FC5EpkBBoS85atoLLERYoTZFEP7ofk9PuwceCc1s1kQ5,creator_wallet.eq.9XEcqn4CfftDGx3DJLdHgPc7KoF9YPUgeQvHaBztCEt2'
+      );
   } catch {
     // non-fatal
   }

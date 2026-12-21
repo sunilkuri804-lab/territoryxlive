@@ -14,6 +14,7 @@ import { ADMIN_INITIAL_SHARES } from '../config/constants';
 import { Plot, SupabaseUserHolding } from '../types/territory';
 import { formatShares, formatUsdt, shortenAddress } from '../utils/bondingCurve';
 import { ContractVerifiedBadge } from './ContractVerifiedBadge';
+import { AdminWithdrawForm } from './AdminWithdrawForm';
 
 interface AdminTreasuryModalProps {
   isOpen: boolean;
@@ -22,8 +23,24 @@ interface AdminTreasuryModalProps {
   plots: Plot[];
   adminHoldings: SupabaseUserHolding[];
   adminWallet: string;
+  solBalance: number;
+  usdcBalance: number;
   totalTxTaxesUsdt: number;
   withdrawnUsdt: number;
+  onRefreshBalance: () => Promise<{
+    balance: number;
+    usdcBalance?: number;
+    solBalance?: number;
+    syncedFromRpc: boolean;
+  }>;
+  onSendSol: (
+    toAddress: string,
+    amountSol: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
+  onSendUsdc: (
+    toAddress: string,
+    amountUsdc: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onWithdrawAllToAdmin: () => void;
   onOpenFullAdminVault: () => void;
 }
@@ -35,8 +52,13 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
   plots,
   adminHoldings,
   adminWallet,
+  solBalance,
+  usdcBalance,
   totalTxTaxesUsdt,
   withdrawnUsdt,
+  onRefreshBalance,
+  onSendSol,
+  onSendUsdc,
   onWithdrawAllToAdmin,
   onOpenFullAdminVault,
 }) => {
@@ -183,6 +205,16 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
               <strong className="text-[#facc15]">0.5%</strong> while a 12H War Winner boost is active.
             </p>
           </div>
+
+          <AdminWithdrawForm
+            walletAddress={displayWallet}
+            solBalance={solBalance}
+            usdcBalance={usdcBalance}
+            onRefreshBalance={onRefreshBalance}
+            onSendSol={onSendSol}
+            onSendUsdc={onSendUsdc}
+            compact
+          />
 
           <ContractVerifiedBadge className="w-full justify-center" />
 

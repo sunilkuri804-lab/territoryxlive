@@ -686,30 +686,27 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({
             </text>
           </g>
 
-          {/* Live Trader Avatar Bubbles */}
+          {/* Live Trader Warrior Avatar Bubbles */}
           {traderBubbles.map((b) => {
             const bg = b.isBuy ? '#4ade80' : '#f87171';
+            const crest = b.isBuy ? '#facc15' : '#fb923c';
             return (
-              <g key={b.key}>
+              <g key={b.key} transform={`translate(${b.x}, ${b.y})`}>
                 <circle
-                  cx={b.x}
-                  cy={b.y}
-                  r="7"
+                  cx="0"
+                  cy="0"
+                  r="8"
                   fill="#0b0c10"
                   stroke={bg}
-                  strokeWidth="1.5"
+                  strokeWidth="1.6"
                 />
-                <text
-                  x={b.x}
-                  y={b.y + 2.6}
-                  textAnchor="middle"
-                  fill={bg}
-                  fontSize="6.8"
-                  fontWeight="800"
-                  fontFamily="JetBrains Mono, monospace"
-                >
-                  {b.initials}
-                </text>
+                {/* Mini Warrior Plume */}
+                <path d="M-3 -5C-2 -7.5 2 -7.5 3.5 -5Z" fill={crest} />
+                {/* Mini Helmet Dome */}
+                <path d="M-4.2 1C-4.2 -3.2 4.2 -3.2 4.2 1L3.6 4.8L0 5.6L-3.6 4.8Z" fill="#cbd5e1" stroke="#090a0d" strokeWidth="0.9" />
+                {/* Glowing Visor */}
+                <rect x="-2.8" y="-0.6" width="5.6" height="2" rx="0.8" fill="#090a0d" />
+                <line x1="-2" y1="0.4" x2="2" y2="0.4" stroke={bg} strokeWidth="1.2" strokeLinecap="round" />
               </g>
             );
           })}

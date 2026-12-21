@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ActivityEvent, Plot, WalletState } from '../types/territory';
 import { formatUsdt, shortenAddress } from '../utils/bondingCurve';
+import { WarriorAvatar } from './WarriorAvatar';
 
 interface HeaderProps {
   wallet: WalletState;
@@ -50,9 +51,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [lastSeenCount, setLastSeenCount] = useState(0);
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
-  const avatarInitials = (wallet.displayName || wallet.address || 'TX')
-    .slice(0, 2)
-    .toUpperCase();
+  const warriorSeed = wallet.address || wallet.email || wallet.displayName || 'territoryx-warrior';
 
   const recentNotifications = activities.slice(0, 12);
   const hasUnread = activities.length > lastSeenCount && activities.length > 0;
@@ -87,11 +86,9 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={() => (wallet.connected ? onOpenProfileDrawer('none') : onOpenLoginModal())}
             aria-label="Open Profile & Wallet"
-            className="w-10 h-10 rounded-full bg-gradient-to-br from-[#4ade80] to-emerald-600 p-[2px] shrink-0 active:scale-95 transition-transform"
+            className="w-10 h-10 rounded-full bg-gradient-to-br from-[#4ade80] to-emerald-600 p-[2px] shrink-0 active:scale-95 transition-transform flex items-center justify-center"
           >
-            <div className="w-full h-full rounded-full bg-[#090a0d] flex items-center justify-center font-display text-xs font-black text-white">
-              {avatarInitials}
-            </div>
+            <WarriorAvatar seed={warriorSeed} size={36} shape="circle" />
           </button>
 
           <button

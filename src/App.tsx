@@ -11,6 +11,7 @@ import {
   BONDING_CURVE_CAP_SHARES,
   getAdminWallet,
   isAdminIdentity,
+  isLegacyPurgedWallet,
   MIN_SOL_FOR_GAS,
   setActiveAdminWallet,
   TOTAL_PLOT_SUPPLY,
@@ -50,6 +51,7 @@ import {
   SwapDirection,
 } from './utils/jupiterSwap';
 import {
+  executeVerifiedWithdrawSolTx,
   executeVerifiedWithdrawUsdcTx,
   formatSolanaTxError,
   PrivySignAndSendFn,
@@ -255,12 +257,27 @@ export default function App() {
   }, [globalNow, wars, wallet.connected, wallet.address, wallet.embeddedSecretKey, privySolanaWallets, privySignAndSendSolanaTx]);
 
   const pendingInboxCount = useMemo(() => {
+    const emailIsAdmin =
+      wallet.connected &&
+      (wallet.email ?? '').trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
+    const normUser = (wallet.address || '').trim().toLowerCase();
     return wars.filter((w) => {
       if (w.status !== 'pending') return false;
-      if (!wallet.address || !w.defenderCreatorWallet) return true;
-      return w.defenderCreatorWallet === wallet.address;
+      if (emailIsAdmin) return true;
+      const normDef = (w.defenderCreatorWallet || '').trim().toLowerCase();
+      if (!normUser || !normDef) return true;
+      if (normDef === normUser) return true;
+      const defPlot = plots.find((p) => (p.empireId || p.id) === w.defenderId);
+      const normPlotCreator = (
+        defPlot?.creatorWallet ||
+        defPlot?.ownerWallet ||
+        ''
+      )
+        .trim()
+        .toLowerCase();
+      return Boolean(normPlotCreator && normPlotCreator === normUser);
     }).length;
-  }, [wars, wallet.address]);
+  }, [wars, plots, wallet.connected, wallet.email, wallet.address]);
 
   const handleOpenChallengeModal = useCallback((defenderPlot: Plot | null = null) => {
     setChallengeTargetDefender(defenderPlot);
@@ -414,7 +431,8 @@ export default function App() {
           'address' in acct
       ) as { address?: string } | undefined;
 
-      const privySolAddress = linkedSolanaAccount?.address;
+      const privySolAddress =
+        privySolanaWallets[0]?.address || linkedSolanaAccount?.address;
 
       const embedded = await createPrivyEmbeddedWalletAsync({
         method,
@@ -449,7 +467,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [privyReady, privyAuthenticated, privyUser]);
+  }, [privyReady, privyAuthenticated, privyUser, privySolanaWallets]);
 
   // Restore 24h persistent Supabase Auth session (Google OAuth redirect or OTP fallback)
   useEffect(() => {
@@ -488,8 +506,9 @@ export default function App() {
     [wallet.connected, wallet.email, wallet.address]
   );
 
-  // Automatically bind the official ADMIN_WALLET to the built-in Privy Solana wallet
-  // generated when sunilkuri804@gmail.com logs in, and persist it to Supabase for all users.
+  // Automatically bind the official ADMIN_WALLET to the real built-in Privy Solana wallet
+  // generated when sunilkuri804@gmail.com logs in, purge any legacy FC5E/9XEc addresses
+  // from loaded Empire records, and persist it to Supabase platform_config.
   useEffect(() => {
     const isEmailAdmin =
       wallet.connected &&
@@ -498,10 +517,29 @@ export default function App() {
     if (!isEmailAdmin || !wallet.address) return;
 
     const addr = wallet.address.trim();
-    if (addr.length < 32) return;
+    if (addr.length < 32 || isLegacyPurgedWallet(addr)) return;
 
     setActiveAdminWallet(addr);
     setAdminWallet((prev) => (prev === addr ? prev : addr));
+    setPlots((prev) => {
+      let mutated = false;
+      const next = prev.map((p) => {
+        if (
+          isLegacyPurgedWallet(p.creatorWallet) ||
+          isLegacyPurgedWallet(p.ownerWallet) ||
+          (!p.creatorWallet && p.claimed)
+        ) {
+          mutated = true;
+          return {
+            ...p,
+            creatorWallet: addr,
+            ownerWallet: addr,
+          };
+        }
+        return p;
+      });
+      return mutated ? next : prev;
+    });
     if (isSupabaseConfigured) {
       void saveAdminWalletToSupabase(addr);
     }
@@ -1837,6 +1875,46 @@ export default function App() {
     }
   };
 
+  const handleWithdrawSol = async (
+    toAddress: string,
+    amountSol: number
+  ): Promise<{ ok: boolean; txSignature?: string; error?: string }> => {
+    if (!wallet.connected || !wallet.address) {
+      return { ok: false, error: 'Connect your wallet first.' };
+    }
+    if (!toAddress || toAddress.trim().length < 32) {
+      return { ok: false, error: 'Enter a valid destination Solana wallet address.' };
+    }
+    if (!Number.isFinite(amountSol) || amountSol <= 0) {
+      return { ok: false, error: 'Enter a valid SOL amount.' };
+    }
+    if (amountSol > (wallet.solBalance ?? 0)) {
+      return { ok: false, error: 'Insufficient SOL balance.' };
+    }
+
+    try {
+      const { txSignature } = await executeVerifiedWithdrawSolTx({
+        walletAddress: wallet.address,
+        destinationAddress: toAddress.trim(),
+        amountSol,
+        embeddedSecretKey: wallet.embeddedSecretKey,
+        privySignAndSend: getPrivySolanaSigner(),
+        fallbackSol: wallet.solBalance ?? 0,
+        fallbackUsdc: wallet.usdtBalance,
+      });
+
+      setWallet((prev) => ({
+        ...prev,
+        solBalance: Number(Math.max(0, (prev.solBalance ?? 0) - amountSol).toFixed(6)),
+      }));
+      void refreshWalletBalanceFromRpc();
+      spawnArcadePopup(`-${amountSol} SOL`, `Sent to ${shortenAddress(toAddress)}`, 'sell');
+      return { ok: true, txSignature };
+    } catch (err) {
+      return { ok: false, error: formatSolanaTxError(err) };
+    }
+  };
+
   const handleExecuteSwap = useCallback(
     async (params: {
       direction: SwapDirection;
@@ -2099,6 +2177,7 @@ export default function App() {
                 }}
                 recentTradeFlash={recentTradeFlash}
                 wallet={wallet}
+                isAdmin={isAdmin}
                 holdings={holdings}
                 wars={wars}
                 pendingInboxCount={pendingInboxCount}
@@ -2162,11 +2241,16 @@ export default function App() {
               <AdminVault
                 plots={plots}
                 adminHoldings={adminHoldings}
-                adminWallet={adminWallet}
+                adminWallet={wallet.address || adminWallet}
+                solBalance={wallet.solBalance ?? 0}
+                usdcBalance={wallet.usdtBalance}
                 totalTxTaxesUsdt={totalTxTaxesUsdt}
                 withdrawnUsdt={withdrawnUsdt}
                 ledger={adminLedger}
                 payoutHistory={phantomPayouts}
+                onRefreshBalance={refreshWalletBalanceFromRpc}
+                onSendSol={handleWithdrawSol}
+                onSendUsdc={handleWithdrawUsdt}
                 onWithdrawAllToAdmin={handleWithdrawAllToPhantom}
                 onResetArena={handleResetArena}
                 onOpenEmpire={(plot) => {
@@ -2291,9 +2375,14 @@ export default function App() {
           onClose={() => navigateBackOneStep(() => setIsAdminTreasuryModalOpen(false))}
           plots={plots}
           adminHoldings={adminHoldings}
-          adminWallet={adminWallet}
+          adminWallet={wallet.address || adminWallet}
+          solBalance={wallet.solBalance ?? 0}
+          usdcBalance={wallet.usdtBalance}
           totalTxTaxesUsdt={totalTxTaxesUsdt}
           withdrawnUsdt={withdrawnUsdt}
+          onRefreshBalance={refreshWalletBalanceFromRpc}
+          onSendSol={handleWithdrawSol}
+          onSendUsdc={handleWithdrawUsdt}
           onWithdrawAllToAdmin={handleWithdrawAllToPhantom}
           onOpenFullAdminVault={() => {
             setIsAdminTreasuryModalOpen(false);

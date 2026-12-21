@@ -32,6 +32,7 @@ import {
 } from '../utils/bondingCurve';
 import { exportWalletCredentials } from '../utils/embeddedWallet';
 import { EmpireAvatar } from './EmpireAvatar';
+import { WarriorAvatar } from './WarriorAvatar';
 
 interface ProfileWalletDrawerProps {
   isOpen: boolean;
@@ -208,9 +209,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
     }
   };
 
-  const avatarInitials = (wallet.displayName || wallet.address || 'TX')
-    .slice(0, 2)
-    .toUpperCase();
+  const warriorSeed = wallet.address || wallet.email || wallet.displayName || 'territoryx-warrior';
 
   return (
     <AnimatePresence>
@@ -239,11 +238,13 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
           {/* Top Bar */}
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-12 h-12 rounded-xl bg-[#4ade80] p-[2px] shrink-0">
-                <div className="w-full h-full rounded-[10px] bg-[#15161b] flex items-center justify-center font-display font-extrabold text-sm text-[#4ade80]">
-                  {avatarInitials}
-                </div>
-              </div>
+              <WarriorAvatar
+                seed={warriorSeed}
+                size={48}
+                shape="square"
+                interactive
+                showShuffleHint
+              />
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-display font-bold text-sm text-white truncate">

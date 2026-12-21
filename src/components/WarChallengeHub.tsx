@@ -16,6 +16,7 @@ import {
   useGlobalClock,
 } from '../context/GlobalClockContext';
 import { EmpireWar, WAR_PAGE_SIZE, WarPageResult } from '../types/war';
+import { Plot } from '../types/territory';
 import { formatUsdt, shortenAddress } from '../utils/bondingCurve';
 import { EMPIRE_WARS_SQL_SCHEMA, fetchWarsPage } from '../utils/warService';
 import { EmpireAvatar } from './EmpireAvatar';
@@ -24,7 +25,9 @@ type WarHubTab = 'active' | 'inbox' | 'champions' | 'history';
 
 interface WarChallengeHubProps {
   wars: EmpireWar[];
+  plots?: Plot[];
   connectedWallet: string | null;
+  isAdmin?: boolean;
   pendingInboxCount: number;
   onAcceptWar: (warId: string) => void;
   onDeclineWar: (warId: string) => void;
@@ -240,7 +243,9 @@ WarBattleRow.displayName = 'WarBattleRow';
 
 export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
   wars,
+  plots = [],
   connectedWallet,
+  isAdmin = false,
   pendingInboxCount,
   onAcceptWar,
   onDeclineWar,
@@ -419,10 +424,24 @@ export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
           {pageData.items.map((war) => {
+            const normUser = (connectedWallet || '').trim().toLowerCase();
+            const normDefender = (war.defenderCreatorWallet || '').trim().toLowerCase();
+            const defenderPlot = plots.find(
+              (p) => (p.empireId || p.id) === war.defenderId
+            );
+            const normPlotCreator = (
+              defenderPlot?.creatorWallet ||
+              defenderPlot?.ownerWallet ||
+              ''
+            )
+              .trim()
+              .toLowerCase();
             const canRespond =
-              !war.defenderCreatorWallet ||
-              !connectedWallet ||
-              war.defenderCreatorWallet === connectedWallet;
+              isAdmin ||
+              !normDefender ||
+              !normUser ||
+              normDefender === normUser ||
+              (Boolean(normPlotCreator) && normPlotCreator === normUser);
             return (
               <WarBattleRow
                 key={war.id}
