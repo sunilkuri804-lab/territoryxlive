@@ -4,27 +4,58 @@ export const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 export const PRIVY_APP_ID =
   import.meta.env.VITE_PRIVY_APP_ID || 'cmxpppzdn00il0gl7dp9vqpf7';
 
-// Strict Admin-Only Access Control Identities
+// Strict Admin-Only Access Control Identity
+// The official ADMIN_WALLET is dynamically set to the built-in in-app Privy Solana wallet
+// generated when sunilkuri804@gmail.com logs in (never a hardcoded external address).
 export const ADMIN_EMAIL = 'sunilkuri804@gmail.com';
+export const ADMIN_WALLET_STORAGE_KEY = 'territory_admin_wallet';
 
-// Locked Admin Phantom Wallet Address for 0.7% Admin Fee routing
-export const ADMIN_FEE_WALLET = '9XEcqn4CfftDGx3DJLdHgPc7KoF9YPUgeQvHaBztCEt2';
-export const ADMIN_PHANTOM_WALLET =
-  import.meta.env.VITE_ADMIN_WALLET || ADMIN_FEE_WALLET;
+function readCachedAdminWallet(): string {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const saved = window.localStorage.getItem(ADMIN_WALLET_STORAGE_KEY) || '';
+      return saved.trim();
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return '';
+}
 
-// Official Meteora Dynamic Bonding Curve Smart Contract
-export const METEORA_DBC_PROGRAM_ID = 'dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN';
-export const METEORA_MIGRATION_TARGET_SOL = 85;
-export const METEORA_DEVNET_RPC_URL =
+let activeAdminWallet = readCachedAdminWallet();
+
+export function getAdminWallet(): string {
+  return activeAdminWallet;
+}
+
+export function setActiveAdminWallet(address: string): void {
+  const normalized = (address ?? '').trim();
+  if (!normalized || normalized.length < 32) return;
+  activeAdminWallet = normalized;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(ADMIN_WALLET_STORAGE_KEY, normalized);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// Live Deployed Custom Anchor Smart Contract on Solana Devnet
+export const PROGRAM_ID = 'Ew2JdYNXXiyFfXnhLByF5W1icYrdrCcS8jWXbwahFiDa';
+export const TERRITORY_PROGRAM_SHORT = 'Ew2J...FiDa';
+export const PROGRAM_SHORT = TERRITORY_PROGRAM_SHORT;
+export const SOLANA_NETWORK = 'devnet' as const;
+export const SOLANA_DEVNET_RPC_URL =
   import.meta.env.VITE_SOLANA_DEVNET_RPC || 'https://api.devnet.solana.com';
-export const METEORA_DEFAULT_CONFIG_ADDRESS =
-  import.meta.env.VITE_METEORA_CONFIG_ADDRESS || '';
 
-// Solana Mainnet Two-Currency Configuration (USDC & SOL Only)
+// Primary RPC endpoint (Solana Devnet for live smart contract calls)
 export const SOLANA_RPC_URL =
+  import.meta.env.VITE_SOLANA_DEVNET_RPC ||
   import.meta.env.VITE_SOLANA_RPC ||
-  import.meta.env.VITE_SOLANA_RPC_URL ||
-  'https://api.mainnet-beta.solana.com';
+  'https://api.devnet.solana.com';
+
+// Solana Two-Currency Configuration (USDC & SOL)
 export const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const SOLANA_USDC_DECIMALS = 6;
 export const SOLANA_SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -33,8 +64,7 @@ export const MIN_SOL_FOR_GAS = 0.002;
 // Internal alias so split-transfer helpers route real SPL-USDC
 export const SOLANA_USDT_MINT = SOLANA_USDC_MINT;
 export const SOLANA_USDT_DECIMALS = SOLANA_USDC_DECIMALS;
-export const LIQUIDITY_POOL_VAULT_WALLET =
-  import.meta.env.VITE_LIQUIDITY_POOL_VAULT || METEORA_DBC_PROGRAM_ID;
+export const LIQUIDITY_POOL_VAULT_WALLET = PROGRAM_ID;
 
 export function isAdminIdentity(
   email?: string | null,
@@ -45,35 +75,39 @@ export function isAdminIdentity(
     return true;
   }
   const normalizedWallet = (walletAddress ?? '').trim();
-  return Boolean(
-    normalizedWallet &&
-      (normalizedWallet === ADMIN_FEE_WALLET ||
-        normalizedWallet === ADMIN_PHANTOM_WALLET)
-  );
+  const currentAdmin = getAdminWallet();
+  return Boolean(normalizedWallet && currentAdmin && normalizedWallet === currentAdmin);
 }
 
-// Production Protocol Rules (Fixed 1B Supply, 0% Pre-mine, 100% Locked Meteora Pool, 1% Split Fee)
-export const TOTAL_PLOT_SUPPLY = 1_000_000_000; // Fixed 1 Billion Tokens per Coin
-export const BONDING_CURVE_CAP_SHARES = 800_000_000; // 800M curve graduation cap (200M migrates to DAMM v2 LP)
-export const MINT_FEE_USDT = 0; // Zero creation fee
-export const ADMIN_INITIAL_SHARE_PCT = 0; // 0% Pre-mine / 100% Locked Meteora Pool
-export const ADMIN_INITIAL_SHARES = 0; // Zero pre-mined shares allocated to any wallet
+// Deployed Anchor Smart Contract Rules (NO SPL Token, NO DEX Graduation)
+// Fixed 1,000,000,000 Shares per Empire:
+//   - 2% (20,000,000 shares) allocated to Admin's in-app Privy Solana wallet
+//   - 98% (980,000,000 shares) locked inside the bonding curve pool PDA
+export const TOTAL_PLOT_SUPPLY = 1_000_000_000;
+export const ADMIN_INITIAL_SHARE_PCT = 2;
+export const ADMIN_INITIAL_SHARES = 20_000_000;
+export const BONDING_CURVE_CAP_SHARES = 980_000_000;
+export const MINT_FEE_USDT = 0;
 
-export const TOTAL_TRADE_FEE_PCT = 0.01; // 1.0% Total Trade Fee
-export const ADMIN_FEE_PCT = 0.007; // 0.7% Admin Fee -> ADMIN_PHANTOM_WALLET
-export const CREATOR_REWARD_PCT = 0.003; // 0.3% Creator Reward -> Coin creator_wallet
-export const POOL_NET_PCT = 0.99; // 99.0% Bonding Curve Pool
+// Trade Fee Split (1.0% total):
+//   - Normal:     0.3% Creator + 0.7% Admin
+//   - War Winner: 0.5% War Winner (12H / 43,200s) + 0.5% Admin
+export const TOTAL_TRADE_FEE_PCT = 0.01;
+export const ADMIN_FEE_PCT = 0.007;
+export const CREATOR_REWARD_PCT = 0.003;
+export const WAR_WINNER_CREATOR_FEE_PCT = 0.005;
+export const WAR_WINNER_ADMIN_FEE_PCT = 0.005;
+export const WAR_BOOST_DURATION_SECONDS = 43_200; // 12 hours
+export const POOL_NET_PCT = 0.99;
 export const TX_TAX_PCT = ADMIN_FEE_PCT;
 export const REFERRAL_COMMISSION_PCT = 0.0;
 
-// Automatic Pump.fun Bonding Curve Parameters for 1,000,000,000 Fixed Supply
-// Starts at $0.000004 ($4,000 initial MC) -> reaches ~$69,000 MC ($0.000069) at 800M graduation
+// Linear Bonding Curve Parameters for 980,000,000 Pool Shares
 export const BASE_FLOOR_PRICE_USDT = 0.000004;
-export const GRADUATION_PRICE_USDT = 0.000069;
+export const TARGET_POOL_PRICE_USDT = 0.000069;
 export const CURVE_SLOPE =
-  (GRADUATION_PRICE_USDT - BASE_FLOOR_PRICE_USDT) / BONDING_CURVE_CAP_SHARES; // 8.125e-14
+  (TARGET_POOL_PRICE_USDT - BASE_FLOOR_PRICE_USDT) / BONDING_CURVE_CAP_SHARES;
 export const KING_OF_HILL_MC_USDT = 30_000;
-export const GRADUATION_MC_USDT = 69_000;
 
 export const EMPIRE_COLOR_PALETTE = [
   { name: 'Neon Mint', hex: '#4ade80' },

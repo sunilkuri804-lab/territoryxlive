@@ -5,7 +5,7 @@ export interface WalletState {
   provider: WalletProviderType;
   address: string | null;
   usdtBalance: number; // Live SPL-USDC balance
-  solBalance?: number; // Live native SOL balance
+  solBalance?: number; // Live native SOL balance (Devnet gas)
   chainLabel: string;
   authMethod?: 'email' | 'google';
   displayName?: string;
@@ -43,27 +43,27 @@ export interface Plot {
   iconId?: string;
   ownerWallet: string;
   creatorWallet: string; // Permanently stored Solana address
-  creatorRewardsEarned: number; // Cumulative 0.3% SPL-USDT Creator Rewards earned
-  totalSupply: number; // Fixed 1,000,000,000 tokens
-  adminFreeShares: number; // 0 (0% Pre-mine / 100% Locked Meteora Pool)
-  circulatingCurveShares: number; // tokens bought along bonding curve
-  currentPrice: number; // starts at $0.000004 USDT ($4K MC)
+  creatorRewardsEarned: number; // Cumulative 0.3% (or 0.5% War Winner) Creator Rewards earned
+  totalSupply: number; // Fixed 1,000,000,000 shares (NO SPL token created)
+  adminFreeShares: number; // 20,000,000 (2% allocated to ADMIN_WALLET; hidden from normal users)
+  circulatingCurveShares: number; // shares bought along bonding curve (out of 980M pool)
+  currentPrice: number; // starts at $0.000004 ($4K MC)
   liquidityPoolUsdt: number;
   volume24hUsdt: number;
   priceHistory: PricePoint[];
   capturedCount: number;
   poolConfigured?: boolean;
-  poolSharePct?: number;
-  creatorKeptPct?: number;
+  poolSharePct?: number; // 98% locked in bonding curve pool
+  creatorKeptPct?: number; // 2% Admin shares
   initialPriceUsdt?: number;
   createdAt?: number;
   lastTradedAt?: number;
   lastTradeSide?: 'buy' | 'sell';
-  meteoraPoolAddress?: string;
-  meteoraMintAddress?: string;
-  meteoraConfigAddress?: string;
-  meteoraNetwork?: 'devnet' | 'mainnet-beta';
-  lockedSolReserve?: number;
+  // Live Anchor Smart Contract fields (Ew2JdYNXXiyFfXnhLByF5W1icYrdrCcS8jWXbwahFiDa)
+  poolPda?: string;
+  empireIdU64?: string;
+  warBoostUntil?: number; // unix ms when 12H 0.5% fee boost expires
+  onChainCreated?: boolean;
 }
 
 export type ActivityType = 'BUY' | 'SELL' | 'MINT';
@@ -98,8 +98,8 @@ export interface CreatorRewardEntry {
   coord: string;
   tradeType: 'BUY' | 'SELL';
   tradeUsdtAmount: number;
-  rewardUsdt: number; // 0.3% Creator Reward
-  adminFeeUsdt: number; // 0.7% Admin Fee
+  rewardUsdt: number; // 0.3% normal / 0.5% War Winner
+  adminFeeUsdt: number; // 0.7% normal / 0.5% War Winner
   poolUsdt: number; // 99.0% Pool
   creatorWallet: string;
   traderWallet: string;
@@ -111,7 +111,7 @@ export interface AdminLedgerEntry {
   id: string;
   source: 'TX_TAX';
   timestamp: number;
-  usdtAmount: number; // 0.7% Admin Fee
+  usdtAmount: number; // 0.7% Admin Fee (0.5% during War Winner boost)
   plotCoord: string;
   empireName: string;
   fromWallet: string;
@@ -142,7 +142,7 @@ export interface HolderBalance {
   shares: number;
 }
 
-export interface PhantomPayoutEntry {
+export interface AdminPayoutEntry {
   id: string;
   timestamp: number;
   kind: 'WITHDRAW_USDT';
@@ -152,6 +152,9 @@ export interface PhantomPayoutEntry {
   toAddress: string;
   txSignature: string;
 }
+
+// Backwards-compatible alias
+export type PhantomPayoutEntry = AdminPayoutEntry;
 
 export interface ReferralState {
   myCode: string;

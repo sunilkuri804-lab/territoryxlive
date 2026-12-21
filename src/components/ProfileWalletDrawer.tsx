@@ -17,8 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import {
-  ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
+  getAdminWallet,
   MIN_SOL_FOR_GAS,
   SOLANA_USDC_MINT,
   TOTAL_PLOT_SUPPLY,
@@ -110,19 +110,20 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
     })
     .filter((x): x is { holding: UserHolding; plot: Plot } => x !== null);
 
+  const activeAdmin = getAdminWallet();
   const createdEmpires = plots.filter((p) => {
     if (!p.claimed || !wallet.address) return false;
     const creatorAddr = p.creatorWallet || p.ownerWallet;
     return (
       creatorAddr === wallet.address ||
-      (isAdmin && creatorAddr === ADMIN_PHANTOM_WALLET)
+      (isAdmin && Boolean(activeAdmin) && creatorAddr === activeAdmin)
     );
   });
 
   const myCreatorRewards = creatorRewardLedger.filter(
     (entry) =>
       (wallet.address && entry.creatorWallet === wallet.address) ||
-      (isAdmin && entry.creatorWallet === ADMIN_PHANTOM_WALLET)
+      (isAdmin && Boolean(activeAdmin) && entry.creatorWallet === activeAdmin)
   );
 
   const totalCreatorRewardsEarned = createdEmpires.reduce(

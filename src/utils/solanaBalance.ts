@@ -6,8 +6,7 @@ import {
 
 const FALLBACK_RPCS = [
   SOLANA_RPC_URL,
-  'https://solana-rpc.publicnode.com',
-  'https://rpc.ankr.com/solana',
+  'https://api.devnet.solana.com',
 ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
 
 interface JsonRpcParsedTokenAccount {

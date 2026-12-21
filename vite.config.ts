@@ -32,10 +32,6 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(__dirname, '.'),
         'cross-fetch': path.resolve(__dirname, 'src/shims/cross-fetch.ts'),
-        '@solana/web3-v1': path.resolve(
-          __dirname,
-          'node_modules/@meteora-ag/dynamic-bonding-curve-sdk/node_modules/@solana/web3.js/lib/index.browser.esm.js'
-        ),
       },
     },
     build: {

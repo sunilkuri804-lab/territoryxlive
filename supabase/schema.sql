@@ -1,8 +1,8 @@
 -- TerritoryX Production Persistence & Realtime Sync Schema
 -- Exclusive Supabase Source of Truth:
 --   - public.empires (with 10x10 Field plot_index 0..99)
---   - public.user_holdings (all user share balances; 0% Pre-mine / 100% Locked Meteora Pool)
---   - public.creator_reward_txs (0.3% Creator / 0.7% Admin Fee split ledger; 0.5%/0.5% during War Champion boost)
+--   - public.user_holdings (user share balances; 98% locked pool / 2% Admin shares on Ew2J...FiDa)
+--   - public.creator_reward_txs (0.3% Creator / 0.7% Admin Fee split ledger; 0.5%/0.5% during 12H War Winner boost)
 
 CREATE TABLE IF NOT EXISTS public.empires (
   id TEXT PRIMARY KEY,
@@ -15,9 +15,9 @@ CREATE TABLE IF NOT EXISTS public.empires (
   creator_wallet TEXT NOT NULL,
   creator_rewards_earned NUMERIC(20, 6) NOT NULL DEFAULT 0,
   total_supply BIGINT NOT NULL DEFAULT 1000000000,
-  admin_free_shares BIGINT NOT NULL DEFAULT 0,
-  pool_share_pct NUMERIC(5, 2) NOT NULL DEFAULT 100,
-  creator_kept_pct NUMERIC(5, 2) NOT NULL DEFAULT 0,
+  admin_free_shares BIGINT NOT NULL DEFAULT 20000000,
+  pool_share_pct NUMERIC(5, 2) NOT NULL DEFAULT 98,
+  creator_kept_pct NUMERIC(5, 2) NOT NULL DEFAULT 2,
   circulating_curve_shares NUMERIC(24, 4) NOT NULL DEFAULT 0,
   liquidity_pool_usdt NUMERIC(20, 6) NOT NULL DEFAULT 0,
   volume_24h_usdt NUMERIC(20, 6) NOT NULL DEFAULT 0,

@@ -53,8 +53,8 @@ export interface BuyQuote {
 
 /**
  * 3-Way Bonding Curve Split on Buy:
- * - 0.7% Admin Fee -> ADMIN_PHANTOM_WALLET
- * - 0.3% Creator Reward -> Coin creator_wallet
+ * - Normal:     0.7% Admin Fee -> ADMIN_WALLET, 0.3% Creator Reward -> Creator
+ * - War Winner: 0.5% Admin Fee -> ADMIN_WALLET, 0.5% War Winner Reward (12H)
  * - 99.0% Automatic Bonding Curve Pool
  */
 export function calculateBuyQuote(
@@ -113,8 +113,8 @@ export interface SellQuote {
 
 /**
  * 3-Way Bonding Curve Split on Sell:
- * - 0.7% Admin Fee -> ADMIN_PHANTOM_WALLET
- * - 0.3% Creator Reward -> Coin creator_wallet
+ * - Normal:     0.7% Admin Fee -> ADMIN_WALLET, 0.3% Creator Reward -> Creator
+ * - War Winner: 0.5% Admin Fee -> ADMIN_WALLET, 0.5% War Winner Reward (12H)
  * - 99.0% Net Payout to Seller
  */
 export function calculateSellQuote(

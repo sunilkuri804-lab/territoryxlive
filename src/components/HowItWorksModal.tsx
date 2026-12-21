@@ -1,8 +1,8 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, Rocket } from 'lucide-react';
-import { GRADUATION_MC_USDT } from '../config/constants';
-import { formatCompactUsdt } from '../utils/bondingCurve';
+import { PROGRAM_SHORT } from '../config/constants';
+import { ContractVerifiedBadge } from './ContractVerifiedBadge';
 
 interface HowItWorksModalProps {
   isOpen: boolean;
@@ -54,23 +54,25 @@ export const HowItWorksModal: React.FC<HowItWorksModalProps> = ({
             </button>
           </div>
 
+          <ContractVerifiedBadge compact />
+
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            TerritoryX prevents rugs by ensuring every Empire launches fairly with{' '}
-            <strong className="text-white">1,000,000,000 fixed supply</strong> (0% Pre-mine / 100% Locked Meteora Pool),{' '}
-            <strong className="text-[#4ade80]">$0 launch cost</strong>, and automatic placement on the 10x10 Field.
+            Every Empire launches directly on our deployed Solana Devnet smart contract{' '}
+            <strong className="text-[#4ade80] font-mono">{PROGRAM_SHORT}</strong> with{' '}
+            <strong className="text-white">1,000,000,000 fixed shares</strong> (no SPL token created),{' '}
+            <strong className="text-[#4ade80]">$0 launch cost</strong>, and instant trading via your built-in Privy wallet.
           </p>
 
           <ol className="flex flex-col gap-3 text-xs sm:text-sm text-slate-200 font-mono">
             <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
               <span className="text-[#4ade80] font-bold">step 1:</span> pick an Empire in the Arena or on the 10x10 Field, or click{' '}
-              <span className="text-white font-bold">[+ Create Empire]</span> to launch for $0.
+              <span className="text-white font-bold">[+ Create Empire]</span> to initialize its locked pool PDA.
             </li>
             <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
-              <span className="text-[#4ade80] font-bold">step 2:</span> buy &amp; sell Shares anytime on the bonding curve with SPL-USDC (0.3% Creator Reward on every trade).
+              <span className="text-[#4ade80] font-bold">step 2:</span> buy &amp; sell shares directly on-chain with your built-in Privy wallet (0.3% Creator Reward on every trade).
             </li>
             <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
-              <span className="text-[#facc15] font-bold">step 3:</span> lead the board for the{' '}
-              <span className="text-[#facc15]">KING OF THE EMPIRE</span> spotlight toward {formatCompactUsdt(GRADUATION_MC_USDT)} market cap.
+              <span className="text-[#facc15] font-bold">step 3:</span> challenge rival Empires to a <span className="text-[#facc15]">12H 1v1 War</span> — the winning Empire activates a 0.5% Creator Reward boost for the next 12 hours.
             </li>
           </ol>
 

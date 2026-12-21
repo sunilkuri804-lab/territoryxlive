@@ -7,20 +7,22 @@ import {
 } from '@privy-io/react-auth/solana';
 import {
   ADMIN_EMAIL,
-  ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
+  getAdminWallet,
   isAdminIdentity,
   MIN_SOL_FOR_GAS,
+  setActiveAdminWallet,
   TOTAL_PLOT_SUPPLY,
 } from './config/constants';
 import {
   ActiveTab,
   ActivityEvent,
   AdminLedgerEntry,
+  AdminPayoutEntry,
   CreatorRewardEntry,
-  PhantomPayoutEntry,
   Plot,
+  SupabaseUserHolding,
   UserHolding,
   WalletState,
 } from './types/territory';
@@ -48,15 +50,16 @@ import {
   SwapDirection,
 } from './utils/jupiterSwap';
 import {
-  executeVerifiedBuySplitTx,
-  executeVerifiedSellSettlementTx,
   executeVerifiedWithdrawUsdcTx,
   formatSolanaTxError,
   PrivySignAndSendFn,
 } from './utils/solanaSplitTx';
 import {
   buildPriceHistoryFromTrades,
+  ensureAdmin2PercentHoldingInSupabase,
   ensureSeededEmpiresInSupabase,
+  fetchAdminVaultHoldingsFromSupabase,
+  fetchAdminWalletFromSupabase,
   fetchEmpiresFromSupabase,
   fetchTradeActivitiesFromSupabase,
   fetchUserHoldingsFromSupabase,
@@ -64,6 +67,7 @@ import {
   mapTradeRowToActivityAndReward,
   recordCreatorRewardInSupabase,
   restoreSupabaseSession,
+  saveAdminWalletToSupabase,
   signOutSupabase,
   subscribeToSupabaseLiveSync,
   upsertEmpireInSupabase,
@@ -92,13 +96,16 @@ import { EmpireFieldGrid } from './components/EmpireFieldGrid';
 import { BottomNavDock } from './components/BottomNavDock';
 import { TrophyLeaderboardView } from './components/TrophyLeaderboardView';
 import { WalletPortfolioView } from './components/WalletPortfolioView';
-import {
-  MeteoraVaultModal,
-  type MeteoraModalTab,
-} from './components/MeteoraVaultModal';
 import { WarChallengeModal } from './components/WarChallengeModal';
 import { useGlobalClock } from './context/GlobalClockContext';
-import { connectPhantomWallet, getPhantomProvider } from './lib/meteoraDbc';
+import {
+  buySharesOnChain,
+  createEmpireOnChain,
+  deriveEmpireIdU64,
+  deriveEmpirePoolPda,
+  sellSharesOnChain,
+  setWarWinnerOnChain,
+} from './lib/territoryContract';
 import { EmpireWar } from './types/war';
 import { resolveEmpireFeeProfile } from './utils/warFeeRules';
 import {
@@ -122,7 +129,7 @@ function getTimeLabel(): string {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('map');
-  const adminWallet = ADMIN_PHANTOM_WALLET;
+  const [adminWallet, setAdminWallet] = useState<string>(() => getAdminWallet());
 
   // All Empires, 10x10 Field plots, trades, and share holdings live exclusively in Supabase (zero localStorage)
   const [plots, setPlots] = useState<Plot[]>(() => createInitialGrid(true));
@@ -133,9 +140,10 @@ export default function App() {
   const [creatorRewardLedger, setCreatorRewardLedger] = useState<CreatorRewardEntry[]>([]);
   const [totalTxTaxesUsdt, setTotalTxTaxesUsdt] = useState<number>(0);
   const [withdrawnUsdt, setWithdrawnUsdt] = useState<number>(0);
-  const [phantomPayouts, setPhantomPayouts] = useState<PhantomPayoutEntry[]>([]);
+  const [phantomPayouts, setPhantomPayouts] = useState<AdminPayoutEntry[]>([]);
   const [globalVolumeUsdt, setGlobalVolumeUsdt] = useState<number>(0);
   const [holdings, setHoldings] = useState<Record<string, UserHolding>>({});
+  const [adminHoldings, setAdminHoldings] = useState<SupabaseUserHolding[]>([]);
 
   const [wallet, setWallet] = useState<WalletState>(() => loadPersistentWalletSession());
   const {
@@ -163,39 +171,6 @@ export default function App() {
   const [isProfileDrawerOpen, setIsProfileDrawerOpen] = useState(false);
   const [profileInitialAction, setProfileInitialAction] = useState<'none' | 'deposit'>('none');
   const [isAdminTreasuryModalOpen, setIsAdminTreasuryModalOpen] = useState(false);
-  const [isMeteoraModalOpen, setIsMeteoraModalOpen] = useState(false);
-  const [meteoraModalTab, setMeteoraModalTab] = useState<MeteoraModalTab>('launch');
-  const [meteoraTargetPool, setMeteoraTargetPool] = useState<string>('');
-  const [connectedPhantomAddress, setConnectedPhantomAddress] = useState<string | null>(() => {
-    const p = getPhantomProvider();
-    return p?.publicKey?.toBase58?.() || null;
-  });
-
-  const openMeteoraVault = useCallback(
-    (tab: MeteoraModalTab = 'launch', poolAddress = '') => {
-      setMeteoraModalTab(tab);
-      setMeteoraTargetPool(poolAddress);
-      setIsMeteoraModalOpen(true);
-    },
-    []
-  );
-
-  const handleConnectOrSwitchPhantom = useCallback(async () => {
-    try {
-      const provider = getPhantomProvider();
-      if (provider && (connectedPhantomAddress || provider.publicKey)) {
-        try {
-          await provider.disconnect?.();
-        } catch {
-          // ignore disconnect errors and proceed to connect prompt
-        }
-      }
-      const { address } = await connectPhantomWallet();
-      setConnectedPhantomAddress(address);
-    } catch (err) {
-      console.warn('Phantom connect/switch canceled or failed:', err);
-    }
-  }, [connectedPhantomAddress]);
 
   const [recentTradeFlash, setRecentTradeFlash] = useState<{
     empireKey: string;
@@ -234,6 +209,7 @@ export default function App() {
   }, []);
 
   // Settle any expired active 12H wars driven purely by the single global clock
+  // Calls `set_war_winner()` on-chain on Devnet Anchor contract Ew2J...FiDa for the winning Empire.
   useEffect(() => {
     const hasExpired = wars.some(
       (w) => w.status === 'active' && w.endsAt != null && w.endsAt <= globalNow
@@ -245,9 +221,38 @@ export default function App() {
       saveLocalWars(updated);
       for (const settled of changed) {
         void syncWarToBackend(settled);
+        if (settled.winnerId && wallet.connected && wallet.address) {
+          const winnerId = settled.winnerId;
+          const signerWallet = privySolanaWallets.find((w) => w.address === wallet.address);
+          const privySigner: PrivySignAndSendFn | undefined = signerWallet
+            ? (txBytes) =>
+                privySignAndSendSolanaTx({
+                  transaction: txBytes,
+                  wallet: signerWallet,
+                })
+            : undefined;
+          void setWarWinnerOnChain({
+            empireId: winnerId,
+            walletAddress: wallet.address,
+            embeddedSecretKey: wallet.embeddedSecretKey,
+            privySignAndSend: privySigner,
+          })
+            .then(({ warBoostUntilMs }) => {
+              setPlots((prev) =>
+                prev.map((p) =>
+                  (p.empireId || p.id) === winnerId
+                    ? { ...p, warBoostUntil: warBoostUntilMs }
+                    : p
+                )
+              );
+            })
+            .catch(() => {
+              // On-chain boost activation can be retried by Admin/winner if wallet lacks Devnet SOL
+            });
+        }
       }
     }
-  }, [globalNow, wars]);
+  }, [globalNow, wars, wallet.connected, wallet.address, wallet.embeddedSecretKey, privySolanaWallets, privySignAndSendSolanaTx]);
 
   const pendingInboxCount = useMemo(() => {
     return wars.filter((w) => {
@@ -483,6 +488,39 @@ export default function App() {
     [wallet.connected, wallet.email, wallet.address]
   );
 
+  // Automatically bind the official ADMIN_WALLET to the built-in Privy Solana wallet
+  // generated when sunilkuri804@gmail.com logs in, and persist it to Supabase for all users.
+  useEffect(() => {
+    const isEmailAdmin =
+      wallet.connected &&
+      Boolean(wallet.address) &&
+      (wallet.email ?? '').trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
+    if (!isEmailAdmin || !wallet.address) return;
+
+    const addr = wallet.address.trim();
+    if (addr.length < 32) return;
+
+    setActiveAdminWallet(addr);
+    setAdminWallet((prev) => (prev === addr ? prev : addr));
+    if (isSupabaseConfigured) {
+      void saveAdminWalletToSupabase(addr);
+    }
+  }, [wallet.connected, wallet.email, wallet.address]);
+
+  // Discover the Admin's registered in-app Privy Solana wallet from Supabase for all users
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let active = true;
+    void fetchAdminWalletFromSupabase().then((remoteAdminAddr) => {
+      if (active && remoteAdminAddr && remoteAdminAddr.length >= 32) {
+        setAdminWallet((prev) => (prev === remoteAdminAddr ? prev : remoteAdminAddr));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Purge any legacy localStorage Empires/plots/holdings key so Supabase is the sole source of truth
   useEffect(() => {
     try {
@@ -492,7 +530,8 @@ export default function App() {
     }
   }, []);
 
-  // Load & sync connected user's share holdings exclusively from Supabase (0% Pre-mine)
+  // Load & sync connected user's share holdings from Supabase;
+  // Admin 2% share holdings are fetched STRICTLY only when isAdmin is verified.
   const syncHoldingsFromSupabase = useCallback(async () => {
     if (!isSupabaseConfigured) return;
     if (wallet.connected && wallet.address) {
@@ -503,7 +542,13 @@ export default function App() {
     } else {
       setHoldings({});
     }
-  }, [wallet.connected, wallet.address]);
+    if (isAdmin) {
+      const remoteAdminHoldings = await fetchAdminVaultHoldingsFromSupabase(adminWallet);
+      setAdminHoldings(remoteAdminHoldings);
+    } else {
+      setAdminHoldings([]);
+    }
+  }, [wallet.connected, wallet.address, isAdmin, adminWallet]);
 
   useEffect(() => {
     void syncHoldingsFromSupabase();
@@ -737,7 +782,6 @@ export default function App() {
       isHowItWorksOpen,
       isLoginOpen: isLoginModalOpen,
       isAdminTreasuryOpen: isAdminTreasuryModalOpen,
-      isMeteoraOpen: isMeteoraModalOpen,
       isWarChallengeOpen: isWarChallengeModalOpen,
       isSearchOpen,
     };
@@ -785,7 +829,6 @@ export default function App() {
     isHowItWorksOpen,
     isLoginModalOpen,
     isAdminTreasuryModalOpen,
-    isMeteoraModalOpen,
     isWarChallengeModalOpen,
     isSearchOpen,
   ]);
@@ -823,7 +866,6 @@ export default function App() {
             isHowItWorksOpen?: boolean;
             isLoginOpen?: boolean;
             isAdminTreasuryOpen?: boolean;
-            isMeteoraOpen?: boolean;
             isWarChallengeOpen?: boolean;
             isSearchOpen?: boolean;
           }
@@ -841,7 +883,6 @@ export default function App() {
         setIsHowItWorksOpen(Boolean(nav.isHowItWorksOpen));
         setIsLoginModalOpen(Boolean(nav.isLoginOpen));
         setIsAdminTreasuryModalOpen(Boolean(nav.isAdminTreasuryOpen && isAdmin));
-        setIsMeteoraModalOpen(Boolean(nav.isMeteoraOpen));
         setIsWarChallengeModalOpen(Boolean(nav.isWarChallengeOpen));
         setIsSearchOpen(Boolean(nav.isSearchOpen));
       }
@@ -940,6 +981,27 @@ export default function App() {
     let creatorTokensBought = 0;
     let confirmedSplitTxSignature: string | undefined;
 
+    let confirmedCreatePda: string | undefined;
+    let onChainCreated = false;
+
+    // 1. Initialize on-chain EmpirePool PDA via `create_empire(empire_id)` on Devnet Anchor contract
+    // Signed with built-in Privy Embedded Wallet (NO SPL token, NO Phantom popup).
+    const resolvedAdminWallet = adminWallet || (isAdmin ? creatorAddress : '');
+    try {
+      const createdRes = await createEmpireOnChain({
+        empireId: coinId,
+        walletAddress: creatorAddress,
+        adminWallet: resolvedAdminWallet,
+        embeddedSecretKey: wallet.embeddedSecretKey,
+        privySignAndSend: getPrivySolanaSigner(),
+      });
+      confirmedCreatePda = createdRes.poolPda;
+      onChainCreated = true;
+      confirmedSplitTxSignature = createdRes.txSignature;
+    } catch (err) {
+      return { ok: false, error: formatSolanaTxError(err) };
+    }
+
     if (initialBuy > 0) {
       const quote = calculateBuyQuote(
         initialBuy,
@@ -956,19 +1018,18 @@ export default function App() {
       initialAdminFee = quote.adminTaxUsdt;
       creatorTokensBought = quote.sharesReceived;
 
-      // Strictly sign & confirm on-chain SPL-USDC buy BEFORE creating Empire or modifying Supabase
+      // 2. Call `buy_shares(amount)` on the deployed Anchor contract via built-in Privy wallet
       try {
-        const signedRes = await executeVerifiedBuySplitTx({
+        const buyRes = await buySharesOnChain({
+          empireId: coinId,
+          amount: Math.max(1, Math.floor(quote.sharesReceived)),
+          creatorWallet: creatorAddress,
+          adminWallet: resolvedAdminWallet,
           walletAddress: creatorAddress,
           embeddedSecretKey: wallet.embeddedSecretKey,
           privySignAndSend: getPrivySolanaSigner(),
-          creatorWallet: creatorAddress,
-          adminWallet,
-          totalUsdc: initialBuy,
-          fallbackSol: wallet.solBalance ?? 0,
-          fallbackUsdc: wallet.usdtBalance,
         });
-        confirmedSplitTxSignature = signedRes.txSignature;
+        confirmedSplitTxSignature = buyRes.txSignature;
       } catch (err) {
         return { ok: false, error: formatSolanaTxError(err) };
       }
@@ -981,6 +1042,9 @@ export default function App() {
         ),
       }));
     }
+
+    const derivedPdaInfo = await deriveEmpirePoolPda(coinId);
+    const empireIdU64 = deriveEmpireIdU64(coinId).toString();
 
     const initialHistory = [
       {
@@ -1042,11 +1106,32 @@ export default function App() {
       createdAt: now,
       lastTradedAt: now,
       lastTradeSide: initialBuy > 0 ? 'buy' : undefined,
+      poolPda: confirmedCreatePda || derivedPdaInfo.pda,
+      empireIdU64,
+      onChainCreated,
     };
 
     setPlots((prev) => [newCoin, ...prev]);
 
     const savedEmpireOk = await upsertEmpireInSupabase(newCoin);
+    if (savedEmpireOk) {
+      await ensureAdmin2PercentHoldingInSupabase(coinId, false, resolvedAdminWallet);
+      if (isAdmin && resolvedAdminWallet) {
+        setAdminHoldings((prev) => [
+          {
+            id: `${resolvedAdminWallet}:${coinId}`,
+            empireId: coinId,
+            walletAddress: resolvedAdminWallet,
+            userEmail: ADMIN_EMAIL,
+            shares: ADMIN_ALLOCATED_SHARES,
+            avgEntryPrice: BASE_FLOOR_PRICE_USDT,
+            totalInvestedUsdt: 0,
+            updatedAt: now,
+          },
+          ...prev.filter((h) => h.empireId !== coinId),
+        ]);
+      }
+    }
 
     if (initialBuy > 0 && creatorTokensBought > 0 && confirmedSplitTxSignature) {
       const nextHolding: UserHolding = {
@@ -1231,24 +1316,24 @@ export default function App() {
       return { ok: false, error: 'No bonding curve shares available for this amount.' };
     }
 
+    const resolvedAdminWallet = adminWallet || (isAdmin ? wallet.address : '');
     const resolvedCreatorWallet =
-      plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET;
+      plot.creatorWallet || plot.ownerWallet || resolvedAdminWallet;
 
-    // 1. Execute and strictly confirm the Solana tx on-chain BEFORE modifying state or Supabase
+    // 1. Execute and strictly confirm `buy_shares(amount)` on our Devnet Anchor contract
+    // using the user's built-in Privy Embedded Wallet (0.3%/0.7% normal or 0.5%/0.5% War Winner).
     let signedRes;
     try {
-      signedRes = await executeVerifiedBuySplitTx({
+      const contractRes = await buySharesOnChain({
+        empireId: buyEmpireKey,
+        amount: Math.max(1, Math.floor(quote.sharesReceived)),
+        creatorWallet: resolvedCreatorWallet,
+        adminWallet: resolvedAdminWallet,
         walletAddress: wallet.address,
         embeddedSecretKey: wallet.embeddedSecretKey,
         privySignAndSend: getPrivySolanaSigner(),
-        creatorWallet: resolvedCreatorWallet,
-        adminWallet,
-        totalUsdc: grossUsdt,
-        fallbackSol: wallet.solBalance ?? 0,
-        fallbackUsdc: wallet.usdtBalance,
-        creatorFeePct: feeProfile.creatorFeePct,
-        adminFeePct: feeProfile.adminFeePct,
       });
+      signedRes = { txSignature: contractRes.txSignature };
     } catch (err) {
       return { ok: false, error: formatSolanaTxError(err) };
     }
@@ -1280,7 +1365,7 @@ export default function App() {
 
     const isSelfCreator =
       wallet.address === resolvedCreatorWallet ||
-      (isAdmin && resolvedCreatorWallet === ADMIN_PHANTOM_WALLET);
+      (isAdmin && Boolean(resolvedAdminWallet) && resolvedCreatorWallet === resolvedAdminWallet);
     const netWalletDelta = isSelfCreator
       ? -grossUsdt + quote.creatorRewardUsdt
       : -grossUsdt;
@@ -1480,25 +1565,26 @@ export default function App() {
       sellFeeProfile.adminFeePct
     );
 
-    // 1. Execute and strictly confirm the Solana sell transaction on-chain BEFORE modifying state or Supabase
+    // 1. Execute and strictly confirm `sell_shares(amount)` on our Devnet Anchor contract
+    // using the user's built-in Privy Embedded Wallet.
+    const resolvedAdminWallet = adminWallet || (isAdmin ? wallet.address : '');
+    const resolvedCreatorWallet =
+      plot.creatorWallet || plot.ownerWallet || resolvedAdminWallet;
     let signedRes;
     try {
-      signedRes = await executeVerifiedSellSettlementTx({
+      const contractRes = await sellSharesOnChain({
+        empireId: holdingKey,
+        amount: Math.max(1, Math.floor(sharesToSell)),
+        creatorWallet: resolvedCreatorWallet,
+        adminWallet: resolvedAdminWallet,
         walletAddress: wallet.address,
         embeddedSecretKey: wallet.embeddedSecretKey,
         privySignAndSend: getPrivySolanaSigner(),
-        ticker: plot.ticker,
-        sharesToSell,
-        netPayoutUsdc: quote.netPayoutUsdt,
-        fallbackSol: wallet.solBalance ?? 0,
-        fallbackUsdc: wallet.usdtBalance,
       });
+      signedRes = { txSignature: contractRes.txSignature };
     } catch (err) {
       return { ok: false, error: formatSolanaTxError(err) };
     }
-
-    const resolvedCreatorWallet =
-      plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET;
 
     const now = Date.now();
     const newLiquidity = Number(
@@ -1528,7 +1614,7 @@ export default function App() {
 
     const isSelfCreator =
       wallet.address === resolvedCreatorWallet ||
-      (isAdmin && resolvedCreatorWallet === ADMIN_PHANTOM_WALLET);
+      (isAdmin && Boolean(resolvedAdminWallet) && resolvedCreatorWallet === resolvedAdminWallet);
     const creatorCredit = isSelfCreator ? quote.creatorRewardUsdt : 0;
 
     setWallet((prev) => ({
@@ -1692,6 +1778,7 @@ export default function App() {
     setSelectedPlotId(null);
     setActiveTab('map');
     setHoldings({});
+    setAdminHoldings([]);
     setWallet({
       connected: false,
       provider: null,
@@ -1858,7 +1945,7 @@ export default function App() {
       ...prev,
     ]);
     spawnArcadePopup(
-      `+${formatUsdt(available, 4)} PHANTOM`,
+      `+${formatUsdt(available, 4)} ADMIN`,
       `Sent to ${shortenAddress(adminWallet)}`,
       'buy'
     );
@@ -1972,7 +2059,7 @@ export default function App() {
             setProfileInitialAction(initialAction);
             setIsProfileDrawerOpen(true);
           }}
-          onOpenMeteoraTrade={(poolAddress) => openMeteoraVault('trade', poolAddress || '')}
+          isAdmin={isAdmin}
           wars={wars}
           onChallengeEmpire={(defender) => handleOpenChallengeModal(defender)}
         />
@@ -1993,8 +2080,6 @@ export default function App() {
             onOpenAdminTreasury={() => {
               if (isAdmin) setIsAdminTreasuryModalOpen(true);
             }}
-            connectedPhantomAddress={connectedPhantomAddress}
-            onOpenMeteoraVault={(tab) => openMeteoraVault(tab)}
           />
 
           <main className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-3.5 pb-6 flex flex-col gap-5">
@@ -2076,17 +2161,18 @@ export default function App() {
             {activeTab === 'admin' && isAdmin && (
               <AdminVault
                 plots={plots}
+                adminHoldings={adminHoldings}
                 adminWallet={adminWallet}
                 totalTxTaxesUsdt={totalTxTaxesUsdt}
                 withdrawnUsdt={withdrawnUsdt}
                 ledger={adminLedger}
-                phantomPayouts={phantomPayouts}
-                onWithdrawAllToPhantom={handleWithdrawAllToPhantom}
+                payoutHistory={phantomPayouts}
+                onWithdrawAllToAdmin={handleWithdrawAllToPhantom}
                 onResetArena={handleResetArena}
-                connectedWalletAddress={wallet.address}
-                connectedPhantomAddress={connectedPhantomAddress}
-                onOpenMeteoraConfig={() => openMeteoraVault('config')}
-                onConnectPhantom={handleConnectOrSwitchPhantom}
+                onOpenEmpire={(plot) => {
+                  setActiveTab('map');
+                  handleSelectPlot(plot, 'buy');
+                }}
               />
             )}
           </main>
@@ -2150,7 +2236,6 @@ export default function App() {
           setProfileInitialAction('deposit');
           setIsProfileDrawerOpen(true);
         }}
-        onOpenMeteoraLaunch={() => openMeteoraVault('launch')}
       />
 
       <WalletModal
@@ -2204,32 +2289,18 @@ export default function App() {
           isOpen={isAdminTreasuryModalOpen}
           isAdmin={isAdmin}
           onClose={() => navigateBackOneStep(() => setIsAdminTreasuryModalOpen(false))}
+          plots={plots}
+          adminHoldings={adminHoldings}
           adminWallet={adminWallet}
           totalTxTaxesUsdt={totalTxTaxesUsdt}
           withdrawnUsdt={withdrawnUsdt}
-          onWithdrawAllToPhantom={handleWithdrawAllToPhantom}
+          onWithdrawAllToAdmin={handleWithdrawAllToPhantom}
           onOpenFullAdminVault={() => {
             setIsAdminTreasuryModalOpen(false);
             handleSelectTab('admin');
           }}
-          connectedPhantomAddress={connectedPhantomAddress}
-          onOpenMeteoraConfig={() => {
-            setIsAdminTreasuryModalOpen(false);
-            openMeteoraVault('config');
-          }}
-          onConnectPhantom={handleConnectOrSwitchPhantom}
         />
       )}
-
-      <MeteoraVaultModal
-        isOpen={isMeteoraModalOpen}
-        isAdmin={isAdmin}
-        initialTab={meteoraModalTab}
-        initialPoolAddress={meteoraTargetPool}
-        privyWalletAddress={wallet.address}
-        onClose={() => navigateBackOneStep(() => setIsMeteoraModalOpen(false))}
-        onPhantomConnected={(addr) => setConnectedPhantomAddress(addr)}
-      />
 
       <WarChallengeModal
         isOpen={isWarChallengeModalOpen}

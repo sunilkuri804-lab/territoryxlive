@@ -26,12 +26,12 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
-  ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
   CREATOR_REWARD_PCT,
-  GRADUATION_MC_USDT,
   MIN_SOL_FOR_GAS,
+  PROGRAM_ID,
+  PROGRAM_SHORT,
   SOLANA_USDC_MINT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
@@ -61,14 +61,14 @@ import {
 } from '../utils/bondingCurve';
 import { fetchAllHoldingsForEmpireFromSupabase } from '../utils/supabaseClient';
 import { EmpireAvatar } from './EmpireAvatar';
-import { MeteoraVaultBadge } from './MeteoraVaultBadge';
+import { ContractVerifiedBadge } from './ContractVerifiedBadge';
 import { SvgPriceChart } from './SvgPriceChart';
 import {
-  METEORA_MIGRATION_TARGET,
-  type MeteoraPoolProgress,
-  createMeteoraConnection,
-  getPoolProgress,
-} from '../lib/meteoraDbc';
+  deriveEmpirePoolPda,
+  fetchEmpirePoolState,
+  getDevnetSolscanUrl,
+  type OnChainEmpirePoolState,
+} from '../lib/territoryContract';
 
 interface TradePanelProps {
   plot: Plot | null;
@@ -90,7 +90,7 @@ interface TradePanelProps {
   ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onOpenWalletModal: () => void;
   onOpenProfileDrawer: (initialAction?: 'none' | 'deposit') => void;
-  onOpenMeteoraTrade?: (poolAddress?: string) => void;
+  isAdmin?: boolean;
   wars?: EmpireWar[];
   onChallengeEmpire?: (defenderPlot: Plot) => void;
 }
@@ -156,7 +156,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   onSell,
   onOpenWalletModal,
   onOpenProfileDrawer,
-  onOpenMeteoraTrade,
+  isAdmin = false,
   wars = [],
   onChallengeEmpire,
 }) => {
@@ -178,28 +178,35 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   const [copiedAddr, setCopiedAddr] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
   const [showQuickBuySheet, setShowQuickBuySheet] = useState(false);
-  const [liveMeteoraProgress, setLiveMeteoraProgress] =
-    useState<MeteoraPoolProgress | null>(null);
+  const [derivedPoolPda, setDerivedPoolPda] = useState<string | null>(plot?.poolPda || null);
+  const [onChainPoolState, setOnChainPoolState] =
+    useState<OnChainEmpirePoolState | null>(null);
   const carouselActiveRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (!plot?.meteoraPoolAddress) {
-      setLiveMeteoraProgress(null);
+    const eid = plot?.empireId || plot?.id;
+    if (!eid) {
+      setDerivedPoolPda(null);
+      setOnChainPoolState(null);
       return;
     }
     let cancelled = false;
-    const conn = createMeteoraConnection(plot.meteoraNetwork || 'mainnet-beta');
-    void getPoolProgress(conn, plot.meteoraPoolAddress)
-      .then((res) => {
-        if (!cancelled) setLiveMeteoraProgress(res);
+    void deriveEmpirePoolPda(eid)
+      .then((info) => {
+        if (!cancelled) setDerivedPoolPda(info.pda);
+      })
+      .catch(() => {});
+    void fetchEmpirePoolState(eid)
+      .then((state) => {
+        if (!cancelled) setOnChainPoolState(state);
       })
       .catch(() => {
-        if (!cancelled) setLiveMeteoraProgress(null);
+        if (!cancelled) setOnChainPoolState(null);
       });
     return () => {
       cancelled = true;
     };
-  }, [plot?.meteoraPoolAddress, plot?.meteoraNetwork, plot?.lastTradedAt]);
+  }, [plot?.empireId, plot?.id, plot?.lastTradedAt]);
 
   useEffect(() => {
     setTradeTab(initialTab);
@@ -401,9 +408,10 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
     if (supabaseHoldings.length > 0) {
       for (const h of supabaseHoldings) {
-        if (h.walletAddress && h.shares > 0.001) {
-          balanceByWallet.set(h.walletAddress, h.shares);
-        }
+        if (!h.walletAddress || h.shares <= 0.001) continue;
+        // Strict Admin Security: never expose 2% Admin Share holdings to normal users
+        if (!isAdmin && h.walletAddress === adminWallet) continue;
+        balanceByWallet.set(h.walletAddress, h.shares);
       }
     } else {
       const coinTrades = activities
@@ -418,6 +426,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
       for (const tr of coinTrades) {
         if (!tr.actorWallet || !tr.sharesAmount) continue;
+        if (!isAdmin && tr.actorWallet === adminWallet) continue;
         const prev = balanceByWallet.get(tr.actorWallet) ?? 0;
         const next =
           tr.type === 'BUY'
@@ -425,6 +434,10 @@ export const TradePanel: React.FC<TradePanelProps> = ({
             : Math.max(0, prev - tr.sharesAmount);
         balanceByWallet.set(tr.actorWallet, next);
       }
+    }
+
+    if (isAdmin && (plot.adminFreeShares ?? 0) > 0 && adminWallet && !balanceByWallet.has(adminWallet)) {
+      balanceByWallet.set(adminWallet, plot.adminFreeShares);
     }
 
     if (wallet.address) {
@@ -436,12 +449,15 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     }
 
     const holders: TopHolderRow[] = Array.from(balanceByWallet.entries())
-      .filter(([, sh]) => sh > 0.001)
+      .filter(([addr, sh]) => sh > 0.001 && (isAdmin || addr !== adminWallet))
       .map(([addr, sh]) => {
         const isYou = Boolean(wallet.address && addr === wallet.address);
+        const isAdminAlloc = isAdmin && addr === adminWallet;
         const isCreator = Boolean(creatorWallet && addr === creatorWallet);
         let label: string | undefined;
-        if (isYou) label = 'You';
+        if (isYou && isAdminAlloc) label = 'You · Admin 2%';
+        else if (isYou) label = 'You';
+        else if (isAdminAlloc) label = 'Admin · 2%';
         else if (isCreator) label = 'Creator';
 
         return {
@@ -462,12 +478,12 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       remainingCurveShares,
       holders,
     };
-  }, [plot, activities, supabaseHoldings, wallet.address, userShares, adminWallet]);
+  }, [plot, activities, supabaseHoldings, wallet.address, userShares, adminWallet, isAdmin]);
 
   if (!plot || !plot.claimed) return null;
 
   const resolvedCreatorWallet =
-    plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET;
+    plot.creatorWallet || plot.ownerWallet || adminWallet || '';
   const marketCap = plot.currentPrice * (plot.totalSupply || TOTAL_PLOT_SUPPLY);
   const baseFloor =
     plot.initialPriceUsdt && plot.initialPriceUsdt > 0
@@ -798,6 +814,20 @@ export const TradePanel: React.FC<TradePanelProps> = ({
           </div>
         </section>
 
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ContractVerifiedBadge compact />
+          {derivedPoolPda && (
+            <a
+              href={getDevnetSolscanUrl('account', derivedPoolPda)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-[10px] text-slate-400 hover:text-sky-300 truncate"
+            >
+              PDA: {shortenAddress(derivedPoolPda)}
+            </a>
+          )}
+        </div>
+
         {/* War Champion Banner + Challenge to 12H War Action */}
         <section className="flex flex-wrap items-center justify-between gap-2">
           {activeFeeProfile.isChampion ? (
@@ -1037,9 +1067,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       </div>
                     </div>
                     <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
-                      <div className="text-[10px] text-slate-500">Supply Model</div>
+                      <div className="text-[10px] text-slate-500">Pool Share Lock</div>
                       <div className="mt-1 font-bold text-[#4ade80]">
-                        0% Pre-mine / 100% Locked
+                        98% Locked Pool
                       </div>
                     </div>
                     <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
@@ -1049,6 +1079,30 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   </div>
                   <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3 flex flex-col gap-1.5">
                     <div className="flex justify-between">
+                      <span className="text-slate-400">Smart Contract</span>
+                      <a
+                        href={getDevnetSolscanUrl('account', PROGRAM_ID)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#4ade80] hover:underline"
+                      >
+                        {PROGRAM_SHORT} (Devnet)
+                      </a>
+                    </div>
+                    {derivedPoolPda && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-400">Pool PDA</span>
+                        <a
+                          href={getDevnetSolscanUrl('account', derivedPoolPda)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-sky-300 hover:underline truncate"
+                        >
+                          {shortenAddress(derivedPoolPda)}
+                        </a>
+                      </div>
+                    )}
+                    <div className="flex justify-between">
                       <span className="text-slate-400">Founder Wallet</span>
                       <span className="text-sky-300">{shortenAddress(resolvedCreatorWallet)}</span>
                     </div>
@@ -1056,13 +1110,13 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       <span className="text-slate-400">Creator Reward</span>
                       <span className="text-[#facc15]">
                         {activeFeeProfile.isChampion
-                          ? '👑 0.5% War Champion Reward'
+                          ? '👑 0.5% War Winner Reward (12H)'
                           : '0.3% Creator Reward'}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-400">Graduation Target</span>
-                      <span className="text-white">{formatCompactUsdt(GRADUATION_MC_USDT)} MC</span>
+                      <span className="text-slate-400">Asset Type</span>
+                      <span className="text-white">Internal Shares (No SPL Token)</span>
                     </div>
                   </div>
                 </div>
@@ -1401,63 +1455,41 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               )}
             </section>
 
-            {/* Bonding Curve Progress Card */}
+            {/* Locked Bonding Curve Pool Card (No DEX Graduation / No SPL Token) */}
             <div className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-2.5">
               <div className="flex items-center justify-between font-mono text-xs">
                 <span className="font-bold text-white">
-                  bonding curve progress:{' '}
-                  {liveMeteoraProgress
-                    ? liveMeteoraProgress.progressPct.toFixed(1)
-                    : poolStats.curveFilledPct.toFixed(1)}
-                  %
+                  locked curve pool filled: {poolStats.curveFilledPct.toFixed(2)}%
+                </span>
+                <span className="text-[10px] text-[#4ade80]">
+                  {onChainPoolState?.existsOnChain ? 'On-Chain PDA Active' : 'Devnet PDA Derived'}
                 </span>
               </div>
               <div className="h-3 w-full rounded-full bg-[#111216] border border-white/[0.08] overflow-hidden">
                 <div
                   className="h-full bg-[#4ade80] transition-all duration-300"
                   style={{
-                    width: `${Math.max(
-                      3,
-                      liveMeteoraProgress
-                        ? liveMeteoraProgress.progressPct
-                        : poolStats.curveFilledPct
-                    )}%`,
+                    width: `${Math.max(3, poolStats.curveFilledPct)}%`,
                   }}
                 />
               </div>
               <p className="text-[11px] font-mono text-slate-400 leading-relaxed">
-                {liveMeteoraProgress ? (
-                  <>
-                    On-chain locked:{' '}
-                    <span className="text-[#4ade80] font-bold">
-                      {liveMeteoraProgress.lockedSolReserve.toFixed(4)} /{' '}
-                      {liveMeteoraProgress.migrationTargetSol} SOL
-                    </span>
-                    . Migrates to locked Meteora DAMM v2 pool.
-                  </>
-                ) : (
-                  <>
-                    Graduates at {METEORA_MIGRATION_TARGET} SOL /{' '}
-                    {formatCompactUsdt(GRADUATION_MC_USDT)} MC. Remaining:{' '}
-                    <span className="text-white">
-                      {formatShares(poolStats.remainingCurveShares)} ${plot.ticker}
-                    </span>
-                  </>
-                )}
+                980,000,000 shares locked inside the smart contract bonding curve pool. Remaining:{' '}
+                <span className="text-white">
+                  {formatShares(poolStats.remainingCurveShares)} ${plot.ticker}
+                </span>
               </p>
-              <MeteoraVaultBadge
-                network={plot.meteoraNetwork || 'mainnet-beta'}
-                compact
-              />
-              {onOpenMeteoraTrade && (
-                <button
-                  type="button"
-                  onClick={() => onOpenMeteoraTrade(plot.meteoraPoolAddress)}
-                  className="w-full min-h-[38px] rounded-xl bg-[#151821] hover:bg-[#1e2330] border border-[#4ade80]/35 font-mono text-[11px] font-bold text-[#4ade80] transition-colors"
+              {derivedPoolPda && (
+                <a
+                  href={getDevnetSolscanUrl('account', derivedPoolPda)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-mono text-[10px] text-sky-300 hover:underline truncate"
                 >
-                  Open Meteora Vault (SOL Swap &amp; Live Progress)
-                </button>
+                  Pool PDA: {derivedPoolPda}
+                </a>
               )}
+              <ContractVerifiedBadge compact />
             </div>
 
             {/* Empire Creator & 0.3% Creator Reward Card */}

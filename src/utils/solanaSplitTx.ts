@@ -2,8 +2,8 @@ import { Buffer } from 'buffer';
 import type { Blockhash, PublicKey, Transaction } from '@solana/web3.js';
 import {
   ADMIN_FEE_PCT,
-  ADMIN_PHANTOM_WALLET,
   CREATOR_REWARD_PCT,
+  getAdminWallet,
   LIQUIDITY_POOL_VAULT_WALLET,
   MIN_SOL_FOR_GAS,
   SOLANA_RPC_URL,
@@ -28,8 +28,7 @@ const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 
 export const SOLANA_MAINNET_RPCS = [
   SOLANA_RPC_URL,
-  'https://solana-rpc.publicnode.com',
-  'https://rpc.ankr.com/solana',
+  'https://api.devnet.solana.com',
 ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
 
 export type PrivySignAndSendFn = (txBytes: Uint8Array) => Promise<{ signature: Uint8Array }>;
@@ -312,16 +311,16 @@ export function computeAtomicSplitPreview(params: {
     adminFeeUsdt,
     creatorRewardUsdt,
     poolUsdt,
-    adminWallet: params.adminWallet || ADMIN_PHANTOM_WALLET,
-    creatorWallet: params.creatorWallet || ADMIN_PHANTOM_WALLET,
-    poolVaultWallet: LIQUIDITY_POOL_VAULT_WALLET || ADMIN_PHANTOM_WALLET,
+    adminWallet: params.adminWallet || getAdminWallet(),
+    creatorWallet: params.creatorWallet || getAdminWallet(),
+    poolVaultWallet: LIQUIDITY_POOL_VAULT_WALLET || getAdminWallet(),
     onChainSubmitted: false,
   };
 }
 
 /**
  * Executes and confirms an atomic Solana Mainnet SPL-USDC Buy split transfer:
- *   1) 0.7% USDC -> ADMIN_PHANTOM_WALLET
+ *   1) 0.7% USDC -> Admin's in-app Privy Solana wallet
  *   2) 0.3% USDC -> Coin's creator_wallet
  *   3) 99.0% USDC -> Bonding Curve Pool Vault
  * Strictly confirms signature via `connection.confirmTransaction` before returning.
@@ -357,9 +356,10 @@ export async function executeVerifiedBuySplitTx(params: {
   const creatorRewardUsdt = Number((totalUsdc * effectiveCreatorPct).toFixed(6));
   const poolUsdt = Number(Math.max(0, totalUsdc - adminFeeUsdt - creatorRewardUsdt).toFixed(6));
 
-  const resolvedAdmin = params.adminWallet || ADMIN_PHANTOM_WALLET;
-  const resolvedCreator = params.creatorWallet || ADMIN_PHANTOM_WALLET;
-  const resolvedPoolVault = LIQUIDITY_POOL_VAULT_WALLET || ADMIN_PHANTOM_WALLET;
+  const dynamicAdminWallet = params.adminWallet || getAdminWallet() || params.walletAddress;
+  const resolvedAdmin = dynamicAdminWallet;
+  const resolvedCreator = params.creatorWallet || dynamicAdminWallet;
+  const resolvedPoolVault = LIQUIDITY_POOL_VAULT_WALLET || dynamicAdminWallet;
 
   ensureBufferPolyfill();
   const [{ PublicKey: PublicKeyClass, Transaction: TransactionClass }, splToken] = await Promise.all([
@@ -379,9 +379,9 @@ export async function executeVerifiedBuySplitTx(params: {
   };
 
   const usdcMint = new PublicKeyClass(SOLANA_USDC_MINT);
-  const adminPubkey = safePublicKey(resolvedAdmin, ADMIN_PHANTOM_WALLET);
-  const creatorPubkey = safePublicKey(resolvedCreator, ADMIN_PHANTOM_WALLET);
-  const poolPubkey = safePublicKey(resolvedPoolVault, ADMIN_PHANTOM_WALLET);
+  const adminPubkey = safePublicKey(resolvedAdmin, params.walletAddress);
+  const creatorPubkey = safePublicKey(resolvedCreator, params.walletAddress);
+  const poolPubkey = safePublicKey(resolvedPoolVault, params.walletAddress);
 
   const scale = 10 ** SOLANA_USDC_DECIMALS;
   const totalUnits = BigInt(Math.max(0, Math.round(totalUsdc * scale)));

@@ -2,10 +2,11 @@ import { createClient, RealtimeChannel, SupabaseClient } from '@supabase/supabas
 import {
   ADMIN_EMAIL,
   ADMIN_INITIAL_SHARES,
-  ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
+  getAdminWallet,
   PRIVY_APP_ID,
+  setActiveAdminWallet,
   SUPABASE_ANON_KEY,
   SUPABASE_URL,
   TOTAL_PLOT_SUPPLY,
@@ -221,9 +222,9 @@ export function mapSupabaseRowToPlot(row: Record<string, unknown>): Plot {
   const updatedTs = row.updated_at
     ? new Date(String(row.updated_at)).getTime()
     : createdTs;
-  const adminFreeShares = 0;
-  const poolSharePct = 100;
-  const creatorKeptPct = 0;
+  const adminFreeShares = Number(row.admin_free_shares ?? ADMIN_INITIAL_SHARES);
+  const poolSharePct = Number(row.pool_share_pct ?? 98);
+  const creatorKeptPct = Number(row.creator_kept_pct ?? 2);
 
   return {
     id,
@@ -238,8 +239,8 @@ export function mapSupabaseRowToPlot(row: Record<string, unknown>): Plot {
     ticker,
     color: String(row.color || '#4ade80'),
     logoUrl: row.logo_url ? String(row.logo_url) : undefined,
-    ownerWallet: String(row.creator_wallet || ADMIN_PHANTOM_WALLET),
-    creatorWallet: String(row.creator_wallet || ADMIN_PHANTOM_WALLET),
+    ownerWallet: String(row.creator_wallet || getAdminWallet() || ''),
+    creatorWallet: String(row.creator_wallet || getAdminWallet() || ''),
     creatorRewardsEarned: Number(row.creator_rewards_earned || 0),
     totalSupply: Number(row.total_supply || TOTAL_PLOT_SUPPLY),
     adminFreeShares,
@@ -355,12 +356,12 @@ function serializePlotForSupabase(plot: Plot, includePlotIndex = true) {
     ticker: plot.ticker,
     color: plot.color,
     logo_url: plot.logoUrl ?? null,
-    creator_wallet: plot.creatorWallet || plot.ownerWallet || ADMIN_PHANTOM_WALLET,
+    creator_wallet: plot.creatorWallet || plot.ownerWallet || getAdminWallet() || '',
     creator_rewards_earned: plot.creatorRewardsEarned ?? 0,
     total_supply: plot.totalSupply || TOTAL_PLOT_SUPPLY,
     admin_free_shares: plot.adminFreeShares ?? ADMIN_INITIAL_SHARES,
-    pool_share_pct: plot.poolSharePct ?? 80,
-    creator_kept_pct: plot.creatorKeptPct ?? 20,
+    pool_share_pct: plot.poolSharePct ?? 98,
+    creator_kept_pct: plot.creatorKeptPct ?? 2,
     circulating_curve_shares: plot.circulatingCurveShares ?? 0,
     liquidity_pool_usdt: plot.liquidityPoolUsdt ?? 0,
     volume_24h_usdt: plot.volume24hUsdt ?? 0,
@@ -438,20 +439,93 @@ export async function fetchEmpiresFromSupabase(): Promise<Plot[] | null> {
 }
 
 /**
- * Legacy helper retained as a no-op: TerritoryX enforces 0% Pre-mine / 100% Locked Meteora Pool.
- * Only trading fees (0.7% standard, 0.5% during War Champion boost) route to ADMIN_FEE_WALLET.
+ * Reads the official ADMIN_WALLET (built-in Privy Solana wallet of sunilkuri804@gmail.com)
+ * from Supabase so all users route 2% Mint Shares and 0.7% platform fees to it.
  */
-export async function ensureAdmin20PercentHoldingInSupabase(
-  _empireId: string,
-  _ignoreDuplicates = true
+export async function fetchAdminWalletFromSupabase(): Promise<string> {
+  const cached = getAdminWallet();
+  const client = getSupabaseClient();
+  if (!client) return cached;
+  try {
+    const { data, error } = await client
+      .from('user_holdings')
+      .select('wallet_address, updated_at')
+      .eq('user_email', ADMIN_EMAIL)
+      .order('updated_at', { ascending: false })
+      .limit(1);
+
+    if (!error && Array.isArray(data) && data.length > 0) {
+      const addr = String(data[0].wallet_address || '').trim();
+      if (addr.length >= 32) {
+        setActiveAdminWallet(addr);
+        return addr;
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+  return cached;
+}
+
+/**
+ * Registers the Admin's built-in Privy Solana wallet in Supabase whenever
+ * sunilkuri804@gmail.com logs in, ensuring every user routes fees and 2% shares to it.
+ */
+export async function saveAdminWalletToSupabase(adminAddress: string): Promise<void> {
+  const normalized = (adminAddress || '').trim();
+  if (normalized.length < 32) return;
+  setActiveAdminWallet(normalized);
+  const client = getSupabaseClient();
+  if (!client) return;
+  try {
+    await client
+      .from('user_holdings')
+      .update({
+        wallet_address: normalized,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('user_email', ADMIN_EMAIL)
+      .neq('wallet_address', normalized);
+  } catch {
+    // non-fatal
+  }
+}
+
+/**
+ * Allocates the deployed smart contract's 2% (20,000,000 shares) Admin share holding
+ * directly to the Admin's built-in in-app Privy Solana wallet. Hidden from normal users.
+ */
+export async function ensureAdmin2PercentHoldingInSupabase(
+  empireId: string,
+  ignoreDuplicates = true,
+  targetAdminWallet?: string
 ): Promise<void> {
-  return;
+  const client = getSupabaseClient();
+  const resolvedAdmin = (targetAdminWallet || getAdminWallet() || '').trim();
+  if (!client || !empireId || resolvedAdmin.length < 32) return;
+  try {
+    await client.from('user_holdings').upsert(
+      {
+        id: `${resolvedAdmin}:${empireId}`,
+        empire_id: empireId,
+        wallet_address: resolvedAdmin,
+        user_email: ADMIN_EMAIL,
+        shares: ADMIN_ALLOCATED_SHARES,
+        avg_entry_price: BASE_FLOOR_PRICE_USDT,
+        total_invested_usdt: 0,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id', ignoreDuplicates }
+    );
+  } catch {
+    // non-fatal
+  }
 }
 
 /**
  * Fetches live Empires from Supabase `empires` table.
  * If the table has fewer than 15 rows, automatically seeds any missing entries from
- * the 15 initial tradeable Empires (1B supply, 0% Pre-mine / 100% Locked Meteora Pool).
+ * the 15 initial tradeable Empires (1B shares: 98% locked pool / 2% Admin).
  */
 export async function ensureSeededEmpiresInSupabase(): Promise<Plot[] | null> {
   const client = getSupabaseClient();
@@ -466,7 +540,7 @@ export async function ensureSeededEmpiresInSupabase(): Promise<Plot[] | null> {
         try {
           const existingIds = new Set(existing.map((e) => e.id));
           const existingCoords = new Set(existing.map((e) => e.coord));
-          const seededList = createSeededEmpires(ADMIN_PHANTOM_WALLET);
+          const seededList = createSeededEmpires(getAdminWallet());
           const missingSeeded = seededList.filter(
             (p) => !existingIds.has(p.id) && !existingCoords.has(p.coord)
           );
@@ -492,7 +566,7 @@ export async function ensureSeededEmpiresInSupabase(): Promise<Plot[] | null> {
             }
           }
 
-          // 0% Pre-mine / 100% Locked Meteora Pool: no admin token pre-allocations created.
+          // Deployed Anchor contract allocates 2% (20M shares) to Admin's in-app Privy wallet and locks 98% (980M) in pool PDA.
         } catch (err) {
           console.warn('Supabase initial seed failed:', err);
         } finally {
@@ -557,15 +631,22 @@ export async function fetchUserHoldingsFromSupabase(
   }
 }
 
-export async function fetchAdminVaultHoldingsFromSupabase(): Promise<SupabaseUserHolding[]> {
+export async function fetchAdminVaultHoldingsFromSupabase(
+  targetAdminWallet?: string
+): Promise<SupabaseUserHolding[]> {
   const client = getSupabaseClient();
   if (!client) return [];
+  const resolvedAdmin = (targetAdminWallet || getAdminWallet() || '').trim();
   try {
-    const { data, error } = await client
+    const query = client
       .from('user_holdings')
       .select('id, empire_id, wallet_address, user_email, shares, avg_entry_price, total_invested_usdt, updated_at')
-      .or(`wallet_address.eq.${ADMIN_PHANTOM_WALLET},user_email.eq.${ADMIN_EMAIL}`)
       .order('updated_at', { ascending: false });
+
+    const { data, error } =
+      resolvedAdmin.length >= 32
+        ? await query.or(`wallet_address.eq.${resolvedAdmin},user_email.eq.${ADMIN_EMAIL}`)
+        : await query.eq('user_email', ADMIN_EMAIL);
 
     if (error || !Array.isArray(data)) {
       if (error) console.warn('Supabase admin holdings fetch warning:', error.message);

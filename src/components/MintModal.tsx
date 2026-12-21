@@ -26,7 +26,7 @@ import {
   formatUsdt,
 } from '../utils/bondingCurve';
 import { EmpireAvatar } from './EmpireAvatar';
-import { MeteoraVaultBadge } from './MeteoraVaultBadge';
+import { ContractVerifiedBadge } from './ContractVerifiedBadge';
 
 interface MintModalProps {
   isOpen: boolean;
@@ -44,7 +44,6 @@ interface MintModalProps {
   }) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onOpenWalletModal: () => void;
   onOpenDepositModal: () => void;
-  onOpenMeteoraLaunch?: () => void;
 }
 
 function resizeImageFileToDataUrl(file: File, maxSize = 192): Promise<string> {
@@ -84,7 +83,6 @@ export const MintModal: React.FC<MintModalProps> = ({
   onCreateCoin,
   onOpenWalletModal,
   onOpenDepositModal,
-  onOpenMeteoraLaunch,
 }) => {
   const [name, setName] = useState('');
   const [ticker, setTicker] = useState('');
@@ -250,20 +248,10 @@ export const MintModal: React.FC<MintModalProps> = ({
           </div>
 
           <div className="mb-3.5 flex flex-col gap-2">
-            <MeteoraVaultBadge compact />
-            {onOpenMeteoraLaunch && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenMeteoraLaunch();
-                }}
-                className="w-full min-h-[38px] rounded-xl bg-[#4ade80]/10 hover:bg-[#4ade80]/20 border border-[#4ade80]/35 font-mono text-[11px] font-bold text-[#4ade80] flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <Rocket className="w-3.5 h-3.5" />
-                <span>Launch On-Chain on Meteora Smart Contract (SOL)</span>
-              </button>
-            )}
+            <ContractVerifiedBadge compact />
+            <p className="font-mono text-[10px] text-slate-400">
+              Creates your on-chain Empire Pool PDA directly with your built-in Privy Wallet (no SPL token or external wallet popup).
+            </p>
           </div>
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
@@ -536,8 +524,8 @@ export const MintModal: React.FC<MintModalProps> = ({
                 <span className="text-white font-bold">1,000,000,000 ${previewTicker}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Supply Model</span>
-                <span className="text-[#4ade80] font-bold">0% Pre-mine / 100% Locked Meteora Pool</span>
+                <span className="text-slate-400">Pool Model</span>
+                <span className="text-[#4ade80] font-bold">980M Locked Pool Shares (No SPL Token)</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Launch Cost</span>

@@ -1,13 +1,13 @@
 import {
-  ADMIN_PHANTOM_WALLET,
   BASE_FLOOR_PRICE_USDT,
+  getAdminWallet,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import { ActivityEvent, AdminLedgerEntry, Plot } from '../types/territory';
 
-export const ADMIN_ALLOCATED_PCT = 0; // 0% Pre-mine
-export const ADMIN_ALLOCATED_SHARES = 0; // 0 pre-mined shares
-export const SEED_CURVE_SHARE_PCT = 100; // 100% Locked Meteora Pool
+export const ADMIN_ALLOCATED_PCT = 2; // 2% Admin Share allocation on deployed Anchor contract
+export const ADMIN_ALLOCATED_SHARES = 20_000_000; // 20M shares allocated to Admin's in-app Privy wallet
+export const SEED_CURVE_SHARE_PCT = 98; // 98% (980M shares) locked in bonding curve pool
 
 interface SeedEmpireTemplate {
   id: string;
@@ -61,7 +61,7 @@ export function coordFromPlotIndex(plotIndex: number): {
   };
 }
 
-export function createSeededEmpires(adminWallet = ADMIN_PHANTOM_WALLET): Plot[] {
+export function createSeededEmpires(adminWallet = getAdminWallet()): Plot[] {
   const baseTs = Date.now();
   return INITIAL_15_EMPIRES.map((tpl, index) => {
     const parsed = parseFieldCoord(tpl.coord) ?? {

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Crown, Flame, Plus, Search, Swords, X } from 'lucide-react';
 import {
   BONDING_CURVE_CAP_SHARES,
-  GRADUATION_MC_USDT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import { useGlobalClock } from '../context/GlobalClockContext';
@@ -13,6 +12,7 @@ import {
   buildActiveChampionsMap,
   buildActiveWarEmpireSet,
 } from '../utils/warFeeRules';
+import { ContractVerifiedBadge } from './ContractVerifiedBadge';
 import { EmpireAvatar } from './EmpireAvatar';
 import { LiveTicker } from './LiveTicker';
 import { WarChallengeHub } from './WarChallengeHub';
@@ -554,18 +554,21 @@ export const WarMap: React.FC<WarMapProps> = ({
                   </div>
                 </div>
 
-                {/* Compact Challenge Action Row on Every Empire Card */}
-                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.05]">
-                  <span className="font-mono text-[10px] text-slate-500">
-                    {isChampion ? '👑 War Champion · 0.5% creator fee' : '0.3% Creator Reward'}
-                  </span>
+                {/* Verified Smart Contract + Compact Challenge Action Row on Every Empire Card */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/[0.05]">
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <ContractVerifiedBadge compact />
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {isChampion ? '👑 0.5% War Winner' : '0.3% Creator Reward'}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       onChallengeEmpire(plot);
                     }}
-                    className="min-h-[26px] px-2.5 rounded-lg bg-[#facc15]/10 hover:bg-[#facc15]/20 border border-[#facc15]/35 font-mono text-[10px] font-bold text-[#facc15] inline-flex items-center gap-1 transition-colors active:scale-95"
+                    className="min-h-[26px] px-2.5 rounded-lg bg-[#facc15]/10 hover:bg-[#facc15]/20 border border-[#facc15]/35 font-mono text-[10px] font-bold text-[#facc15] inline-flex items-center gap-1 transition-colors active:scale-95 shrink-0"
                   >
                     <Swords className="w-3 h-3" />
                     <span>Challenge to 12H War</span>
@@ -579,8 +582,7 @@ export const WarMap: React.FC<WarMapProps> = ({
 
       {/* Quiet footer note */}
       <div className="text-center font-mono text-[11px] text-slate-600 pt-1">
-        0.3% Creator Reward on every trade · Graduates at{' '}
-        {formatCompactUsdt(GRADUATION_MC_USDT)} MC
+        0.3% Creator Reward (0.5% War Winner boost) · Verified Smart Contract: Ew2J...FiDa (100% Locked Pool)
       </div>
     </section>
   );

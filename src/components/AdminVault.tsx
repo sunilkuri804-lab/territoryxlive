@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ShieldCheck,
   Lock,
@@ -7,84 +7,129 @@ import {
   Check,
   Send,
   ExternalLink,
-  Settings2,
-  Wallet,
+  Crown,
+  ArrowUpRight,
 } from 'lucide-react';
 import {
   ADMIN_EMAIL,
-  ADMIN_FEE_WALLET,
+  ADMIN_INITIAL_SHARES,
+  TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import {
   AdminLedgerEntry,
-  PhantomPayoutEntry,
+  AdminPayoutEntry,
   Plot,
+  SupabaseUserHolding,
 } from '../types/territory';
-import { formatUsdt, shortenAddress } from '../utils/bondingCurve';
-import { MeteoraVaultBadge } from './MeteoraVaultBadge';
+import { formatShares, formatUsdt, shortenAddress } from '../utils/bondingCurve';
+import { getDevnetSolscanUrl } from '../lib/territoryContract';
+import { EmpireAvatar } from './EmpireAvatar';
+import { ContractVerifiedBadge } from './ContractVerifiedBadge';
 
 interface AdminVaultProps {
   plots: Plot[];
+  adminHoldings: SupabaseUserHolding[];
   adminWallet: string;
   totalTxTaxesUsdt: number;
   withdrawnUsdt: number;
   ledger: AdminLedgerEntry[];
-  phantomPayouts: PhantomPayoutEntry[];
-  onWithdrawAllToPhantom: () => void;
+  payoutHistory: AdminPayoutEntry[];
+  onWithdrawAllToAdmin: () => void;
   onResetArena: () => void;
-  connectedWalletAddress?: string | null;
-  connectedPhantomAddress?: string | null;
-  onOpenMeteoraConfig?: () => void;
-  onConnectPhantom?: () => void | Promise<void>;
+  onOpenEmpire?: (plot: Plot) => void;
 }
 
 export const AdminVault: React.FC<AdminVaultProps> = ({
   plots,
+  adminHoldings,
   adminWallet,
   totalTxTaxesUsdt,
   withdrawnUsdt,
   ledger,
-  phantomPayouts,
-  onWithdrawAllToPhantom,
+  payoutHistory,
+  onWithdrawAllToAdmin,
   onResetArena,
-  connectedWalletAddress = null,
-  connectedPhantomAddress = null,
-  onOpenMeteoraConfig,
-  onConnectPhantom,
+  onOpenEmpire,
 }) => {
   const [copied, setCopied] = useState(false);
-  const [connectingPhantom, setConnectingPhantom] = useState(false);
 
-  const officialWallet = ADMIN_FEE_WALLET;
-  const displayWallet = adminWallet || officialWallet;
-  const isOfficialPhantomConnected =
-    connectedPhantomAddress === officialWallet;
-  const canInitMeteoraConfig =
-    connectedWalletAddress === officialWallet ||
-    connectedPhantomAddress === officialWallet;
-
+  const displayWallet = adminWallet || '';
+  const shortWallet = displayWallet ? shortenAddress(displayWallet) : 'In-App Wallet';
   const availableToWithdrawUsdt = Math.max(
     0,
     Number((totalTxTaxesUsdt - withdrawnUsdt).toFixed(4))
   );
 
+  // Merge Admin 2% share holdings (20,000,000 shares per Empire — strictly Admin-only view)
+  const adminAllocationRows = useMemo(() => {
+    const plotById = new Map<string, Plot>();
+    for (const p of plots) {
+      if (p.claimed) plotById.set(p.empireId || p.id, p);
+    }
+
+    const holdingByEmpire = new Map<string, SupabaseUserHolding>();
+    for (const h of adminHoldings) {
+      holdingByEmpire.set(h.empireId, h);
+    }
+
+    const rows: Array<{
+      empireId: string;
+      plot: Plot | undefined;
+      shares: number;
+      pctSupply: number;
+      valueUsdt: number;
+      fromSupabaseTable: boolean;
+    }> = [];
+
+    for (const p of plots) {
+      if (!p.claimed) continue;
+      const eid = p.empireId || p.id;
+      const remoteH = holdingByEmpire.get(eid);
+      const shares = remoteH ? remoteH.shares : p.adminFreeShares || ADMIN_INITIAL_SHARES;
+      const supply = p.totalSupply || TOTAL_PLOT_SUPPLY;
+      rows.push({
+        empireId: eid,
+        plot: p,
+        shares,
+        pctSupply: (shares / supply) * 100,
+        valueUsdt: shares * p.currentPrice,
+        fromSupabaseTable: Boolean(remoteH),
+      });
+    }
+
+    for (const h of adminHoldings) {
+      if (plotById.has(h.empireId) || h.shares <= 0.001) continue;
+      rows.push({
+        empireId: h.empireId,
+        plot: undefined,
+        shares: h.shares,
+        pctSupply: (h.shares / TOTAL_PLOT_SUPPLY) * 100,
+        valueUsdt: h.shares * h.avgEntryPrice,
+        fromSupabaseTable: true,
+      });
+    }
+
+    return rows.sort((a, b) => b.valueUsdt - a.valueUsdt);
+  }, [plots, adminHoldings]);
+
+  const totalAdminShares = useMemo(
+    () => adminAllocationRows.reduce((sum, r) => sum + r.shares, 0),
+    [adminAllocationRows]
+  );
+  const totalAdminHoldingsValueUsdt = useMemo(
+    () => adminAllocationRows.reduce((sum, r) => sum + r.valueUsdt, 0),
+    [adminAllocationRows]
+  );
+
   const handleCopyAdminWallet = async () => {
+    if (!displayWallet) return;
     try {
-      await navigator.clipboard.writeText(officialWallet);
+      await navigator.clipboard.writeText(displayWallet);
     } catch {
       // ignore clipboard errors
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handlePhantomClick = async () => {
-    if (!onConnectPhantom) return;
-    setConnectingPhantom(true);
-    try {
-      await onConnectPhantom();
-    } finally {
-      setConnectingPhantom(false);
-    }
   };
 
   return (
@@ -96,11 +141,11 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
           </div>
           <div>
             <h1 className="font-display text-xl font-bold text-white">
-              Admin Vault &amp; Meteora Fee Treasury
+              Admin Vault &amp; 2% Share Holdings
             </h1>
             <p className="text-xs text-slate-400">
-              {ADMIN_EMAIL} · 0% Pre-mine / 100% Locked Meteora Pool · Platform fees routed only to{' '}
-              <span className="font-mono text-slate-200">{shortenAddress(officialWallet)}</span>.
+              {ADMIN_EMAIL} · 2% (20M shares) per Empire allocated to{' '}
+              <span className="font-mono text-slate-200">{shortWallet}</span> (hidden from normal users).
             </p>
           </div>
         </div>
@@ -109,7 +154,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
           <button
             type="button"
             disabled={availableToWithdrawUsdt <= 0}
-            onClick={onWithdrawAllToPhantom}
+            onClick={onWithdrawAllToAdmin}
             className={`min-h-[42px] px-4 rounded-xl font-extrabold text-xs sm:text-sm flex items-center gap-2 transition-all ${
               availableToWithdrawUsdt > 0
                 ? 'bg-[#4ade80] hover:brightness-110 text-[#15161b] shadow-[0_0_24px_rgba(74,222,128,0.35)] active:scale-95'
@@ -118,7 +163,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
           >
             <Send className="w-4 h-4 shrink-0" />
             <span>
-              Withdraw to Phantom ({shortenAddress(officialWallet)}) ·{' '}
+              Withdraw to Admin Wallet ({shortWallet}) ·{' '}
               {formatUsdt(availableToWithdrawUsdt, 4)}
             </span>
           </button>
@@ -131,47 +176,35 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
             <RefreshCw className="w-3.5 h-3.5 text-[#4ade80]" />
             <span>Sync Supabase</span>
           </button>
-
-          {onOpenMeteoraConfig && (
-            <button
-              type="button"
-              onClick={onOpenMeteoraConfig}
-              className="min-h-[42px] px-4 rounded-xl bg-[#facc15] hover:brightness-110 text-black font-extrabold text-xs sm:text-sm flex items-center gap-1.5 transition-all active:scale-95"
-            >
-              <Settings2 className="w-4 h-4 shrink-0" />
-              <span>Initialize Partner Config</span>
-            </button>
-          )}
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <MeteoraVaultBadge />
+        <ContractVerifiedBadge />
         <span className="font-mono text-[11px] text-slate-400">
-          Official Fee Wallet (0.7% standard · 0.5% War Winner):{' '}
-          <strong className="text-white">{shortenAddress(officialWallet)}</strong>
+          Platform Fee Split: <strong className="text-white">0.7% Admin / 0.3% Creator</strong> (0.5%/0.5% War Winner)
         </span>
       </div>
 
-      {/* Fee Treasury & Pool Metrics */}
+      {/* Revenue & 2% Admin Share Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-2xl bg-[#0d0e12] border border-[#4ade80]/30 p-4">
-          <div className="text-xs text-slate-400">Pool Allocation</div>
-          <div className="mt-1 font-mono text-xl sm:text-2xl font-bold text-[#4ade80]">
-            0% Pre-mine
+        <div className="rounded-2xl bg-[#0d0e12] border border-[#facc15]/30 p-4">
+          <div className="text-xs text-slate-400">Admin 2% Share Portfolio</div>
+          <div className="mt-1 font-mono text-xl sm:text-2xl font-bold text-[#facc15] tabular-nums">
+            {formatUsdt(totalAdminHoldingsValueUsdt, 2)}
           </div>
-          <div className="mt-1 font-mono text-[11px] text-slate-400">
-            100% Locked Meteora Pool
+          <div className="mt-1 font-mono text-[11px] text-slate-400 tabular-nums">
+            {formatShares(totalAdminShares)} shares across {adminAllocationRows.length} Empires
           </div>
         </div>
 
         <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4">
-          <div className="text-xs text-slate-400">Platform Fee Rate</div>
-          <div className="mt-1 font-mono text-xl sm:text-2xl font-bold text-[#facc15] tabular-nums">
-            0.7% / 0.5%
+          <div className="text-xs text-slate-400">Platform Fee Revenue</div>
+          <div className="mt-1 font-mono text-xl sm:text-2xl font-bold text-[#4ade80] tabular-nums">
+            {formatUsdt(totalTxTaxesUsdt, 4)}
           </div>
           <div className="mt-1 font-mono text-[11px] text-slate-400">
-            0.7% standard · 0.5% War Winner boost
+            0.7% normal · 0.5% War Winner boost
           </div>
         </div>
 
@@ -186,110 +219,126 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
         </div>
 
         <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4">
-          <div className="text-xs text-slate-400">Live Supabase Empires</div>
+          <div className="text-xs text-slate-400">Live On-Chain Empires</div>
           <div className="mt-1 font-mono text-xl sm:text-2xl font-bold text-white tabular-nums">
             {plots.filter((p) => p.claimed).length}
           </div>
           <div className="mt-1 font-mono text-[11px] text-slate-400">
-            1B Supply · 0% Pre-mine
+            1B Shares · 98% Pool / 2% Admin
           </div>
         </div>
       </div>
 
-      {/* Meteora Partner Config & External Phantom Connection */}
-      <div className="rounded-2xl bg-[#0d0e12] border border-[#facc15]/35 p-4 sm:p-5 flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Admin 2% Empire Share Allocations Table */}
+      <div className="rounded-2xl bg-[#0d0e12] border border-[#facc15]/35 overflow-hidden">
+        <div className="p-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Settings2 className="w-4 h-4 text-[#facc15]" />
+            <Crown className="w-4 h-4 text-[#facc15]" />
             <div>
               <h2 className="text-sm font-bold text-white">
-                Meteora Partner Config &amp; External Phantom Control
+                Admin 2% Empire Share Allocations (20,000,000 / Empire)
               </h2>
               <p className="text-[11px] text-slate-400">
-                Initialize the on-chain Partner Config on Devnet or Mainnet using{' '}
-                <span className="font-mono text-slate-200">{shortenAddress(officialWallet)}</span>.
+                Strictly visible only to {ADMIN_EMAIL} ({shortWallet}).
               </p>
             </div>
           </div>
-          <span
-            className={`px-2.5 py-1 rounded-full font-mono text-[10px] font-bold border ${
-              canInitMeteoraConfig
-                ? 'bg-[#4ade80]/15 border-[#4ade80]/40 text-[#4ade80]'
-                : 'bg-[#facc15]/15 border-[#facc15]/35 text-[#facc15]'
-            }`}
-          >
-            {canInitMeteoraConfig ? 'ADMIN WALLET MATCHED' : 'CONNECT ADMIN PHANTOM'}
+          <span className="px-2.5 py-1 rounded-full bg-[#facc15]/15 border border-[#facc15]/35 font-mono text-[10px] font-bold text-[#facc15]">
+            {adminAllocationRows.length} Empire{adminAllocationRows.length === 1 ? '' : 's'}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className="rounded-xl bg-black border border-white/[0.08] p-3.5 flex flex-col gap-1">
-            <span className="text-[10px] font-mono uppercase text-slate-400">
-              Standard Trade Split (1.0% Total)
-            </span>
-            <span className="font-mono font-bold text-white">
-              0.7% Admin Fee Wallet · 0.3% Creator Reward
-            </span>
+        {adminAllocationRows.length === 0 ? (
+          <div className="p-6 text-center text-xs font-mono text-slate-500">
+            No Empires created yet.
           </div>
-          <div className="rounded-xl bg-black border border-white/[0.08] p-3.5 flex flex-col gap-1">
-            <span className="text-[10px] font-mono uppercase text-slate-400">
-              12H War Winner Boost (1.0% Total)
-            </span>
-            <span className="font-mono font-bold text-[#facc15]">
-              0.5% Admin Fee Wallet · 0.5% War Champion
-            </span>
+        ) : (
+          <div className="overflow-x-auto max-h-[360px] overflow-y-auto">
+            <table className="w-full text-left text-xs min-w-[560px]">
+              <thead className="bg-black text-slate-400 font-mono text-[11px] border-b border-white/[0.08] sticky top-0">
+                <tr>
+                  <th className="py-2.5 px-4 font-semibold">Empire</th>
+                  <th className="py-2.5 px-3 font-semibold">Plot</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Admin Shares</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Share %</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Live Value</th>
+                  <th className="py-2.5 px-4 font-semibold text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {adminAllocationRows.map((row) => {
+                  const p = row.plot;
+                  return (
+                    <tr key={row.empireId} className="hover:bg-white/[0.03] transition-colors">
+                      <td className="py-2.5 px-4">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {p && (
+                            <EmpireAvatar
+                              name={p.empireName}
+                              ticker={p.ticker}
+                              color={p.color}
+                              logoUrl={p.logoUrl}
+                              iconId={p.iconId}
+                              size="sm"
+                              shape="square"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-display font-bold text-white truncate">
+                              {p ? p.empireName : row.empireId}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-400">
+                              ${p?.ticker || 'EMPIRE'} · {row.fromSupabaseTable ? 'Synced DB' : 'Contract Rule'}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-300 whitespace-nowrap">
+                        {p ? p.coord : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-white tabular-nums whitespace-nowrap">
+                        {formatShares(row.shares)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-[#facc15] tabular-nums whitespace-nowrap">
+                        {row.pctSupply.toFixed(1)}%
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-extrabold text-[#4ade80] tabular-nums whitespace-nowrap">
+                        {formatUsdt(row.valueUsdt, 2)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        {p && onOpenEmpire ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenEmpire(p)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-white font-mono text-[10px] font-bold transition-colors"
+                          >
+                            <span>Open</span>
+                            <ArrowUpRight className="w-3 h-3" />
+                          </button>
+                        ) : (
+                          <span className="text-slate-500 font-mono text-[10px]">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {onOpenMeteoraConfig && (
-            <button
-              type="button"
-              onClick={onOpenMeteoraConfig}
-              className="min-h-[44px] px-5 rounded-xl bg-[#facc15] hover:brightness-110 text-black font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-95"
-            >
-              <Settings2 className="w-4 h-4 shrink-0" />
-              <span>Initialize Partner Config (Devnet/Mainnet)</span>
-            </button>
-          )}
-
-          {onConnectPhantom && (
-            <button
-              type="button"
-              disabled={connectingPhantom}
-              onClick={handlePhantomClick}
-              className={`min-h-[44px] px-5 rounded-xl border font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
-                isOfficialPhantomConnected
-                  ? 'bg-[#4ade80]/15 border-[#4ade80]/40 text-[#4ade80]'
-                  : 'bg-[#171920] hover:bg-[#1f222c] border-white/[0.12] text-white'
-              }`}
-            >
-              <Wallet className="w-4 h-4 shrink-0" />
-              <span>
-                {connectingPhantom
-                  ? 'Connecting Phantom...'
-                  : isOfficialPhantomConnected
-                  ? `Phantom Connected · ${shortenAddress(officialWallet)} (Switch)`
-                  : connectedPhantomAddress
-                  ? `Switch Phantom Account (${shortenAddress(connectedPhantomAddress)})`
-                  : `Connect Phantom Wallet (${shortenAddress(officialWallet)})`}
-              </span>
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
-      {/* Official Admin Fee Wallet */}
+      {/* Official Admin Wallet */}
       <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4 sm:p-5 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-[#facc15]" />
             <h2 className="text-sm font-bold text-white">
-              Official Admin Fee Wallet ({shortenAddress(officialWallet)})
+              Admin In-App Privy Wallet ({shortWallet})
             </h2>
           </div>
           <span className="px-2.5 py-0.5 rounded bg-[#facc15]/15 border border-[#facc15]/35 font-mono text-[11px] font-bold text-[#facc15]">
-            FEES ONLY · NEVER LIQUIDITY
+            ADMIN ONLY
           </span>
         </div>
 
@@ -344,7 +393,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
                   </span>
                   {entry.txSignature && (
                     <a
-                      href={`https://solscan.io/tx/${entry.txSignature}`}
+                      href={getDevnetSolscanUrl('tx', entry.txSignature)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="font-mono text-[10px] font-bold text-sky-300 hover:underline inline-flex items-center gap-0.5"
@@ -360,29 +409,29 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
         </div>
       </div>
 
-      {/* Phantom SPL-USDC Payout History */}
+      {/* Admin Payout History */}
       <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] overflow-hidden">
         <div className="p-4 border-b border-white/[0.08] flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-white">
-              Phantom SPL-USDC Payout History
+              Admin Payout History
             </h2>
             <p className="text-[11px] text-slate-400">
-              Withdrawals routed to {officialWallet}
+              Withdrawals routed to {displayWallet || 'Admin In-App Privy Wallet'}
             </p>
           </div>
           <span className="font-mono text-xs text-[#4ade80]">
-            {phantomPayouts.length} tx{phantomPayouts.length === 1 ? '' : 's'}
+            {payoutHistory.length} tx{payoutHistory.length === 1 ? '' : 's'}
           </span>
         </div>
 
-        {phantomPayouts.length === 0 ? (
+        {payoutHistory.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-400">
-            No Phantom withdrawals executed yet.
+            No withdrawals executed yet.
           </div>
         ) : (
           <div className="divide-y divide-white/[0.06]">
-            {phantomPayouts.map((tx) => (
+            {payoutHistory.map((tx) => (
               <div
                 key={tx.id}
                 className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs hover:bg-white/[0.03]"
@@ -390,7 +439,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="px-2 py-0.5 rounded font-mono text-[10px] font-extrabold bg-[#4ade80]/20 border border-[#4ade80]/40 text-[#4ade80]">
-                      PHANTOM WITHDRAW
+                      ADMIN WITHDRAW
                     </span>
                     <span className="font-semibold text-white truncate">
                       Treasury USDC Sweep
@@ -411,7 +460,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
                     +{formatUsdt(tx.usdtAmount, 4)} USDC
                   </span>
                   <a
-                    href={`https://solscan.io/tx/${tx.txSignature}`}
+                    href={getDevnetSolscanUrl('tx', tx.txSignature)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="min-h-[32px] px-3 rounded-lg bg-[#171920] hover:bg-[#1f222c] border border-white/[0.1] font-mono text-[11px] font-bold text-sky-300 inline-flex items-center gap-1.5 transition-colors"

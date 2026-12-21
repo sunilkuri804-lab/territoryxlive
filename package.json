@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
-    "@meteora-ag/dynamic-bonding-curve-sdk": "^2.0.1",
     "@privy-io/react-auth": "^3.53.1",
     "@solana-program/memo": "^0.16.0",
     "@solana/spl-token": "^0.4.15",

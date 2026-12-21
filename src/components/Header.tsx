@@ -6,12 +6,9 @@ import {
   Crown,
   HelpCircle,
   LogIn,
-  Settings2,
-  ShieldCheck,
   Sparkles,
   X,
 } from 'lucide-react';
-import { ADMIN_FEE_WALLET } from '../config/constants';
 import { ActivityEvent, Plot, WalletState } from '../types/territory';
 import { formatUsdt, shortenAddress } from '../utils/bondingCurve';
 
@@ -25,8 +22,6 @@ interface HeaderProps {
   onOpenLoginModal: () => void;
   onOpenProfileDrawer: (initialAction?: 'none' | 'deposit') => void;
   onOpenAdminTreasury: () => void;
-  connectedPhantomAddress?: string | null;
-  onOpenMeteoraVault?: (tab: 'launch' | 'trade' | 'config') => void;
 }
 
 function formatShortTimeAgo(ts: number): string {
@@ -50,12 +45,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenLoginModal,
   onOpenProfileDrawer,
   onOpenAdminTreasury,
-  connectedPhantomAddress = null,
-  onOpenMeteoraVault,
 }) => {
-  const showAdminConfigButton =
-    wallet.address === ADMIN_FEE_WALLET ||
-    connectedPhantomAddress === ADMIN_FEE_WALLET;
   const [notifOpen, setNotifOpen] = useState(false);
   const [lastSeenCount, setLastSeenCount] = useState(0);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -129,32 +119,8 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
 
-        {/* Right: Admin Config Setup (strictly 9XEcqn...CEt2) + Vault + Admin + Deposit + Bell */}
+        {/* Right: Strict Admin-only button + Deposit + Bell */}
         <div className="flex items-center gap-2 shrink-0" ref={popoverRef}>
-          {showAdminConfigButton && onOpenMeteoraVault && (
-            <button
-              type="button"
-              onClick={() => onOpenMeteoraVault('config')}
-              title="Admin Config Setup — Meteora Partner Config"
-              className="min-h-[38px] px-3 rounded-full bg-[#facc15] hover:brightness-110 text-black font-display text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap transition-all active:scale-95"
-            >
-              <Settings2 className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden md:inline">Admin Config Setup</span>
-            </button>
-          )}
-
-          {onOpenMeteoraVault && (
-            <button
-              type="button"
-              onClick={() => onOpenMeteoraVault('launch')}
-              title="Meteora Locked Vault — Launch & Trade SOL"
-              className="min-h-[38px] px-3 rounded-full bg-[#4ade80]/15 hover:bg-[#4ade80]/25 border border-[#4ade80]/40 text-xs font-extrabold text-[#4ade80] flex items-center gap-1.5 whitespace-nowrap transition-all active:scale-95"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Vault</span>
-            </button>
-          )}
-
           {isAdmin && (
             <button
               type="button"
