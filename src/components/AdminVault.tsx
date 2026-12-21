@@ -9,8 +9,14 @@ import {
   ExternalLink,
   Crown,
   ArrowUpRight,
+  Settings2,
 } from 'lucide-react';
-import { ADMIN_EMAIL, ADMIN_PHANTOM_WALLET, TOTAL_PLOT_SUPPLY } from '../config/constants';
+import {
+  ADMIN_EMAIL,
+  ADMIN_FEE_WALLET,
+  ADMIN_PHANTOM_WALLET,
+  TOTAL_PLOT_SUPPLY,
+} from '../config/constants';
 import {
   AdminLedgerEntry,
   PhantomPayoutEntry,
@@ -19,6 +25,7 @@ import {
 } from '../types/territory';
 import { formatShares, formatUsdt, shortenAddress } from '../utils/bondingCurve';
 import { EmpireAvatar } from './EmpireAvatar';
+import { MeteoraVaultBadge } from './MeteoraVaultBadge';
 
 interface AdminVaultProps {
   plots: Plot[];
@@ -31,6 +38,9 @@ interface AdminVaultProps {
   onWithdrawAllToPhantom: () => void;
   onResetArena: () => void;
   onOpenEmpire?: (plot: Plot) => void;
+  connectedWalletAddress?: string | null;
+  connectedPhantomAddress?: string | null;
+  onOpenMeteoraConfig?: () => void;
 }
 
 export const AdminVault: React.FC<AdminVaultProps> = ({
@@ -44,8 +54,14 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
   onWithdrawAllToPhantom,
   onResetArena,
   onOpenEmpire,
+  connectedWalletAddress = null,
+  connectedPhantomAddress = null,
+  onOpenMeteoraConfig,
 }) => {
   const [copied, setCopied] = useState(false);
+  const canInitMeteoraConfig =
+    connectedWalletAddress === ADMIN_FEE_WALLET ||
+    connectedPhantomAddress === ADMIN_FEE_WALLET;
 
   const availableToWithdrawUsdt = Math.max(
     0,
@@ -171,7 +187,25 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
             <RefreshCw className="w-3.5 h-3.5 text-[#4ade80]" />
             <span>Sync Supabase</span>
           </button>
+
+          {canInitMeteoraConfig && onOpenMeteoraConfig && (
+            <button
+              type="button"
+              onClick={onOpenMeteoraConfig}
+              className="min-h-[42px] px-4 rounded-xl bg-[#facc15] hover:brightness-110 text-black font-extrabold text-xs sm:text-sm flex items-center gap-1.5 transition-all active:scale-95"
+            >
+              <Settings2 className="w-4 h-4 shrink-0" />
+              <span>Admin Config Setup</span>
+            </button>
+          )}
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <MeteoraVaultBadge />
+        <span className="font-mono text-[11px] text-slate-400">
+          Admin Fee Wallet (0.7% fee only): <strong className="text-white">{shortenAddress(ADMIN_FEE_WALLET)}</strong>
+        </span>
       </div>
 
       {/* Revenue & Share Allocation Metrics */}

@@ -1,24 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  Activity,
   AlertTriangle,
   ArrowDownRight,
-  ArrowLeft,
   ArrowUpRight,
+  Check,
   ChevronLeft,
   ChevronRight,
-  Crown,
+  Copy,
   ExternalLink,
-  Flame,
   Info,
   Layers,
   Loader2,
   Lock,
-  LogIn,
   Megaphone,
-  Plus,
+  Share2,
   ShieldCheck,
+  Star,
   Unlock,
   UserCheck,
   UserPlus,
@@ -55,7 +53,14 @@ import {
 } from '../utils/bondingCurve';
 import { fetchAllHoldingsForEmpireFromSupabase } from '../utils/supabaseClient';
 import { EmpireAvatar } from './EmpireAvatar';
+import { MeteoraVaultBadge } from './MeteoraVaultBadge';
 import { SvgPriceChart } from './SvgPriceChart';
+import {
+  METEORA_MIGRATION_TARGET,
+  type MeteoraPoolProgress,
+  createMeteoraConnection,
+  getPoolProgress,
+} from '../lib/meteoraDbc';
 
 interface TradePanelProps {
   plot: Plot | null;
@@ -77,6 +82,7 @@ interface TradePanelProps {
   ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onOpenWalletModal: () => void;
   onOpenProfileDrawer: (initialAction?: 'none' | 'deposit') => void;
+  onOpenMeteoraTrade?: (poolAddress?: string) => void;
 }
 
 interface ModalFloatingPop {
@@ -117,6 +123,15 @@ function formatTimeAgo(timestamp: number): string {
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
+function formatCompactAge(createdAt?: number): string {
+  if (!createdAt) return '1d';
+  const diffSec = Math.max(60, Math.floor((Date.now() - createdAt) / 1000));
+  if (diffSec < 3600) return `${Math.max(1, Math.floor(diffSec / 60))}m`;
+  const diffHr = Math.floor(diffSec / 3600);
+  if (diffHr < 24) return `${diffHr}h`;
+  return `${Math.floor(diffHr / 24)}d`;
+}
+
 export const TradePanel: React.FC<TradePanelProps> = ({
   plot,
   allEmpires,
@@ -131,12 +146,13 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   onSell,
   onOpenWalletModal,
   onOpenProfileDrawer,
+  onOpenMeteoraTrade,
 }) => {
   const [tradeTab, setTradeTab] = useState<'buy' | 'sell'>(initialTab);
   const [detailTab, setDetailTab] = useState<'callouts' | 'holders' | 'about' | 'pairs'>(
     'callouts'
   );
-  const [buyAmountStr, setBuyAmountStr] = useState<string>('10');
+  const [buyAmountStr, setBuyAmountStr] = useState<string>('5');
   const [sellSharesStr, setSellSharesStr] = useState<string>('100000');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [feedbackTone, setFeedbackTone] = useState<'success' | 'error'>('success');
@@ -145,28 +161,61 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   const [floatingPops, setFloatingPops] = useState<ModalFloatingPop[]>([]);
   const [supabaseHoldings, setSupabaseHoldings] = useState<SupabaseUserHolding[]>([]);
   const [isFollowingCreator, setIsFollowingCreator] = useState(false);
+  const [isStarred, setIsStarred] = useState(false);
+  const [copiedAddr, setCopiedAddr] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
+  const [showQuickBuySheet, setShowQuickBuySheet] = useState(false);
+  const [liveMeteoraProgress, setLiveMeteoraProgress] =
+    useState<MeteoraPoolProgress | null>(null);
   const carouselActiveRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!plot?.meteoraPoolAddress) {
+      setLiveMeteoraProgress(null);
+      return;
+    }
+    let cancelled = false;
+    const conn = createMeteoraConnection(plot.meteoraNetwork || 'mainnet-beta');
+    void getPoolProgress(conn, plot.meteoraPoolAddress)
+      .then((res) => {
+        if (!cancelled) setLiveMeteoraProgress(res);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveMeteoraProgress(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [plot?.meteoraPoolAddress, plot?.meteoraNetwork, plot?.lastTradedAt]);
 
   useEffect(() => {
     setTradeTab(initialTab);
     setFeedbackMsg(null);
     setLastConfirmedSig(null);
+    setShowQuickBuySheet(false);
   }, [plot?.id, initialTab]);
 
   useEffect(() => {
     if (!plot) {
       setIsFollowingCreator(false);
+      setIsStarred(false);
       return;
     }
     const creator = plot.creatorWallet || plot.ownerWallet || '';
+    const empKey = plot.empireId || plot.id;
     try {
-      const raw = localStorage.getItem('territoryx_followed_creators_v1');
-      const list = raw ? JSON.parse(raw) : [];
-      setIsFollowingCreator(Array.isArray(list) && list.includes(creator));
+      const rawFollow = localStorage.getItem('territoryx_followed_creators_v1');
+      const followList = rawFollow ? JSON.parse(rawFollow) : [];
+      setIsFollowingCreator(Array.isArray(followList) && followList.includes(creator));
+
+      const rawStar = localStorage.getItem('territoryx_starred_empires_v1');
+      const starList = rawStar ? JSON.parse(rawStar) : [];
+      setIsStarred(Array.isArray(starList) && starList.includes(empKey));
     } catch {
       setIsFollowingCreator(false);
+      setIsStarred(false);
     }
-  }, [plot?.id, plot?.creatorWallet, plot?.ownerWallet]);
+  }, [plot?.id, plot?.empireId, plot?.creatorWallet, plot?.ownerWallet]);
 
   useEffect(() => {
     if (!plot) {
@@ -276,7 +325,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     );
   }, [plot, sellShares, userShares]);
 
-  // Real Live Trades ONLY (zero fake/mock sample traders)
+  // Real Live Trades ONLY
   const liveTrades: TradeHistoryRow[] = useMemo(() => {
     if (!plot) return [];
     const targetId = plot.empireId || plot.id;
@@ -299,7 +348,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       .sort((a, b) => b.timestamp - a.timestamp);
   }, [plot, activities]);
 
-  // Real Top Holders & Bonding Curve Stats ONLY (zero fake peerWallets)
+  // Real Top Holders & Bonding Curve Stats ONLY
   const poolStats = useMemo(() => {
     if (!plot) {
       return {
@@ -325,14 +374,12 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     const targetId = plot.empireId || plot.id;
 
     if (supabaseHoldings.length > 0) {
-      // Live balances fetched directly from Supabase `user_holdings`
       for (const h of supabaseHoldings) {
         if (h.walletAddress && h.shares > 0.001) {
           balanceByWallet.set(h.walletAddress, h.shares);
         }
       }
     } else {
-      // Fallback aggregation from live trades if remote `user_holdings` has not been queried yet
       const coinTrades = activities
         .filter(
           (act) =>
@@ -354,17 +401,18 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       }
     }
 
-    // Ensure 20% Admin Share Allocation appears if present on the Empire
     if ((plot.adminFreeShares ?? 0) > 0 && adminWallet && !balanceByWallet.has(adminWallet)) {
       balanceByWallet.set(adminWallet, plot.adminFreeShares);
     }
 
-    // Ensure connected user's immediate post-trade share holding is reflected
     if (wallet.address) {
       if (wallet.address === adminWallet) {
         const adminAlloc = plot.adminFreeShares ?? 0;
         if (userShares + adminAlloc > 0) {
-          balanceByWallet.set(wallet.address, Math.max(userShares + adminAlloc, balanceByWallet.get(wallet.address) ?? 0));
+          balanceByWallet.set(
+            wallet.address,
+            Math.max(userShares + adminAlloc, balanceByWallet.get(wallet.address) ?? 0)
+          );
         }
       } else if (userShares > 0) {
         balanceByWallet.set(wallet.address, userShares);
@@ -418,16 +466,66 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       : BASE_FLOOR_PRICE_USDT;
   const gainFromFloorPct =
     baseFloor > 0 ? ((plot.currentPrice - baseFloor) / baseFloor) * 100 : 0;
-  const rank = currentIdx >= 0 ? currentIdx + 1 : 1;
+  const isGainPositive = gainFromFloorPct >= 0;
+  const ageLabel = formatCompactAge(plot.createdAt);
+  const viewCount = Math.max(18, liveTrades.length * 14 + poolStats.holders.length * 9 + 24);
+  const hasUsdcBalance = wallet.connected && wallet.usdtBalance > 0.0001;
 
-  const handleExecuteBuy = async () => {
+  const handleToggleStar = () => {
+    const empKey = plot.empireId || plot.id;
+    try {
+      const raw = localStorage.getItem('territoryx_starred_empires_v1');
+      const arr: string[] = raw ? JSON.parse(raw) : [];
+      const next = isStarred
+        ? arr.filter((id) => id !== empKey)
+        : Array.from(new Set([...arr, empKey]));
+      localStorage.setItem('territoryx_starred_empires_v1', JSON.stringify(next));
+      setIsStarred(!isStarred);
+    } catch {
+      setIsStarred((prev) => !prev);
+    }
+  };
+
+  const handleCopyAddress = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(resolvedCreatorWallet);
+      setCopiedAddr(true);
+      window.setTimeout(() => setCopiedAddr(false), 1600);
+    }
+  };
+
+  const handleShareEmpire = async () => {
+    const shareUrl =
+      typeof window !== 'undefined' ? window.location.href : 'https://territoryx.app';
+    const shareTitle = `${plot.empireName} ($${plot.ticker}) on TerritoryX`;
+    const shareText = `Check out ${plot.empireName} ($${plot.ticker}) at ${formatCompactUsdt(
+      marketCap
+    )} MC on TerritoryX.`;
+
+    if (typeof navigator !== 'undefined' && 'share' in navigator) {
+      try {
+        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
+        return;
+      } catch {
+        // user cancelled or unavailable -> copy fallback
+      }
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(`${shareText} ${shareUrl}`);
+      setCopiedShare(true);
+      window.setTimeout(() => setCopiedShare(false), 1600);
+    }
+  };
+
+  const handleExecuteBuy = async (overrideAmount?: number) => {
+    const amountToBuy = overrideAmount !== undefined ? overrideAmount : buyUsdt;
     setFeedbackMsg(null);
     setLastConfirmedSig(null);
     if (!wallet.connected) {
       onOpenWalletModal();
       return;
     }
-    if (buyUsdt <= 0) {
+    if (amountToBuy <= 0) {
       setFeedbackTone('error');
       setFeedbackMsg('Enter a valid USDC amount.');
       return;
@@ -441,15 +539,26 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       );
       return;
     }
-    if (buyUsdt > wallet.usdtBalance) {
+    if (amountToBuy > wallet.usdtBalance) {
       setFeedbackTone('error');
       setFeedbackMsg('Insufficient SPL-USDC balance. Deposit USDC or swap SOL in Wallet.');
       return;
     }
 
-    const received = buyQuote?.sharesReceived ?? 0;
+    const slope = getEffectiveSlope(baseFloor, BONDING_CURVE_CAP_SHARES);
+    const maxAvail = Math.max(0, BONDING_CURVE_CAP_SHARES - plot.circulatingCurveShares);
+    const quote = calculateBuyQuote(
+      amountToBuy,
+      plot.circulatingCurveShares,
+      false,
+      maxAvail,
+      baseFloor,
+      slope
+    );
+    const received = quote.sharesReceived;
+
     setIsSubmittingTrade(true);
-    const res = await onBuy(plot.id, buyUsdt);
+    const res = await onBuy(plot.id, amountToBuy);
     setIsSubmittingTrade(false);
 
     if (!res.ok) {
@@ -460,27 +569,40 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
     setFeedbackTone('success');
     setLastConfirmedSig(res.txSignature ?? null);
+    setShowQuickBuySheet(false);
     spawnFloatingPop(
       `+${formatShares(received)} $${plot.ticker}`,
-      `-${formatUsdt(buyUsdt)} USDC`,
+      `-${formatUsdt(amountToBuy)} USDC`,
       'buy'
     );
     setFeedbackMsg(`Confirmed & bought ${formatFullShares(received)} $${plot.ticker} shares.`);
   };
 
-  const handleExecuteSell = async () => {
+  const handleExecuteSell = async (overrideShares?: number) => {
+    const sharesToSell =
+      overrideShares !== undefined
+        ? overrideShares
+        : sellShares > 0 && sellShares <= userShares
+        ? sellShares
+        : userShares;
+
     setFeedbackMsg(null);
     setLastConfirmedSig(null);
     if (!wallet.connected) {
       onOpenWalletModal();
       return;
     }
-    if (sellShares <= 0) {
+    if (userShares <= 0.0001) {
+      setFeedbackTone('error');
+      setFeedbackMsg(`You don't hold any $${plot.ticker} shares to sell yet.`);
+      return;
+    }
+    if (sharesToSell <= 0) {
       setFeedbackTone('error');
       setFeedbackMsg('Enter share amount to sell.');
       return;
     }
-    if (sellShares > userShares) {
+    if (sharesToSell > userShares) {
       setFeedbackTone('error');
       setFeedbackMsg(`You only hold ${formatFullShares(userShares)} $${plot.ticker} shares.`);
       return;
@@ -495,9 +617,19 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       return;
     }
 
-    const netUsdt = sellQuote?.netPayoutUsdt ?? 0;
+    const slope = getEffectiveSlope(baseFloor, BONDING_CURVE_CAP_SHARES);
+    const quote = calculateSellQuote(
+      Math.min(sharesToSell, userShares),
+      plot.circulatingCurveShares,
+      plot.liquidityPoolUsdt,
+      false,
+      baseFloor,
+      slope
+    );
+    const netUsdt = quote.netPayoutUsdt;
+
     setIsSubmittingTrade(true);
-    const res = await onSell(plot.id, sellShares);
+    const res = await onSell(plot.id, sharesToSell);
     setIsSubmittingTrade(false);
 
     if (!res.ok) {
@@ -510,217 +642,162 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     setLastConfirmedSig(res.txSignature ?? null);
     spawnFloatingPop(
       `+${formatUsdt(netUsdt)} USDC`,
-      `-${formatShares(sellShares)} $${plot.ticker}`,
+      `-${formatShares(sharesToSell)} $${plot.ticker}`,
       'sell'
     );
-    setFeedbackMsg(`Confirmed & sold ${formatFullShares(sellShares)} $${plot.ticker} shares.`);
+    setFeedbackMsg(`Confirmed & sold ${formatFullShares(sharesToSell)} $${plot.ticker} shares.`);
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#000000] cyber-grid-bg text-slate-100 pb-16">
-      {/* Sticky Top Header */}
-      <header className="sticky top-0 z-40 bg-black/90 backdrop-blur-xl border-b border-white/[0.08]">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+    <div className="min-h-screen flex flex-col bg-[#000000] text-slate-100 pb-40">
+      {/* Compact Pump.fun Top Bar */}
+      <header className="sticky top-0 z-40 bg-black/95 backdrop-blur-xl border-b border-white/[0.08]">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-12 flex items-center justify-between gap-2">
+          {/* Left: < chevron + Empire Ticker + 🌱 age + 👁 views */}
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] px-3.5 rounded-full bg-[#111216] hover:bg-[#191b22] border border-white/[0.1] hover:border-[#4ade80]/50 text-xs font-bold text-slate-200 hover:text-[#4ade80] flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
+              aria-label="Go back"
+              className="w-9 h-9 rounded-full hover:bg-white/[0.08] text-white flex items-center justify-center shrink-0 transition-colors active:scale-95"
             >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>Back to Arena</span>
+              <ChevronLeft className="w-5 h-5" />
             </button>
 
-            <div className="flex items-center gap-2.5 min-w-0">
+            <span className="font-display text-sm sm:text-base font-extrabold text-white tracking-tight whitespace-nowrap truncate">
+              ${plot.ticker}
+            </span>
+
+            <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400 whitespace-nowrap">
+              <span title="Empire Age">🌱 {ageLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span title="Live Views">👁 {viewCount}</span>
+            </div>
+          </div>
+
+          {/* Right: Star + Share icons */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {allEmpires.length > 1 && (
+              <div className="hidden md:flex items-center gap-1 mr-1">
+                <button
+                  type="button"
+                  onClick={handlePrevEmpire}
+                  aria-label="Previous Empire"
+                  className="w-8 h-8 rounded-lg bg-[#111216] hover:bg-[#1c1e26] border border-white/[0.08] text-slate-300 flex items-center justify-center"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNextEmpire}
+                  aria-label="Next Empire"
+                  className="w-8 h-8 rounded-lg bg-[#111216] hover:bg-[#1c1e26] border border-white/[0.08] text-slate-300 flex items-center justify-center"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleToggleStar}
+              aria-label={isStarred ? 'Remove from favorites' : 'Star empire'}
+              className="w-9 h-9 rounded-full hover:bg-white/[0.08] text-slate-200 flex items-center justify-center transition-colors active:scale-95"
+            >
+              <Star
+                className={`w-4 h-4 ${
+                  isStarred ? 'fill-[#facc15] text-[#facc15]' : 'text-slate-300'
+                }`}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleShareEmpire()}
+              aria-label="Share empire"
+              className="h-9 px-2.5 rounded-full hover:bg-white/[0.08] text-slate-200 flex items-center gap-1 transition-colors active:scale-95"
+            >
+              {copiedShare ? (
+                <>
+                  <Check className="w-4 h-4 text-[#4ade80]" />
+                  <span className="text-[11px] font-mono text-[#4ade80]">Copied</span>
+                </>
+              ) : (
+                <Share2 className="w-4 h-4 text-slate-300" />
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="w-full max-w-7xl mx-auto px-3 sm:px-6 pt-3 flex flex-col gap-3.5">
+        {/* Compact Hero Row: 48x48 Warrior avatar with TX badge + Empire Name + copyable address | Bold $MC + % badge */}
+        <section className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative w-12 h-12 shrink-0">
               <EmpireAvatar
                 name={plot.empireName}
                 ticker={plot.ticker}
                 color={plot.color}
                 logoUrl={plot.logoUrl}
                 iconId={plot.iconId}
-                size="sm"
+                size="full"
                 shape="square"
               />
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <h1 className="font-display text-sm sm:text-base font-extrabold text-white truncate max-w-[140px] sm:max-w-[240px]">
-                    {plot.empireName}
-                  </h1>
-                  <span className="font-mono text-xs font-bold text-[#4ade80] whitespace-nowrap">
-                    ${plot.ticker}
-                  </span>
-                  {rank === 1 && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#facc15] text-[#15161b] font-mono text-[10px] font-extrabold whitespace-nowrap shrink-0">
-                      <Crown className="w-3 h-3 fill-[#15161b]" />
-                      <span>KING OF THE EMPIRE</span>
-                    </span>
-                  )}
-                  {gainFromFloorPct >= 20 && rank !== 1 && (
-                    <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#facc15]/15 border border-[#facc15]/40 text-[#facc15] font-mono text-[10px] font-bold whitespace-nowrap shrink-0">
-                      <Flame className="w-3 h-3" />
-                      <span>HOT</span>
-                    </span>
-                  )}
-                </div>
-                <div className="hidden sm:flex items-center gap-2 font-mono text-[10px] text-slate-400">
-                  <span>1B Shares</span>
-                  {/^[A-J](10|[1-9])$/.test(plot.coord) && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-[#4ade80]">Plot {plot.coord}</span>
-                    </>
-                  )}
-                  <span aria-hidden="true">·</span>
-                  <span>Founder {shortenAddress(resolvedCreatorWallet)}</span>
-                </div>
-              </div>
+              <span className="absolute -bottom-1 -right-1 px-1 py-0.5 rounded bg-[#4ade80] border border-black font-mono text-[8px] font-black text-black leading-none">
+                TX
+              </span>
             </div>
-          </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
-            {allEmpires.length > 1 && (
-              <>
-                <button
-                  type="button"
-                  onClick={handlePrevEmpire}
-                  aria-label="Previous Empire"
-                  className="min-h-[38px] px-2.5 sm:px-3 rounded-xl bg-[#1c1e26] hover:bg-[#252834] border border-[#2a2c38] hover:border-[#4ade80]/50 text-xs font-bold text-slate-200 hover:text-[#4ade80] flex items-center gap-1 whitespace-nowrap transition-all active:scale-95"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  <span>Prev</span>
-                </button>
-                <span className="font-mono text-[11px] font-bold text-slate-400 px-1 tabular-nums whitespace-nowrap">
-                  #{rank}/{allEmpires.length}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleNextEmpire}
-                  aria-label="Next Empire"
-                  className="min-h-[38px] px-2.5 sm:px-3 rounded-xl bg-[#1c1e26] hover:bg-[#252834] border border-[#2a2c38] hover:border-[#4ade80]/50 text-xs font-bold text-slate-200 hover:text-[#4ade80] flex items-center gap-1 whitespace-nowrap transition-all active:scale-95"
-                >
-                  <span>Next</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </>
-            )}
-
-            {wallet.connected ? (
-              <div className="flex items-center rounded-xl bg-[#1c1e26] border border-[#4ade80]/45 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => onOpenProfileDrawer('none')}
-                  className="min-h-[34px] px-2.5 rounded-lg hover:bg-[#252834] font-mono text-xs font-extrabold text-white flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Wallet className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
-                  <span>{formatUsdt(wallet.usdtBalance)} USDC</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenProfileDrawer('deposit')}
-                  className="min-h-[34px] px-2 rounded-lg bg-[#4ade80] text-[#15161b] font-extrabold text-xs flex items-center gap-1 whitespace-nowrap"
-                >
-                  <Plus className="w-3 h-3 stroke-[2.8]" />
-                  <span className="hidden sm:inline">Deposit</span>
-                </button>
-              </div>
-            ) : (
+            <div className="min-w-0">
+              <h1 className="font-display text-base sm:text-lg font-extrabold text-white truncate">
+                {plot.empireName}
+              </h1>
               <button
                 type="button"
-                onClick={onOpenWalletModal}
-                className="min-h-[38px] px-3 rounded-xl bg-[#4ade80] hover:brightness-110 text-[#15161b] font-extrabold text-xs flex items-center gap-1.5 whitespace-nowrap transition-all active:scale-95"
+                onClick={handleCopyAddress}
+                className="mt-0.5 inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-400 hover:text-white transition-colors"
               >
-                <LogIn className="w-3.5 h-3.5 stroke-[2.5]" />
-                <span>Log in</span>
+                <span>{shortenAddress(resolvedCreatorWallet)}</span>
+                {copiedAddr ? (
+                  <Check className="w-3 h-3 text-[#4ade80]" />
+                ) : (
+                  <Copy className="w-3 h-3 text-slate-500" />
+                )}
               </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <main className="w-full max-w-7xl mx-auto px-3 sm:px-6 pt-4 flex flex-col gap-5">
-        {allEmpires.length > 1 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {allEmpires.map((emp, idx) => {
-              const isActive = (emp.empireId || emp.id) === (plot.empireId || plot.id);
-              return (
-                <button
-                  key={emp.id}
-                  ref={isActive ? carouselActiveRef : null}
-                  type="button"
-                  onClick={() => onSelectEmpire(emp.id)}
-                  className={`min-h-[38px] px-2.5 py-1 rounded-xl border flex items-center gap-2 shrink-0 transition-all active:scale-95 ${
-                    isActive
-                      ? 'bg-[#4ade80]/15 border-[#4ade80] text-white'
-                      : 'bg-[#1c1e26] hover:bg-[#252834] border-[#2a2c38] text-slate-300'
-                  }`}
-                >
-                  <EmpireAvatar
-                    name={emp.empireName}
-                    ticker={emp.ticker}
-                    color={emp.color}
-                    logoUrl={emp.logoUrl}
-                    iconId={emp.iconId}
-                    size="sm"
-                    shape="square"
-                  />
-                  <span className="font-mono text-[11px] font-bold whitespace-nowrap">
-                    #{idx + 1} ${emp.ticker}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Pump.fun 2-Column Coin Page Grid (Left: Chart + Trades/Holders, Right: Buy/Sell + Bonding Curve + Coin Info) */}
-        <div className="grid grid-cols-1 lg:grid-cols-[1.55fr_0.95fr] gap-5 items-start">
-          {/* LEFT COLUMN */}
-          <div className="flex flex-col gap-5 min-w-0">
-            {/* Compact Pump.fun Stats Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="rounded-xl bg-[#0d0e12] border border-white/[0.08] p-3">
-                <div className="text-[11px] font-mono text-slate-400">price</div>
-                <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="font-mono text-sm sm:text-base font-extrabold text-[#4ade80] tabular-nums">
-                    {formatSharePrice(plot.currentPrice)}
-                  </span>
-                  <span className="font-mono text-[10px] font-bold text-[#4ade80] tabular-nums">
-                    +{gainFromFloorPct.toFixed(1)}%
-                  </span>
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-[#0d0e12] border border-white/[0.08] p-3">
-                <div className="text-[11px] font-mono text-slate-400">market cap</div>
-                <div className="mt-1 font-mono text-sm sm:text-base font-extrabold text-white tabular-nums">
-                  {formatCompactUsdt(marketCap)}
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-[#0d0e12] border border-white/[0.08] p-3">
-                <div className="text-[11px] font-mono text-slate-400">liquidity</div>
-                <div className="mt-1 font-mono text-sm sm:text-base font-extrabold text-[#facc15] tabular-nums">
-                  {formatUsdt(plot.liquidityPoolUsdt)}
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-[#0d0e12] border border-white/[0.08] p-3">
-                <div className="text-[11px] font-mono text-slate-400">volume</div>
-                <div className="mt-1 font-mono text-sm sm:text-base font-extrabold text-white tabular-nums">
-                  {formatCompactUsdt(plot.volume24hUsdt)}
-                </div>
-              </div>
             </div>
+          </div>
 
-            {/* Interactive Candlestick / Area Chart */}
+          <div className="text-right shrink-0">
+            <div className="font-mono text-xl sm:text-2xl font-extrabold text-white tabular-nums leading-tight">
+              {formatCompactUsdt(marketCap)}
+            </div>
+            <span
+              className={`inline-block mt-0.5 px-1.5 py-0.5 rounded font-mono text-[11px] font-bold tabular-nums ${
+                isGainPositive
+                  ? 'bg-[#4ade80]/15 text-[#4ade80]'
+                  : 'bg-[#f87171]/15 text-[#f87171]'
+              }`}
+            >
+              {isGainPositive ? '+' : ''}
+              {gainFromFloorPct.toFixed(2)}%
+            </span>
+          </div>
+        </section>
+
+        {/* Pump.fun 2-Column Layout: Left (38vh Chart + Sub-tabs), Right (Desktop Trade Card + Bonding Curve) */}
+        <div className="grid grid-cols-1 lg:grid-cols-[1.55fr_0.95fr] gap-4 items-start">
+          {/* LEFT COLUMN: Immediate Chart + Sub-Tabs */}
+          <div className="flex flex-col gap-3.5 min-w-0">
+            {/* Dotted-Grid Candlestick Chart (38vh height) */}
             <section aria-label="Live Price Chart">
-              <SvgPriceChart plot={plot} tall />
+              <SvgPriceChart plot={plot} tall recentTrades={liveTrades} />
             </section>
 
             {/* Sub-Tabs: Callouts | Holders | About | Pairs */}
             <section
               aria-label="Empire Details"
-              className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] overflow-hidden"
+              className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] overflow-hidden"
             >
               <div className="px-3 sm:px-4 pt-2.5 border-b border-white/[0.08] flex items-center justify-between gap-3">
                 <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
@@ -755,8 +832,8 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
               {detailTab === 'callouts' && (
                 <div className="flex flex-col divide-y divide-white/[0.06]">
-                  {/* Founder / Holder Callouts Feed */}
-                  <div className="p-3.5 sm:p-4 bg-[#090a0e] flex items-start justify-between gap-3">
+                  {/* Holders Only Callouts Card */}
+                  <div className="p-3.5 sm:p-4 bg-[#07080b] flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#4ade80]">
                         {userShares > 0.001 || wallet.address === resolvedCreatorWallet ? (
@@ -767,7 +844,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         <span>
                           {userShares > 0.001 || wallet.address === resolvedCreatorWallet
                             ? 'Holders Only Alpha Unlocked'
-                            : 'Holders Only Alpha Locked'}
+                            : 'Holders Only'}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-slate-300 leading-relaxed">
@@ -776,31 +853,34 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                           : `Buy any amount of $${plot.ticker} shares to unlock live holder callouts and founder momentum signals.`}
                       </p>
                     </div>
+                    <span className="px-2 py-0.5 rounded bg-white/[0.06] font-mono text-[10px] text-slate-300 shrink-0">
+                      {poolStats.holders.length} holders
+                    </span>
                   </div>
 
                   <div className="overflow-x-auto">
                     {liveTrades.length === 0 ? (
                       <div className="p-8 text-center text-xs font-mono text-slate-400">
-                        No trade callouts on ${plot.ticker} yet. Place the first buy on the right!
+                        No trades on ${plot.ticker} yet. Use Buy below to make the first move!
                       </div>
                     ) : (
-                      <table className="w-full text-left text-xs min-w-[560px]">
-                        <thead className="bg-[#15161b] text-slate-400 font-mono text-[11px] border-b border-[#2a2c38]">
+                      <table className="w-full text-left text-xs min-w-[520px]">
+                        <thead className="bg-[#111216] text-slate-400 font-mono text-[11px] border-b border-white/[0.08]">
                           <tr>
-                            <th className="py-3 px-4 font-semibold">account</th>
-                            <th className="py-3 px-3 font-semibold">callout</th>
-                            <th className="py-3 px-3 font-semibold text-right">USDC</th>
-                            <th className="py-3 px-3 font-semibold text-right">{plot.ticker}</th>
-                            <th className="py-3 px-3 font-semibold text-right">time</th>
-                            <th className="py-3 px-4 font-semibold text-right">tx</th>
+                            <th className="py-2.5 px-4 font-semibold">account</th>
+                            <th className="py-2.5 px-3 font-semibold">side</th>
+                            <th className="py-2.5 px-3 font-semibold text-right">USDC</th>
+                            <th className="py-2.5 px-3 font-semibold text-right">{plot.ticker}</th>
+                            <th className="py-2.5 px-3 font-semibold text-right">time</th>
+                            <th className="py-2.5 px-4 font-semibold text-right">tx</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[#2a2c38]">
+                        <tbody className="divide-y divide-white/[0.06]">
                           {liveTrades.map((row) => {
                             const isBuy = row.side === 'BUY';
                             const isMe = wallet.address && row.wallet === wallet.address;
                             return (
-                              <tr key={row.id} className="hover:bg-[#22242e]/80 transition-colors">
+                              <tr key={row.id} className="hover:bg-white/[0.03] transition-colors">
                                 <td className="py-2.5 px-4 font-mono text-sky-300 whitespace-nowrap">
                                   <span>{shortenAddress(row.wallet)}</span>
                                   {isMe && (
@@ -859,21 +939,21 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       No shareholders yet. 100% of {formatShares(BONDING_CURVE_CAP_SHARES)} curve shares are available.
                     </div>
                   ) : (
-                    <table className="w-full text-left text-xs min-w-[480px]">
-                      <thead className="bg-[#15161b] text-slate-400 font-mono text-[11px] border-b border-[#2a2c38]">
+                    <table className="w-full text-left text-xs min-w-[460px]">
+                      <thead className="bg-[#111216] text-slate-400 font-mono text-[11px] border-b border-white/[0.08]">
                         <tr>
-                          <th className="py-3 px-4 font-semibold">#</th>
-                          <th className="py-3 px-3 font-semibold">shareholder</th>
-                          <th className="py-3 px-3 font-semibold text-right">shares</th>
-                          <th className="py-3 px-3 font-semibold text-right">percentage</th>
-                          <th className="py-3 px-4 font-semibold text-right">value</th>
+                          <th className="py-2.5 px-4 font-semibold">#</th>
+                          <th className="py-2.5 px-3 font-semibold">shareholder</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">shares</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">percentage</th>
+                          <th className="py-2.5 px-4 font-semibold text-right">value</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#2a2c38]">
+                      <tbody className="divide-y divide-white/[0.06]">
                         {poolStats.holders.map((holder, idx) => (
                           <tr
                             key={`${holder.wallet}-${idx}`}
-                            className="hover:bg-[#22242e]/80 transition-colors"
+                            className="hover:bg-white/[0.03] transition-colors"
                           >
                             <td className="py-2.5 px-4 font-mono text-slate-400 tabular-nums">
                               {idx + 1}
@@ -910,24 +990,24 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               {detailTab === 'about' && (
                 <div className="p-4 flex flex-col gap-3 text-xs font-mono">
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
                       <div className="text-[10px] text-slate-500">Fixed Supply</div>
                       <div className="mt-1 font-bold text-white tabular-nums">
                         1,000,000,000
                       </div>
                     </div>
-                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
                       <div className="text-[10px] text-slate-500">Curve / Admin Split</div>
                       <div className="mt-1 font-bold text-[#4ade80]">
                         {plot.adminFreeShares > 0 ? '80% / 20%' : '100% / 0%'}
                       </div>
                     </div>
-                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
                       <div className="text-[10px] text-slate-500">10x10 Field Plot</div>
                       <div className="mt-1 font-bold text-white">{plot.coord}</div>
                     </div>
                   </div>
-                  <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3 flex flex-col gap-1.5">
+                  <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3 flex flex-col gap-1.5">
                     <div className="flex justify-between">
                       <span className="text-slate-400">Founder Wallet</span>
                       <span className="text-sky-300">{shortenAddress(resolvedCreatorWallet)}</span>
@@ -946,7 +1026,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
               {detailTab === 'pairs' && (
                 <div className="p-4 flex flex-col gap-3 text-xs font-mono">
-                  <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3.5 flex items-center justify-between gap-3">
+                  <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3.5 flex items-center justify-between gap-3">
                     <div>
                       <div className="font-display text-sm font-extrabold text-white">
                         ${plot.ticker} / SPL-USDC
@@ -961,19 +1041,19 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
                       <div className="text-[10px] text-slate-500">Pool Liquidity</div>
                       <div className="mt-1 font-bold text-[#facc15] tabular-nums">
                         {formatUsdt(plot.liquidityPoolUsdt)}
                       </div>
                     </div>
-                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
                       <div className="text-[10px] text-slate-500">24h Volume</div>
                       <div className="mt-1 font-bold text-white tabular-nums">
                         {formatUsdt(plot.volume24hUsdt)}
                       </div>
                     </div>
-                    <div className="rounded-xl bg-[#090a0e] border border-white/[0.06] p-3">
+                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
                       <div className="text-[10px] text-slate-500">Floor Price</div>
                       <div className="mt-1 font-bold text-slate-300 tabular-nums">
                         {formatSharePrice(baseFloor)}
@@ -983,14 +1063,49 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </div>
               )}
             </section>
+
+            {/* Quick Empire Switcher Carousel below sub-tabs */}
+            {allEmpires.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                {allEmpires.map((emp, idx) => {
+                  const isActive = (emp.empireId || emp.id) === (plot.empireId || plot.id);
+                  return (
+                    <button
+                      key={emp.id}
+                      ref={isActive ? carouselActiveRef : null}
+                      type="button"
+                      onClick={() => onSelectEmpire(emp.id)}
+                      className={`min-h-[36px] px-2.5 py-1 rounded-xl border flex items-center gap-2 shrink-0 transition-all active:scale-95 ${
+                        isActive
+                          ? 'bg-[#4ade80]/15 border-[#4ade80] text-white'
+                          : 'bg-[#0d0e12] hover:bg-[#171922] border-white/[0.08] text-slate-300'
+                      }`}
+                    >
+                      <EmpireAvatar
+                        name={emp.empireName}
+                        ticker={emp.ticker}
+                        color={emp.color}
+                        logoUrl={emp.logoUrl}
+                        iconId={emp.iconId}
+                        size="sm"
+                        shape="square"
+                      />
+                      <span className="font-mono text-[11px] font-bold whitespace-nowrap">
+                        #{idx + 1} ${emp.ticker}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* RIGHT SIDEBAR: BUY / SELL SHARES + BONDING CURVE + EMPIRE CARD */}
-          <aside className="flex flex-col gap-4 lg:sticky lg:top-20">
+          <aside className="flex flex-col gap-4 lg:sticky lg:top-16">
             {/* BUY / SELL Shares Box */}
             <section
               aria-label="Buy and Sell Shares"
-              className="relative rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4 flex flex-col gap-3.5"
+              className="relative rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-3.5"
             >
               <div className="pointer-events-none absolute -top-3 right-3 left-3 z-20 flex flex-col items-center gap-1">
                 <AnimatePresence>
@@ -1014,21 +1129,21 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </AnimatePresence>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#15161b] border border-[#2a2c38]">
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#111216] border border-white/[0.08]">
                 <button
                   type="button"
                   onClick={() => {
                     setTradeTab('buy');
                     setFeedbackMsg(null);
                   }}
-                  className={`min-h-[42px] rounded-lg font-mono text-sm font-extrabold flex items-center justify-center gap-1.5 transition-all active:scale-95 ${
+                  className={`min-h-[40px] rounded-lg font-mono text-sm font-extrabold flex items-center justify-center gap-1.5 transition-all active:scale-95 ${
                     tradeTab === 'buy'
-                      ? 'bg-[#4ade80] text-[#15161b]'
+                      ? 'bg-[#4ade80] text-black'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   <ArrowUpRight className="w-4 h-4 stroke-[2.5]" />
-                  <span>BUY Shares</span>
+                  <span>Buy</span>
                 </button>
                 <button
                   type="button"
@@ -1036,14 +1151,14 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     setTradeTab('sell');
                     setFeedbackMsg(null);
                   }}
-                  className={`min-h-[42px] rounded-lg font-mono text-sm font-extrabold flex items-center justify-center gap-1.5 transition-all active:scale-95 ${
+                  className={`min-h-[40px] rounded-lg font-mono text-sm font-extrabold flex items-center justify-center gap-1.5 transition-all active:scale-95 ${
                     tradeTab === 'sell'
-                      ? 'bg-[#f87171] text-[#15161b]'
+                      ? 'bg-[#f87171] text-black'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   <ArrowDownRight className="w-4 h-4 stroke-[2.5]" />
-                  <span>SELL Shares</span>
+                  <span>Sell</span>
                 </button>
               </div>
 
@@ -1069,7 +1184,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         step="any"
                         value={buyAmountStr}
                         onChange={(e) => setBuyAmountStr(e.target.value)}
-                        className="w-full h-11 rounded-xl bg-[#15161b] border border-[#2a2c38] focus:border-[#4ade80] focus:outline-none px-3.5 pr-16 font-mono text-sm font-bold text-white tabular-nums"
+                        className="w-full h-11 rounded-xl bg-[#111216] border border-white/[0.1] focus:border-[#4ade80] focus:outline-none px-3.5 pr-16 font-mono text-sm font-bold text-white tabular-nums"
                       />
                       <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-[#4ade80]">
                         USDC
@@ -1078,16 +1193,19 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
                     <div className="grid grid-cols-4 gap-1.5 mt-2">
                       {[
-                        { label: 'reset', val: 0 },
+                        { label: '$1', val: 1 },
                         { label: '$5', val: 5 },
-                        { label: '$20', val: 20 },
-                        { label: '$50', val: 50 },
+                        { label: '$10', val: 10 },
+                        {
+                          label: 'Max',
+                          val: Number(Math.max(0, wallet.usdtBalance).toFixed(2)),
+                        },
                       ].map((chip) => (
                         <button
                           key={chip.label}
                           type="button"
                           onClick={() => setBuyAmountStr(String(chip.val))}
-                          className="min-h-[34px] rounded-lg bg-[#15161b] hover:bg-[#252834] border border-[#2a2c38] font-mono text-[11px] font-bold text-slate-200 transition-all active:scale-95"
+                          className="min-h-[34px] rounded-lg bg-[#111216] hover:bg-[#1e2028] border border-white/[0.08] font-mono text-[11px] font-bold text-slate-200 transition-all active:scale-95"
                         >
                           {chip.label}
                         </button>
@@ -1095,7 +1213,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     </div>
                   </div>
 
-                  <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3 flex flex-col gap-1.5 font-mono text-[11px]">
+                  <div className="rounded-xl bg-[#111216] border border-white/[0.08] p-3 flex flex-col gap-1.5 font-mono text-[11px]">
                     <div className="flex justify-between">
                       <span className="text-slate-400">you receive</span>
                       <span className="font-bold text-white tabular-nums">
@@ -1118,75 +1236,20 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     </div>
                   </div>
 
-                  {/* Holders only callout unlock card directly above the green Buy button */}
-                  {(() => {
-                    const isHolderUnlocked =
-                      userShares > 0.001 ||
-                      Boolean(wallet.address && wallet.address === resolvedCreatorWallet);
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => setDetailTab('callouts')}
-                        className={`w-full text-left rounded-xl border p-3 flex items-center justify-between gap-3 transition-colors ${
-                          isHolderUnlocked
-                            ? 'bg-[#4ade80]/10 border-[#4ade80]/35 hover:bg-[#4ade80]/15'
-                            : 'bg-[#121318] border-white/[0.1] hover:border-white/[0.2]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div
-                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                              isHolderUnlocked
-                                ? 'bg-[#4ade80]/20 text-[#4ade80]'
-                                : 'bg-[#facc15]/15 text-[#facc15]'
-                            }`}
-                          >
-                            {isHolderUnlocked ? (
-                              <Unlock className="w-4 h-4" />
-                            ) : (
-                              <Lock className="w-4 h-4" />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-display text-xs font-extrabold text-white truncate">
-                              {isHolderUnlocked
-                                ? 'Holders only · Callouts unlocked'
-                                : 'Holders only'}
-                            </div>
-                            <div className="font-mono text-[10px] text-slate-400 truncate">
-                              {isHolderUnlocked
-                                ? `${liveTrades.length} live callouts · View alpha`
-                                : `Buy $${plot.ticker} to unlock holder callouts`}
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold shrink-0 ${
-                            isHolderUnlocked
-                              ? 'bg-[#4ade80]/20 text-[#4ade80]'
-                              : 'bg-white/[0.08] text-slate-300'
-                          }`}
-                        >
-                          {poolStats.holders.length} holders
-                        </span>
-                      </button>
-                    );
-                  })()}
-
                   <button
                     type="button"
                     onClick={() => void handleExecuteBuy()}
                     disabled={isSubmittingTrade}
-                    className={`w-full min-h-[48px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all ${
+                    className={`w-full min-h-[46px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all ${
                       isSubmittingTrade
-                        ? 'bg-[#4ade80]/60 text-[#15161b] cursor-wait'
-                        : 'bg-[#4ade80] hover:brightness-110 text-[#15161b] shadow-[0_0_24px_rgba(74,222,128,0.35)] active:scale-[0.98]'
+                        ? 'bg-[#4ade80]/60 text-black cursor-wait'
+                        : 'bg-[#4ade80] hover:brightness-110 text-black shadow-[0_0_24px_rgba(74,222,128,0.3)] active:scale-[0.98]'
                     }`}
                   >
                     {!wallet.connected ? (
                       <>
                         <Wallet className="w-4 h-4" />
-                        <span>log in to trade</span>
+                        <span>Log in to trade</span>
                       </>
                     ) : isSubmittingTrade ? (
                       <>
@@ -1194,7 +1257,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         <span>Confirming on Solana...</span>
                       </>
                     ) : (
-                      <span>BUY {plot.ticker} Shares</span>
+                      <span>Buy ${plot.ticker}</span>
                     )}
                   </button>
                 </div>
@@ -1215,7 +1278,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         step="any"
                         value={sellSharesStr}
                         onChange={(e) => setSellSharesStr(e.target.value)}
-                        className="w-full h-11 rounded-xl bg-[#15161b] border border-[#2a2c38] focus:border-[#f87171] focus:outline-none px-3.5 pr-16 font-mono text-sm font-bold text-white tabular-nums"
+                        className="w-full h-11 rounded-xl bg-[#111216] border border-white/[0.1] focus:border-[#f87171] focus:outline-none px-3.5 pr-16 font-mono text-sm font-bold text-white tabular-nums"
                       />
                       <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-[#f87171]">
                         ${plot.ticker}
@@ -1228,15 +1291,15 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                           key={pct}
                           type="button"
                           onClick={() => setSellSharesStr(String(Math.floor(userShares * pct)))}
-                          className="min-h-[34px] rounded-lg bg-[#15161b] hover:bg-[#f87171]/20 border border-[#2a2c38] font-mono text-[11px] font-bold text-slate-200 transition-all active:scale-95"
+                          className="min-h-[34px] rounded-lg bg-[#111216] hover:bg-[#f87171]/20 border border-white/[0.08] font-mono text-[11px] font-bold text-slate-200 transition-all active:scale-95"
                         >
-                          {pct === 1 ? '100%' : `${pct * 100}%`}
+                          {pct === 1 ? 'Max' : `${pct * 100}%`}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  <div className="rounded-xl bg-[#15161b] border border-[#2a2c38] p-3 flex flex-col gap-1.5 font-mono text-[11px]">
+                  <div className="rounded-xl bg-[#111216] border border-white/[0.08] p-3 flex flex-col gap-1.5 font-mono text-[11px]">
                     <div className="flex justify-between">
                       <span className="text-slate-400">you receive</span>
                       <span className="font-bold text-[#4ade80] tabular-nums">
@@ -1255,18 +1318,18 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => void handleExecuteSell()}
+                    onClick={() => void handleExecuteSell(sellShares)}
                     disabled={isSubmittingTrade}
-                    className={`w-full min-h-[48px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all ${
+                    className={`w-full min-h-[46px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all ${
                       isSubmittingTrade
-                        ? 'bg-[#f87171]/60 text-[#15161b] cursor-wait'
-                        : 'bg-[#f87171] hover:brightness-110 text-[#15161b] shadow-[0_0_24px_rgba(248,113,113,0.35)] active:scale-[0.98]'
+                        ? 'bg-[#f87171]/60 text-black cursor-wait'
+                        : 'bg-[#f87171] hover:brightness-110 text-black shadow-[0_0_24px_rgba(248,113,113,0.3)] active:scale-[0.98]'
                     }`}
                   >
                     {!wallet.connected ? (
                       <>
                         <Wallet className="w-4 h-4" />
-                        <span>log in to sell</span>
+                        <span>Log in to sell</span>
                       </>
                     ) : isSubmittingTrade ? (
                       <>
@@ -1274,7 +1337,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         <span>Confirming on Solana...</span>
                       </>
                     ) : (
-                      <span>SELL {plot.ticker} Shares</span>
+                      <span>Sell ${plot.ticker}</span>
                     )}
                   </button>
                 </div>
@@ -1288,56 +1351,71 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   </span>
                 </div>
               )}
-
-              {feedbackMsg && (
-                <div
-                  className={`px-3 py-2 rounded-xl border font-mono text-xs flex items-center justify-between gap-2 ${
-                    feedbackTone === 'error'
-                      ? 'bg-[#f87171]/15 border-[#f87171]/40 text-rose-200'
-                      : 'bg-[#4ade80]/10 border-[#4ade80]/35 text-[#4ade80]'
-                  }`}
-                >
-                  <span>{feedbackMsg}</span>
-                  {lastConfirmedSig && feedbackTone === 'success' && (
-                    <a
-                      href={`https://solscan.io/tx/${lastConfirmedSig}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-bold text-white hover:underline shrink-0"
-                    >
-                      <span>Solscan</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
-                </div>
-              )}
             </section>
 
             {/* Bonding Curve Progress Card */}
-            <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4 flex flex-col gap-2.5">
+            <div className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-2.5">
               <div className="flex items-center justify-between font-mono text-xs">
                 <span className="font-bold text-white">
-                  bonding curve progress: {poolStats.curveFilledPct.toFixed(1)}%
+                  bonding curve progress:{' '}
+                  {liveMeteoraProgress
+                    ? liveMeteoraProgress.progressPct.toFixed(1)
+                    : poolStats.curveFilledPct.toFixed(1)}
+                  %
                 </span>
               </div>
-              <div className="h-3 w-full rounded-full bg-[#15161b] border border-[#2a2c38] overflow-hidden">
+              <div className="h-3 w-full rounded-full bg-[#111216] border border-white/[0.08] overflow-hidden">
                 <div
                   className="h-full bg-[#4ade80] transition-all duration-300"
-                  style={{ width: `${Math.max(3, poolStats.curveFilledPct)}%` }}
+                  style={{
+                    width: `${Math.max(
+                      3,
+                      liveMeteoraProgress
+                        ? liveMeteoraProgress.progressPct
+                        : poolStats.curveFilledPct
+                    )}%`,
+                  }}
                 />
               </div>
               <p className="text-[11px] font-mono text-slate-400 leading-relaxed">
-                When market cap reaches {formatCompactUsdt(GRADUATION_MC_USDT)}, all liquidity graduates. Remaining on curve:{' '}
-                <span className="text-white">
-                  {formatShares(poolStats.remainingCurveShares)} ${plot.ticker}
-                </span>
+                {liveMeteoraProgress ? (
+                  <>
+                    On-chain locked:{' '}
+                    <span className="text-[#4ade80] font-bold">
+                      {liveMeteoraProgress.lockedSolReserve.toFixed(4)} /{' '}
+                      {liveMeteoraProgress.migrationTargetSol} SOL
+                    </span>
+                    . Migrates to locked Meteora DAMM v2 pool.
+                  </>
+                ) : (
+                  <>
+                    Graduates at {METEORA_MIGRATION_TARGET} SOL /{' '}
+                    {formatCompactUsdt(GRADUATION_MC_USDT)} MC. Remaining:{' '}
+                    <span className="text-white">
+                      {formatShares(poolStats.remainingCurveShares)} ${plot.ticker}
+                    </span>
+                  </>
+                )}
               </p>
+              <MeteoraVaultBadge
+                network={plot.meteoraNetwork || 'mainnet-beta'}
+                compact
+              />
+              {onOpenMeteoraTrade && (
+                <button
+                  type="button"
+                  onClick={() => onOpenMeteoraTrade(plot.meteoraPoolAddress)}
+                  className="w-full min-h-[38px] rounded-xl bg-[#151821] hover:bg-[#1e2330] border border-[#4ade80]/35 font-mono text-[11px] font-bold text-[#4ade80] transition-colors"
+                >
+                  Open Meteora Vault (SOL Swap &amp; Live Progress)
+                </button>
+              )}
             </div>
 
-            {/* Empire Card & 0.3% Creator Reward Badge */}
-            <div className="rounded-2xl bg-[#0d0e12] border border-white/[0.08] p-4 flex flex-col gap-3">
+            {/* Empire Creator & 0.3% Creator Reward Card */}
+            <div className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-3">
               <div className="flex items-start gap-3">
-                <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-[#15161b]">
+                <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-[#111216]">
                   <EmpireAvatar
                     name={plot.empireName}
                     ticker={plot.ticker}
@@ -1395,18 +1473,15 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       )}
                     </button>
                   </div>
-                  <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded bg-[#facc15]/15 border border-[#facc15]/40 font-mono text-[10px] font-bold text-[#facc15]">
-                    0.3% Creator Reward on every trade
-                  </div>
                 </div>
               </div>
 
-              <div className="pt-2.5 border-t border-[#2a2c38] flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+              <div className="pt-2.5 border-t border-white/[0.08] flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
                 <span className="text-[#facc15] font-bold tabular-nums">
                   Earned: {formatUsdt(plot.creatorRewardsEarned ?? 0, 4)} USDC
                 </span>
-                <span className="flex items-center gap-1 truncate">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#4ade80] shrink-0" />
+                <span className="flex items-center gap-1 truncate text-[#4ade80]">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                   <span>0.3% Creator Reward</span>
                 </span>
               </div>
@@ -1414,6 +1489,158 @@ export const TradePanel: React.FC<TradePanelProps> = ({
           </aside>
         </div>
       </main>
+
+      {/* ALWAYS-VISIBLE STICKY BOTTOM BAR (Visible Immediately Without Scrolling) */}
+      <div className="fixed bottom-0 left-0 right-0 z-50 bg-black/95 backdrop-blur-xl border-t border-gray-900 p-3">
+        <div className="max-w-3xl mx-auto flex flex-col gap-2">
+          {/* Feedback / Confirmation Status Banner inside Sticky Bar */}
+          {feedbackMsg && (
+            <div
+              className={`px-3 py-1.5 rounded-xl border font-mono text-[11px] flex items-center justify-between gap-2 ${
+                feedbackTone === 'error'
+                  ? 'bg-[#f87171]/15 border-[#f87171]/40 text-rose-200'
+                  : 'bg-[#4ade80]/10 border-[#4ade80]/35 text-[#4ade80]'
+              }`}
+            >
+              <span className="truncate">{feedbackMsg}</span>
+              {lastConfirmedSig && feedbackTone === 'success' && (
+                <a
+                  href={`https://solscan.io/tx/${lastConfirmedSig}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-bold text-white hover:underline shrink-0"
+                >
+                  <span>Solscan</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          )}
+
+          {/* Optional Quick-Buy Input Row when toggled at $0 balance */}
+          {!hasUsdcBalance && showQuickBuySheet && (
+            <div className="flex items-center gap-1.5">
+              {[1, 5, 10].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => void handleExecuteBuy(amt)}
+                  disabled={isSubmittingTrade}
+                  className="flex-1 min-h-[36px] rounded-full bg-[#111216] hover:bg-[#1e2028] border border-white/[0.12] font-mono text-xs font-bold text-white"
+                >
+                  ${amt}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowQuickBuySheet(false);
+                  if (!wallet.connected) onOpenWalletModal();
+                  else onOpenProfileDrawer('deposit');
+                }}
+                className="px-3.5 min-h-[36px] rounded-full bg-[#4ade80]/15 border border-[#4ade80]/40 font-mono text-xs font-bold text-[#4ade80]"
+              >
+                Add Funds
+              </button>
+            </div>
+          )}
+
+          {/* Top Info Line: Balance + 0.3% Creator Reward */}
+          <div className="flex items-center justify-between text-[10px] font-mono px-1">
+            <span className="text-slate-400 tabular-nums">
+              Bal: <strong className="text-white">{formatUsdt(wallet.usdtBalance)}</strong> USDC
+              {userShares > 0.001 && (
+                <span className="text-[#4ade80] ml-2">
+                  · Held {formatShares(userShares)} ${plot.ticker}
+                </span>
+              )}
+            </span>
+            <span className="text-[#facc15] font-semibold">0.3% Creator Reward</span>
+          </div>
+
+          {!hasUsdcBalance ? (
+            /* $0 USDC Balance: Full-Width Mint-Green ↓ Deposit Pill + Quick Buy */
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!wallet.connected) onOpenWalletModal();
+                  else onOpenProfileDrawer('deposit');
+                }}
+                className="flex-1 min-h-[46px] rounded-full bg-[#4ade80] hover:brightness-110 text-black font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-[0_0_24px_rgba(74,222,128,0.3)] transition-all active:scale-[0.98]"
+              >
+                <span>↓ Deposit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowQuickBuySheet((prev) => !prev)}
+                className="px-4 min-h-[46px] rounded-full bg-[#15171e] hover:bg-[#1e212b] border border-white/[0.12] text-white font-bold text-xs whitespace-nowrap transition-all active:scale-[0.98]"
+              >
+                Quick Buy
+              </button>
+            </div>
+          ) : (
+            /* Funded USDC Balance: Quick Amounts ($1, $5, $10, Max) + Side-by-Side Buy & Sell */
+            <div className="flex flex-col gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
+                {[
+                  { label: '$1', val: 1 },
+                  { label: '$5', val: 5 },
+                  { label: '$10', val: 10 },
+                  {
+                    label: 'Max',
+                    val: Number(Math.max(0, wallet.usdtBalance).toFixed(2)),
+                  },
+                ].map((chip) => {
+                  const selected = Math.abs(buyUsdt - chip.val) < 0.001;
+                  return (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => setBuyAmountStr(String(chip.val))}
+                      className={`min-h-[32px] rounded-full font-mono text-xs font-bold transition-all active:scale-95 ${
+                        selected
+                          ? 'bg-white text-black'
+                          : 'bg-[#14161c] hover:bg-[#1d2028] border border-white/[0.08] text-slate-200'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isSubmittingTrade}
+                  onClick={() => void handleExecuteBuy(buyUsdt > 0 ? buyUsdt : 1)}
+                  className="min-h-[46px] rounded-full bg-[#4ade80] hover:brightness-110 text-black font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-[0_0_20px_rgba(74,222,128,0.28)] transition-all active:scale-[0.98] disabled:opacity-60"
+                >
+                  {isSubmittingTrade ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <span>Buy ${buyUsdt > 0 ? buyUsdt.toFixed(buyUsdt % 1 === 0 ? 0 : 2) : '1'}</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSubmittingTrade}
+                  onClick={() => void handleExecuteSell()}
+                  className="min-h-[46px] rounded-full bg-[#f87171] hover:brightness-110 text-black font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-[0_0_20px_rgba(248,113,113,0.25)] transition-all active:scale-[0.98] disabled:opacity-60"
+                >
+                  {isSubmittingTrade ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <span>Sell</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 };

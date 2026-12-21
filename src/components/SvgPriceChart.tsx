@@ -4,8 +4,16 @@ import { BASE_FLOOR_PRICE_USDT } from '../config/constants';
 import { Plot, PricePoint } from '../types/territory';
 import { formatSharePrice, formatUsdt } from '../utils/bondingCurve';
 
-type Timeframe = '1H' | '4H' | '1D' | '1W';
+type Timeframe = '1m' | '5m' | '15m' | '1H' | '4H';
 type ChartMode = 'candles' | 'area';
+
+export interface ChartTraderBubble {
+  id: string;
+  side: 'BUY' | 'SELL';
+  wallet: string;
+  usdtAmount: number;
+  timestamp: number;
+}
 
 interface NormalizedCandle {
   timestamp: number;
@@ -22,12 +30,13 @@ interface NormalizedCandle {
 interface SvgPriceChartProps {
   plot: Plot;
   tall?: boolean;
+  recentTrades?: ChartTraderBubble[];
 }
 
 function formatAxisTime(ts: number, tf: Timeframe): string {
   const d = new Date(ts);
-  if (tf === '1W' || tf === '1D') {
-    return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  if (tf === '4H') {
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
@@ -68,38 +77,32 @@ function buildTimeframeCandles(
 ): NormalizedCandle[] {
   if (normalized.length === 0) return [];
 
-  if (tf === '1H') {
-    const tail = normalized.slice(-18);
-    if (tail.length >= 2 || tail.length === 0) return tail;
-    const first = tail[0];
-    return [
-      {
-        timestamp: first.timestamp - 60_000,
-        label: 'Open',
-        open: floorPrice,
-        high: Math.max(floorPrice, first.open),
-        low: floorPrice,
-        close: first.open,
-        volumeUsdt: 0,
-        isBull: true,
-      },
-      first,
-    ];
-  }
-
-  if (tf === '4H') {
-    return normalized.slice(-24);
-  }
-
-  if (tf === '1D') {
-    return normalized.slice(-36);
-  }
-
-  return normalized;
+  const sliceCount =
+    tf === '1m' ? 12 : tf === '5m' ? 16 : tf === '15m' ? 20 : tf === '1H' ? 26 : 36;
+  const tail = normalized.slice(-sliceCount);
+  if (tail.length >= 2) return tail;
+  const first = tail[0];
+  return [
+    {
+      timestamp: first.timestamp - 60_000,
+      label: 'Open',
+      open: floorPrice,
+      high: Math.max(floorPrice, first.open),
+      low: floorPrice,
+      close: first.open,
+      volumeUsdt: 0,
+      isBull: true,
+    },
+    first,
+  ];
 }
 
-export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false }) => {
-  const [timeframe, setTimeframe] = useState<Timeframe>('1H');
+export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({
+  plot,
+  tall = false,
+  recentTrades = [],
+}) => {
+  const [timeframe, setTimeframe] = useState<Timeframe>('1m');
   const [chartMode, setChartMode] = useState<ChartMode>('candles');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [liveFlash, setLiveFlash] = useState<'buy' | 'sell' | null>(null);
@@ -141,7 +144,7 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
 
   if (candles.length === 0) {
     return (
-      <div className="h-52 flex items-center justify-center rounded-2xl bg-[#15161b] border border-[#2a2c38] text-xs font-mono text-slate-400">
+      <div className="h-[38vh] min-h-[240px] flex items-center justify-center rounded-2xl bg-[#000000] border border-white/[0.08] text-xs font-mono text-slate-400">
         Awaiting first bonding curve trade
       </div>
     );
@@ -149,13 +152,13 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
 
   // Geometry constants
   const width = 420;
-  const height = 216;
+  const height = 224;
   const padLeft = 8;
-  const padRight = 64;
-  const padTop = 18;
-  const priceHeight = 122;
+  const padRight = 66;
+  const padTop = 22;
+  const priceHeight = 128;
   const priceBottom = padTop + priceHeight;
-  const volTop = 152;
+  const volTop = 160;
   const volHeight = 36;
   const volBottom = volTop + volHeight;
   const chartW = width - padLeft - padRight;
@@ -167,8 +170,8 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
   const rawMax = Math.max(...highs);
   const minSpread = Math.max(1e-8, floorPrice * 0.14);
   const spread = Math.max(minSpread, rawMax - rawMin);
-  const minP = Math.max(floorPrice * 0.72, rawMin - spread * 0.14);
-  const maxP = rawMax + spread * 0.18;
+  const minP = Math.max(floorPrice * 0.72, rawMin - spread * 0.16);
+  const maxP = rawMax + spread * 0.2;
 
   const priceToY = (p: number) =>
     padTop + (1 - (p - minP) / Math.max(1e-12, maxP - minP)) * priceHeight;
@@ -199,6 +202,69 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
       volH: barH,
     };
   });
+
+  // Highest and lowest candles for ▲ High and ▼ Low markers
+  let highestCandle = coords[0];
+  let lowestCandle = coords[0];
+  for (const c of coords) {
+    if (c.high >= highestCandle.high) highestCandle = c;
+    if (c.low <= lowestCandle.low) lowestCandle = c;
+  }
+
+  // Live trader avatar bubbles mapped onto recent trade candles
+  const traderBubbles = (() => {
+    const out: Array<{
+      key: string;
+      x: number;
+      y: number;
+      isBuy: boolean;
+      initials: string;
+    }> = [];
+    const trades = recentTrades.slice(0, 5);
+    if (trades.length > 0) {
+      trades.forEach((tr, i) => {
+        // Match closest candle by timestamp, or spread across latest candles
+        let best = coords[Math.max(0, coords.length - 1 - i)];
+        let bestDiff = Infinity;
+        for (const c of coords) {
+          const diff = Math.abs(c.timestamp - tr.timestamp);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            best = c;
+          }
+        }
+        const isBuy = tr.side === 'BUY';
+        const rawY = isBuy ? best.lowY + 11 : best.highY - 11;
+        const clampedY = Math.max(padTop + 8, Math.min(priceBottom - 8, rawY));
+        const cleanAddr = tr.wallet.replace(/[^a-zA-Z0-9]/g, '');
+        const initials = (cleanAddr.slice(0, 2) || (isBuy ? 'B' : 'S')).toUpperCase();
+        out.push({
+          key: `bubble-${tr.id}`,
+          x: best.x,
+          y: clampedY,
+          isBuy,
+          initials,
+        });
+      });
+      return out;
+    }
+
+    // Fallback from candle tradeSide markers
+    coords.forEach((c) => {
+      if (c.tradeSide !== 'buy' && c.tradeSide !== 'sell') return;
+      const isBuy = c.tradeSide === 'buy';
+      const rawY = isBuy ? c.lowY + 11 : c.highY - 11;
+      const clampedY = Math.max(padTop + 8, Math.min(priceBottom - 8, rawY));
+      out.push({
+        key: `marker-${c.idx}-${c.timestamp}`,
+        x: c.x,
+        y: clampedY,
+        isBuy,
+        initials: isBuy ? 'B' : 'S',
+      });
+    });
+    return out.slice(-5);
+  })();
 
   // Smooth cubic bezier path for Neon Area mode
   const buildSmoothPath = (pts: typeof coords) => {
@@ -274,21 +340,12 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
   const tooltipOnLeft = hoveredRatio > 0.56;
 
   return (
-    <div className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-3 sm:p-3.5 shadow-inner">
-      {/* Chart Header: ● LIVE + Live/Hovered Price + Mode Toggle + Timeframes */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-        <div className="flex items-center flex-wrap gap-2">
-          {/* Pulsing LIVE indicator */}
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#4ade80]/12 border border-[#4ade80]/35 text-[#4ade80] font-mono text-[10px] font-extrabold tracking-wider">
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#4ade80] opacity-80" />
-              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#4ade80]" />
-            </span>
-            LIVE
-          </span>
-
+    <div className="rounded-2xl bg-[#000000] border border-white/[0.08] p-2.5 sm:p-3.5 shadow-inner flex flex-col">
+      {/* Top Row: Live Price + Mode Toggle */}
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <div className="flex items-center gap-2 min-w-0">
           <span
-            className={`font-mono font-extrabold tabular-nums text-sm transition-colors ${
+            className={`font-mono font-extrabold tabular-nums text-xs sm:text-sm transition-colors truncate ${
               liveFlash === 'buy'
                 ? 'text-[#4ade80]'
                 : liveFlash === 'sell'
@@ -300,7 +357,7 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
           </span>
 
           <span
-            className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
+            className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded ${
               isPeriodPositive
                 ? 'bg-[#4ade80]/15 text-[#4ade80]'
                 : 'bg-[#f87171]/15 text-[#f87171]'
@@ -315,64 +372,42 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
           </span>
         </div>
 
-        {/* Controls: Candlesticks vs Neon Area + Timeframes */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#1c1e26] border border-[#2a2c38]">
-            <button
-              type="button"
-              onClick={() => setChartMode('candles')}
-              title="Candlestick Chart"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-mono text-[10px] font-bold transition-colors ${
-                chartMode === 'candles'
-                  ? 'bg-[#4ade80] text-[#15161b]'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <CandlestickChart className="w-3 h-3" />
-              <span>Candles</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setChartMode('area')}
-              title="Neon Area Chart"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-mono text-[10px] font-bold transition-colors ${
-                chartMode === 'area'
-                  ? 'bg-[#4ade80] text-[#15161b]'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <TrendingUp className="w-3 h-3" />
-              <span>Area</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#1c1e26] border border-[#2a2c38]">
-            {(['1H', '4H', '1D', '1W'] as const).map((tf) => (
-              <button
-                key={tf}
-                type="button"
-                onClick={() => {
-                  setTimeframe(tf);
-                  setHoverIdx(null);
-                }}
-                className={`px-2 py-1 rounded-md font-mono text-[10px] font-bold transition-colors ${
-                  timeframe === tf
-                    ? 'bg-white text-black'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {tf}
-              </button>
-            ))}
-          </div>
+        {/* Candles vs Area Toggle */}
+        <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#111216] border border-white/[0.08] shrink-0">
+          <button
+            type="button"
+            onClick={() => setChartMode('candles')}
+            title="Candlestick Chart"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-mono text-[10px] font-bold transition-colors ${
+              chartMode === 'candles'
+                ? 'bg-[#4ade80] text-black'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <CandlestickChart className="w-3 h-3" />
+            <span>Candles</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setChartMode('area')}
+            title="Neon Area Chart"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-mono text-[10px] font-bold transition-colors ${
+              chartMode === 'area'
+                ? 'bg-[#4ade80] text-black'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <TrendingUp className="w-3 h-3" />
+            <span>Area</span>
+          </button>
         </div>
       </div>
 
-      {/* Interactive SVG Canvas + Floating Crosshair Tooltip */}
+      {/* Interactive Dotted-Grid SVG Canvas (38vh height on detail screen) */}
       <div className="relative w-full">
         {hoveredCandle && (
           <div
-            className={`pointer-events-none absolute top-1.5 z-20 rounded-xl bg-[#1c1e26]/95 border px-2.5 py-2 shadow-xl backdrop-blur-md text-[10px] font-mono transition-all ${
+            className={`pointer-events-none absolute top-1.5 z-20 rounded-xl bg-[#111216]/95 border px-2.5 py-2 shadow-xl backdrop-blur-md text-[10px] font-mono transition-all ${
               hoveredCandle.isBull ? 'border-[#4ade80]/50' : 'border-[#f87171]/50'
             } ${tooltipOnLeft ? 'left-2' : 'right-16'}`}
           >
@@ -384,10 +419,10 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                 <span
                   className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
                     hoveredCandle.tradeSide === 'buy'
-                      ? 'bg-[#4ade80] text-[#15161b]'
+                      ? 'bg-[#4ade80] text-black'
                       : hoveredCandle.tradeSide === 'sell'
-                      ? 'bg-[#f87171] text-[#15161b]'
-                      : 'bg-[#facc15] text-[#15161b]'
+                      ? 'bg-[#f87171] text-black'
+                      : 'bg-[#facc15] text-black'
                   }`}
                 >
                   {hoveredCandle.tradeSide}
@@ -416,8 +451,9 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
         <svg
           ref={svgRef}
           viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="none"
           className={`w-full touch-none select-none cursor-crosshair overflow-visible ${
-            tall ? 'h-64 sm:h-80' : 'h-48 sm:h-52'
+            tall ? 'h-[38vh] min-h-[230px] max-h-[370px]' : 'h-48 sm:h-52'
           }`}
           onPointerDown={(e) => updateHoverFromPointer(e.clientX)}
           onPointerMove={(e) => updateHoverFromPointer(e.clientX)}
@@ -431,15 +467,15 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
             </linearGradient>
             <pattern
               id={`dotted-grid-${plot.id}`}
-              width="14"
-              height="14"
+              width="12"
+              height="12"
               patternUnits="userSpaceOnUse"
             >
-              <circle cx="2" cy="2" r="0.95" fill="rgba(255,255,255,0.12)" />
+              <circle cx="2" cy="2" r="0.95" fill="rgba(255,255,255,0.14)" />
             </pattern>
           </defs>
 
-          {/* Dotted matrix backdrop across chart area */}
+          {/* Pure Black Dotted Matrix Backdrop */}
           <rect
             x={padLeft}
             y={padTop}
@@ -456,7 +492,7 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                 y1={tick.y}
                 x2={width - padRight}
                 y2={tick.y}
-                stroke="#2a2c38"
+                stroke="rgba(255,255,255,0.08)"
                 strokeDasharray="1.5 4"
                 strokeWidth="0.9"
               />
@@ -478,7 +514,7 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
             y1={volTop - 4}
             x2={width - padRight}
             y2={volTop - 4}
-            stroke="#2a2c38"
+            stroke="rgba(255,255,255,0.08)"
             strokeWidth="0.8"
           />
 
@@ -490,19 +526,10 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                 y1={floorY}
                 x2={width - padRight}
                 y2={floorY}
-                stroke="rgba(250, 204, 21, 0.3)"
+                stroke="rgba(250, 204, 21, 0.28)"
                 strokeDasharray="4 3"
                 strokeWidth="1"
               />
-              <text
-                x={padLeft + 4}
-                y={Math.max(padTop + 9, floorY - 3)}
-                fill="rgba(250, 204, 21, 0.7)"
-                fontSize="8"
-                fontFamily="JetBrains Mono, monospace"
-              >
-                Floor {formatSharePrice(floorPrice)}
-              </text>
             </g>
           )}
 
@@ -539,11 +566,10 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                     ? '#4ade80'
                     : '#f87171';
                 const bodyTop = Math.min(c.openY, c.closeY);
-                const bodyH = Math.max(2.6, Math.abs(c.closeY - c.openY));
+                const bodyH = Math.max(2.8, Math.abs(c.closeY - c.openY));
 
                 return (
                   <g key={`candle-${c.idx}-${c.timestamp}`}>
-                    {/* Real-time pulse glow behind newest candle on Buy/Sell */}
                     {isLast && liveFlash && (
                       <rect
                         x={c.x - candleW / 2 - 4}
@@ -563,7 +589,6 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                       </rect>
                     )}
 
-                    {/* High / Low Wick */}
                     <line
                       x1={c.x}
                       y1={c.highY}
@@ -574,7 +599,6 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                       strokeLinecap="round"
                     />
 
-                    {/* OHLC Body */}
                     <rect
                       x={c.x - candleW / 2}
                       y={bodyTop}
@@ -605,7 +629,6 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                 strokeLinecap="round"
                 style={{ filter: `drop-shadow(0 0 6px ${areaStrokeColor}99)` }}
               />
-              {/* Pulsing Live Tip Dot */}
               <circle
                 cx={lastCandle.x}
                 cy={lastCandle.closeY}
@@ -631,55 +654,67 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                 cy={lastCandle.closeY}
                 r="3.8"
                 fill={liveTagColor}
-                stroke="#15161b"
+                stroke="#000000"
                 strokeWidth="1.5"
               />
             </g>
           )}
 
-          {/* Plot B (Buy) and S (Sell) Trade Markers right on the chart */}
-          {coords.map((c) => {
-            if (c.tradeSide !== 'buy' && c.tradeSide !== 'sell') return null;
-            const isBuy = c.tradeSide === 'buy';
-            const badgeColor = isBuy ? '#4ade80' : '#f87171';
-            const rawMarkerY =
-              chartMode === 'candles'
-                ? isBuy
-                  ? c.lowY + 11
-                  : c.highY - 11
-                : isBuy
-                ? c.closeY + 12
-                : c.closeY - 12;
-            const markerY = Math.max(
-              padTop + 7,
-              Math.min(priceBottom - 7, rawMarkerY)
-            );
+          {/* ▲ High and ▼ Low Markers */}
+          <g>
+            <text
+              x={Math.max(padLeft + 34, Math.min(width - padRight - 36, highestCandle.x))}
+              y={Math.max(padTop - 7, highestCandle.highY - 5)}
+              textAnchor="middle"
+              fill="#4ade80"
+              fontSize="8"
+              fontWeight="700"
+              fontFamily="JetBrains Mono, monospace"
+            >
+              ▲ High {formatSharePrice(highestCandle.high)}
+            </text>
+            <text
+              x={Math.max(padLeft + 34, Math.min(width - padRight - 36, lowestCandle.x))}
+              y={Math.min(priceBottom - 2, lowestCandle.lowY + 11)}
+              textAnchor="middle"
+              fill="#f87171"
+              fontSize="8"
+              fontWeight="700"
+              fontFamily="JetBrains Mono, monospace"
+            >
+              ▼ Low {formatSharePrice(lowestCandle.low)}
+            </text>
+          </g>
+
+          {/* Live Trader Avatar Bubbles */}
+          {traderBubbles.map((b) => {
+            const bg = b.isBuy ? '#4ade80' : '#f87171';
             return (
-              <g key={`marker-${c.idx}-${c.timestamp}`}>
+              <g key={b.key}>
                 <circle
-                  cx={c.x}
-                  cy={markerY}
-                  r="6.2"
-                  fill={badgeColor}
-                  stroke="#15161b"
-                  strokeWidth="1.4"
+                  cx={b.x}
+                  cy={b.y}
+                  r="7"
+                  fill="#0b0c10"
+                  stroke={bg}
+                  strokeWidth="1.5"
                 />
                 <text
-                  x={c.x}
-                  y={markerY + 3}
+                  x={b.x}
+                  y={b.y + 2.6}
                   textAnchor="middle"
-                  fill="#15161b"
-                  fontSize="8"
+                  fill={bg}
+                  fontSize="6.8"
                   fontWeight="800"
                   fontFamily="JetBrains Mono, monospace"
                 >
-                  {isBuy ? 'B' : 'S'}
+                  {b.initials}
                 </text>
               </g>
             );
           })}
 
-          {/* Horizontal Live Current-Price Dashed Line + Glowing Right Y-Axis Tag */}
+          {/* Horizontal Live Current-Price Dashed Line + Right-Axis Green Price Pill */}
           <g>
             <line
               x1={padLeft}
@@ -694,17 +729,17 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
             <rect
               x={width - padRight + 2}
               y={Math.max(padTop - 8, Math.min(priceBottom - 10, lastCandle.closeY - 9))}
-              width={59}
+              width={61}
               height={18}
-              rx={4}
+              rx={9}
               fill={liveTagColor}
               style={{ filter: `drop-shadow(0 0 8px ${liveTagColor}99)` }}
             />
             <text
-              x={width - padRight + 31.5}
+              x={width - padRight + 32.5}
               y={Math.max(padTop - 8, Math.min(priceBottom - 10, lastCandle.closeY - 9)) + 12}
               textAnchor="middle"
-              fill="#15161b"
+              fill="#000000"
               fontSize="8"
               fontWeight="800"
               fontFamily="JetBrains Mono, monospace"
@@ -742,19 +777,18 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
                 stroke="#ffffff"
                 strokeWidth="1.6"
               />
-              {/* Hovered price badge on right Y-axis */}
               <rect
                 x={width - padRight + 2}
                 y={Math.max(padTop - 8, Math.min(priceBottom - 10, hoveredCandle.closeY - 8.5))}
-                width={59}
+                width={61}
                 height={17}
-                rx={4}
-                fill="#2e3140"
+                rx={8.5}
+                fill="#1e2028"
                 stroke="#94a3b8"
                 strokeWidth="0.8"
               />
               <text
-                x={width - padRight + 31.5}
+                x={width - padRight + 32.5}
                 y={Math.max(padTop - 8, Math.min(priceBottom - 10, hoveredCandle.closeY - 8.5)) + 11.5}
                 textAnchor="middle"
                 fill="#ffffff"
@@ -788,6 +822,36 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({ plot, tall = false
             );
           })}
         </svg>
+      </div>
+
+      {/* Timeframe Bar: 1m | 5m | 15m | 1H | 4H */}
+      <div className="mt-2 pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          {(['1m', '5m', '15m', '1H', '4H'] as const).map((tf) => {
+            const active = timeframe === tf;
+            return (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => {
+                  setTimeframe(tf);
+                  setHoverIdx(null);
+                }}
+                className={`min-h-[30px] px-2.5 rounded-lg font-mono text-[11px] font-bold transition-colors ${
+                  active
+                    ? 'bg-white text-black'
+                    : 'text-slate-400 hover:text-white hover:bg-white/[0.06]'
+                }`}
+              >
+                {tf}
+              </button>
+            );
+          })}
+        </div>
+
+        <span className="font-mono text-[10px] text-slate-500">
+          Vol {formatUsdt(totalPeriodVol, 0)}
+        </span>
       </div>
     </div>
   );

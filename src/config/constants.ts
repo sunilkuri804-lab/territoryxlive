@@ -8,8 +8,17 @@ export const PRIVY_APP_ID =
 export const ADMIN_EMAIL = 'sunilkuri804@gmail.com';
 
 // Locked Admin Phantom Wallet Address for 0.7% Admin Fee routing
+export const ADMIN_FEE_WALLET = '9XEcqn4CfftDGx3DJLdHgPc7KoF9YPUgeQvHaBztCEt2';
 export const ADMIN_PHANTOM_WALLET =
-  import.meta.env.VITE_ADMIN_WALLET || 'FC5EpkBBoS85atoLLERYoTZFEP7ofk9PuwceCc1s1kQS';
+  import.meta.env.VITE_ADMIN_WALLET || ADMIN_FEE_WALLET;
+
+// Official Meteora Dynamic Bonding Curve Smart Contract
+export const METEORA_DBC_PROGRAM_ID = 'dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN';
+export const METEORA_MIGRATION_TARGET_SOL = 85;
+export const METEORA_DEVNET_RPC_URL =
+  import.meta.env.VITE_SOLANA_DEVNET_RPC || 'https://api.devnet.solana.com';
+export const METEORA_DEFAULT_CONFIG_ADDRESS =
+  import.meta.env.VITE_METEORA_CONFIG_ADDRESS || '';
 
 // Solana Mainnet Two-Currency Configuration (USDC & SOL Only)
 export const SOLANA_RPC_URL =
@@ -25,7 +34,7 @@ export const MIN_SOL_FOR_GAS = 0.002;
 export const SOLANA_USDT_MINT = SOLANA_USDC_MINT;
 export const SOLANA_USDT_DECIMALS = SOLANA_USDC_DECIMALS;
 export const LIQUIDITY_POOL_VAULT_WALLET =
-  import.meta.env.VITE_LIQUIDITY_POOL_VAULT || ADMIN_PHANTOM_WALLET;
+  import.meta.env.VITE_LIQUIDITY_POOL_VAULT || METEORA_DBC_PROGRAM_ID;
 
 export function isAdminIdentity(
   email?: string | null,
@@ -38,8 +47,9 @@ export function isAdminIdentity(
   const normalizedWallet = (walletAddress ?? '').trim();
   return Boolean(
     normalizedWallet &&
-      (normalizedWallet === 'FC5EpkBBoS85atoLLERYoTZFEP7ofk9PuwceCc1s1kQS' ||
-        normalizedWallet === ADMIN_PHANTOM_WALLET)
+      (normalizedWallet === ADMIN_FEE_WALLET ||
+        normalizedWallet === ADMIN_PHANTOM_WALLET ||
+        normalizedWallet === 'FC5EpkBBoS85atoLLERYoTZFEP7ofk9PuwceCc1s1kQS')
   );
 }
 

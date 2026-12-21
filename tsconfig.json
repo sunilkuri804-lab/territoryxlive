@@ -19,6 +19,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@solana/web3-v1": [
+        "./node_modules/@meteora-ag/dynamic-bonding-curve-sdk/node_modules/@solana/web3.js/lib/index.d.ts"
       ]
     },
     "allowImportingTsExtensions": true,

@@ -95,6 +95,11 @@ import { EmpireFieldGrid } from './components/EmpireFieldGrid';
 import { BottomNavDock } from './components/BottomNavDock';
 import { TrophyLeaderboardView } from './components/TrophyLeaderboardView';
 import { WalletPortfolioView } from './components/WalletPortfolioView';
+import {
+  MeteoraVaultModal,
+  type MeteoraModalTab,
+} from './components/MeteoraVaultModal';
+import { getPhantomProvider } from './lib/meteoraDbc';
 
 const FIELD_ROW_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 
@@ -147,6 +152,22 @@ export default function App() {
   const [isProfileDrawerOpen, setIsProfileDrawerOpen] = useState(false);
   const [profileInitialAction, setProfileInitialAction] = useState<'none' | 'deposit'>('none');
   const [isAdminTreasuryModalOpen, setIsAdminTreasuryModalOpen] = useState(false);
+  const [isMeteoraModalOpen, setIsMeteoraModalOpen] = useState(false);
+  const [meteoraModalTab, setMeteoraModalTab] = useState<MeteoraModalTab>('launch');
+  const [meteoraTargetPool, setMeteoraTargetPool] = useState<string>('');
+  const [connectedPhantomAddress, setConnectedPhantomAddress] = useState<string | null>(() => {
+    const p = getPhantomProvider();
+    return p?.publicKey?.toBase58?.() || null;
+  });
+
+  const openMeteoraVault = useCallback(
+    (tab: MeteoraModalTab = 'launch', poolAddress = '') => {
+      setMeteoraModalTab(tab);
+      setMeteoraTargetPool(poolAddress);
+      setIsMeteoraModalOpen(true);
+    },
+    []
+  );
 
   const [recentTradeFlash, setRecentTradeFlash] = useState<{
     empireKey: string;
@@ -563,8 +584,89 @@ export default function App() {
     }
   }, [activeTab, isAdmin, isAdminTreasuryModalOpen]);
 
+  // Real 1-Step Mobile Back Button Navigation (Browser History Sync)
+  const historyInitializedRef = React.useRef(false);
+  const isApplyingPopstateRef = React.useRef(false);
+  const lastHistoryKeyRef = React.useRef<string>('');
+  const prevSelectedPlotIdRef = React.useRef<string | null>(null);
+
+  const navigateBackOneStep = useCallback((fallbackReset: () => void) => {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.history.state?.depth === 'number' &&
+      window.history.state.depth > 0
+    ) {
+      window.history.back();
+      return;
+    }
+    fallbackReset();
+  }, []);
+
   useEffect(() => {
-    const enforceAdminRouteGuard = () => {
+    if (typeof window === 'undefined' || !wallet.connected) return;
+    const navSnapshot = {
+      tab: activeTab,
+      selectedPlotId,
+      tradeTab: tradeInitialTab,
+      isProfileOpen: isProfileDrawerOpen,
+      profileAction: profileInitialAction,
+      isCreateOpen: isCreateModalOpen,
+      isHowItWorksOpen,
+      isLoginOpen: isLoginModalOpen,
+      isAdminTreasuryOpen: isAdminTreasuryModalOpen,
+      isMeteoraOpen: isMeteoraModalOpen,
+      isSearchOpen,
+    };
+    const navKey = JSON.stringify(navSnapshot);
+
+    if (!historyInitializedRef.current) {
+      window.history.replaceState({ txNav: navSnapshot, depth: 0 }, '');
+      historyInitializedRef.current = true;
+      lastHistoryKeyRef.current = navKey;
+      prevSelectedPlotIdRef.current = selectedPlotId;
+      return;
+    }
+
+    if (isApplyingPopstateRef.current) {
+      isApplyingPopstateRef.current = false;
+      lastHistoryKeyRef.current = navKey;
+      prevSelectedPlotIdRef.current = selectedPlotId;
+      return;
+    }
+
+    if (navKey !== lastHistoryKeyRef.current) {
+      const currentDepth =
+        typeof window.history.state?.depth === 'number' ? window.history.state.depth : 0;
+      const switchedEmpireInPlace =
+        prevSelectedPlotIdRef.current !== null &&
+        selectedPlotId !== null &&
+        prevSelectedPlotIdRef.current !== selectedPlotId;
+
+      if (switchedEmpireInPlace) {
+        window.history.replaceState({ txNav: navSnapshot, depth: currentDepth }, '');
+      } else {
+        window.history.pushState({ txNav: navSnapshot, depth: currentDepth + 1 }, '');
+      }
+      lastHistoryKeyRef.current = navKey;
+      prevSelectedPlotIdRef.current = selectedPlotId;
+    }
+  }, [
+    wallet.connected,
+    activeTab,
+    selectedPlotId,
+    tradeInitialTab,
+    isProfileDrawerOpen,
+    profileInitialAction,
+    isCreateModalOpen,
+    isHowItWorksOpen,
+    isLoginModalOpen,
+    isAdminTreasuryModalOpen,
+    isMeteoraModalOpen,
+    isSearchOpen,
+  ]);
+
+  useEffect(() => {
+    const handlePopStateAndGuard = (event?: PopStateEvent) => {
       try {
         const path = window.location.pathname.toLowerCase();
         const hash = window.location.hash.toLowerCase();
@@ -579,18 +681,52 @@ export default function App() {
             setActiveTab('map');
             window.history.replaceState(null, '', '/');
           }
+          return;
         }
       } catch {
         // ignore URL guard errors
       }
+
+      const nav = event?.state?.txNav as
+        | {
+            tab?: ActiveTab;
+            selectedPlotId?: string | null;
+            tradeTab?: 'buy' | 'sell';
+            isProfileOpen?: boolean;
+            profileAction?: 'none' | 'deposit';
+            isCreateOpen?: boolean;
+            isHowItWorksOpen?: boolean;
+            isLoginOpen?: boolean;
+            isAdminTreasuryOpen?: boolean;
+            isMeteoraOpen?: boolean;
+            isSearchOpen?: boolean;
+          }
+        | undefined;
+
+      if (nav) {
+        isApplyingPopstateRef.current = true;
+        const nextTab = nav.tab === 'admin' && !isAdmin ? 'map' : nav.tab || 'map';
+        setActiveTab(nextTab);
+        setSelectedPlotId(nav.selectedPlotId ?? null);
+        setTradeInitialTab(nav.tradeTab || 'buy');
+        setIsProfileDrawerOpen(Boolean(nav.isProfileOpen));
+        setProfileInitialAction(nav.profileAction || 'none');
+        setIsCreateModalOpen(Boolean(nav.isCreateOpen));
+        setIsHowItWorksOpen(Boolean(nav.isHowItWorksOpen));
+        setIsLoginModalOpen(Boolean(nav.isLoginOpen));
+        setIsAdminTreasuryModalOpen(Boolean(nav.isAdminTreasuryOpen && isAdmin));
+        setIsMeteoraModalOpen(Boolean(nav.isMeteoraOpen));
+        setIsSearchOpen(Boolean(nav.isSearchOpen));
+      }
     };
 
-    enforceAdminRouteGuard();
-    window.addEventListener('popstate', enforceAdminRouteGuard);
-    window.addEventListener('hashchange', enforceAdminRouteGuard);
+    const onHashChange = () => handlePopStateAndGuard();
+    handlePopStateAndGuard();
+    window.addEventListener('popstate', handlePopStateAndGuard);
+    window.addEventListener('hashchange', onHashChange);
     return () => {
-      window.removeEventListener('popstate', enforceAdminRouteGuard);
-      window.removeEventListener('hashchange', enforceAdminRouteGuard);
+      window.removeEventListener('popstate', handlePopStateAndGuard);
+      window.removeEventListener('hashchange', onHashChange);
     };
   }, [isAdmin]);
 
@@ -1412,6 +1548,7 @@ export default function App() {
     clearWalletSession();
     void signOutSupabase();
     void privyLogout();
+    historyInitializedRef.current = false;
     setSelectedPlotId(null);
     setActiveTab('map');
     setHoldings({});
@@ -1685,7 +1822,7 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }
           }}
-          onClose={() => setSelectedPlotId(null)}
+          onClose={() => navigateBackOneStep(() => setSelectedPlotId(null))}
           wallet={wallet}
           holding={holdings[selectedPlot.empireId || selectedPlot.id]}
           adminWallet={adminWallet}
@@ -1696,6 +1833,7 @@ export default function App() {
             setProfileInitialAction(initialAction);
             setIsProfileDrawerOpen(true);
           }}
+          onOpenMeteoraTrade={(poolAddress) => openMeteoraVault('trade', poolAddress || '')}
         />
       ) : (
         <div className="pb-28">
@@ -1714,6 +1852,8 @@ export default function App() {
             onOpenAdminTreasury={() => {
               if (isAdmin) setIsAdminTreasuryModalOpen(true);
             }}
+            connectedPhantomAddress={connectedPhantomAddress}
+            onOpenMeteoraVault={(tab) => openMeteoraVault(tab)}
           />
 
           <main className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-3.5 pb-6 flex flex-col gap-5">
@@ -1725,7 +1865,7 @@ export default function App() {
                 activeSubTab={arenaSubTab}
                 onChangeSubTab={setArenaSubTab}
                 isSearchOpen={isSearchOpen}
-                onCloseSearch={() => setIsSearchOpen(false)}
+                onCloseSearch={() => navigateBackOneStep(() => setIsSearchOpen(false))}
                 onSelectPlot={handleSelectPlot}
                 onOpenMintPicker={() => {
                   setTargetFieldPlot(null);
@@ -1797,6 +1937,9 @@ export default function App() {
                   setActiveTab('map');
                   handleSelectPlot(plot, 'buy');
                 }}
+                connectedWalletAddress={wallet.address}
+                connectedPhantomAddress={connectedPhantomAddress}
+                onOpenMeteoraConfig={() => openMeteoraVault('config')}
               />
             )}
           </main>
@@ -1836,7 +1979,7 @@ export default function App() {
 
       <HowItWorksModal
         isOpen={isHowItWorksOpen}
-        onClose={() => setIsHowItWorksOpen(false)}
+        onClose={() => navigateBackOneStep(() => setIsHowItWorksOpen(false))}
         onStartNewCoin={() => {
           setTargetFieldPlot(null);
           setIsCreateModalOpen(true);
@@ -1845,10 +1988,12 @@ export default function App() {
 
       <MintModal
         isOpen={isCreateModalOpen}
-        onClose={() => {
-          setIsCreateModalOpen(false);
-          setTargetFieldPlot(null);
-        }}
+        onClose={() =>
+          navigateBackOneStep(() => {
+            setIsCreateModalOpen(false);
+            setTargetFieldPlot(null);
+          })
+        }
         wallet={wallet}
         adminWallet={adminWallet}
         targetPlot={targetFieldPlot}
@@ -1858,11 +2003,12 @@ export default function App() {
           setProfileInitialAction('deposit');
           setIsProfileDrawerOpen(true);
         }}
+        onOpenMeteoraLaunch={() => openMeteoraVault('launch')}
       />
 
       <WalletModal
         isOpen={isLoginModalOpen}
-        onClose={() => setIsLoginModalOpen(false)}
+        onClose={() => navigateBackOneStep(() => setIsLoginModalOpen(false))}
         onConnect={(newWallet) => {
           setWallet(newWallet);
           saveWalletSession(newWallet);
@@ -1886,10 +2032,12 @@ export default function App() {
         isAdmin={isAdmin}
         initialTab="held"
         initialAction={profileInitialAction}
-        onClose={() => {
-          setIsProfileDrawerOpen(false);
-          setProfileInitialAction('none');
-        }}
+        onClose={() =>
+          navigateBackOneStep(() => {
+            setIsProfileDrawerOpen(false);
+            setProfileInitialAction('none');
+          })
+        }
         wallet={wallet}
         plots={plots}
         holdings={holdings}
@@ -1908,7 +2056,7 @@ export default function App() {
         <AdminTreasuryModal
           isOpen={isAdminTreasuryModalOpen}
           isAdmin={isAdmin}
-          onClose={() => setIsAdminTreasuryModalOpen(false)}
+          onClose={() => navigateBackOneStep(() => setIsAdminTreasuryModalOpen(false))}
           plots={plots}
           adminHoldings={adminHoldings}
           adminWallet={adminWallet}
@@ -1918,6 +2066,15 @@ export default function App() {
           onOpenFullAdminVault={() => handleSelectTab('admin')}
         />
       )}
+
+      <MeteoraVaultModal
+        isOpen={isMeteoraModalOpen}
+        initialTab={meteoraModalTab}
+        initialPoolAddress={meteoraTargetPool}
+        privyWalletAddress={wallet.address}
+        onClose={() => navigateBackOneStep(() => setIsMeteoraModalOpen(false))}
+        onPhantomConnected={(addr) => setConnectedPhantomAddress(addr)}
+      />
     </div>
   );
 }

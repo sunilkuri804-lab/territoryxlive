@@ -59,6 +59,11 @@ export interface Plot {
   createdAt?: number;
   lastTradedAt?: number;
   lastTradeSide?: 'buy' | 'sell';
+  meteoraPoolAddress?: string;
+  meteoraMintAddress?: string;
+  meteoraConfigAddress?: string;
+  meteoraNetwork?: 'devnet' | 'mainnet-beta';
+  lockedSolReserve?: number;
 }
 
 export type ActivityType = 'BUY' | 'SELL' | 'MINT';
