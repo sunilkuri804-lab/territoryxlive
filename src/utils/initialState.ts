@@ -5,9 +5,9 @@ import {
 } from '../config/constants';
 import { ActivityEvent, AdminLedgerEntry, Plot } from '../types/territory';
 
-export const ADMIN_ALLOCATED_PCT = 20;
-export const ADMIN_ALLOCATED_SHARES = 200_000_000; // 20% of 1,000,000,000
-export const SEED_CURVE_SHARE_PCT = 80; // 80% on Bonding Curve (800,000,000)
+export const ADMIN_ALLOCATED_PCT = 0; // 0% Pre-mine
+export const ADMIN_ALLOCATED_SHARES = 0; // 0 pre-mined shares
+export const SEED_CURVE_SHARE_PCT = 100; // 100% Locked Meteora Pool
 
 interface SeedEmpireTemplate {
   id: string;

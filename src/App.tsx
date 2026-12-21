@@ -21,7 +21,6 @@ import {
   CreatorRewardEntry,
   PhantomPayoutEntry,
   Plot,
-  SupabaseUserHolding,
   UserHolding,
   WalletState,
 } from './types/territory';
@@ -57,9 +56,7 @@ import {
 } from './utils/solanaSplitTx';
 import {
   buildPriceHistoryFromTrades,
-  ensureAdmin20PercentHoldingInSupabase,
   ensureSeededEmpiresInSupabase,
-  fetchAdminVaultHoldingsFromSupabase,
   fetchEmpiresFromSupabase,
   fetchTradeActivitiesFromSupabase,
   fetchUserHoldingsFromSupabase,
@@ -101,7 +98,7 @@ import {
 } from './components/MeteoraVaultModal';
 import { WarChallengeModal } from './components/WarChallengeModal';
 import { useGlobalClock } from './context/GlobalClockContext';
-import { getPhantomProvider } from './lib/meteoraDbc';
+import { connectPhantomWallet, getPhantomProvider } from './lib/meteoraDbc';
 import { EmpireWar } from './types/war';
 import { resolveEmpireFeeProfile } from './utils/warFeeRules';
 import {
@@ -139,7 +136,6 @@ export default function App() {
   const [phantomPayouts, setPhantomPayouts] = useState<PhantomPayoutEntry[]>([]);
   const [globalVolumeUsdt, setGlobalVolumeUsdt] = useState<number>(0);
   const [holdings, setHoldings] = useState<Record<string, UserHolding>>({});
-  const [adminHoldings, setAdminHoldings] = useState<SupabaseUserHolding[]>([]);
 
   const [wallet, setWallet] = useState<WalletState>(() => loadPersistentWalletSession());
   const {
@@ -183,6 +179,23 @@ export default function App() {
     },
     []
   );
+
+  const handleConnectOrSwitchPhantom = useCallback(async () => {
+    try {
+      const provider = getPhantomProvider();
+      if (provider && (connectedPhantomAddress || provider.publicKey)) {
+        try {
+          await provider.disconnect?.();
+        } catch {
+          // ignore disconnect errors and proceed to connect prompt
+        }
+      }
+      const { address } = await connectPhantomWallet();
+      setConnectedPhantomAddress(address);
+    } catch (err) {
+      console.warn('Phantom connect/switch canceled or failed:', err);
+    }
+  }, [connectedPhantomAddress]);
 
   const [recentTradeFlash, setRecentTradeFlash] = useState<{
     empireKey: string;
@@ -479,7 +492,7 @@ export default function App() {
     }
   }, []);
 
-  // Load & sync connected user's share holdings + Admin 20% vault holdings exclusively from Supabase
+  // Load & sync connected user's share holdings exclusively from Supabase (0% Pre-mine)
   const syncHoldingsFromSupabase = useCallback(async () => {
     if (!isSupabaseConfigured) return;
     if (wallet.connected && wallet.address) {
@@ -490,14 +503,7 @@ export default function App() {
     } else {
       setHoldings({});
     }
-
-    if (isAdmin) {
-      const remoteAdminHoldings = await fetchAdminVaultHoldingsFromSupabase();
-      setAdminHoldings(remoteAdminHoldings);
-    } else {
-      setAdminHoldings([]);
-    }
-  }, [wallet.connected, wallet.address, isAdmin]);
+  }, [wallet.connected, wallet.address]);
 
   useEffect(() => {
     void syncHoldingsFromSupabase();
@@ -656,22 +662,6 @@ export default function App() {
               };
             }
             return next;
-          });
-        }
-        if (
-          isAdmin &&
-          (incoming.walletAddress === ADMIN_PHANTOM_WALLET ||
-            incoming.userEmail === ADMIN_EMAIL)
-        ) {
-          setAdminHoldings((prev) => {
-            const idx = prev.findIndex((h) => h.id === incoming.id);
-            if (incoming.shares <= 0.0001) {
-              return prev.filter((h) => h.id !== incoming.id);
-            }
-            if (idx === -1) return [incoming, ...prev];
-            const copy = [...prev];
-            copy[idx] = incoming;
-            return copy;
           });
         }
       },
@@ -1057,24 +1047,6 @@ export default function App() {
     setPlots((prev) => [newCoin, ...prev]);
 
     const savedEmpireOk = await upsertEmpireInSupabase(newCoin);
-    if (savedEmpireOk) {
-      await ensureAdmin20PercentHoldingInSupabase(coinId, false);
-      if (isAdmin) {
-        setAdminHoldings((prev) => [
-          {
-            id: `${ADMIN_PHANTOM_WALLET}:${coinId}`,
-            empireId: coinId,
-            walletAddress: ADMIN_PHANTOM_WALLET,
-            userEmail: ADMIN_EMAIL,
-            shares: ADMIN_ALLOCATED_SHARES,
-            avgEntryPrice: BASE_FLOOR_PRICE_USDT,
-            totalInvestedUsdt: 0,
-            updatedAt: now,
-          },
-          ...prev.filter((h) => h.empireId !== coinId),
-        ]);
-      }
-    }
 
     if (initialBuy > 0 && creatorTokensBought > 0 && confirmedSplitTxSignature) {
       const nextHolding: UserHolding = {
@@ -1720,7 +1692,6 @@ export default function App() {
     setSelectedPlotId(null);
     setActiveTab('map');
     setHoldings({});
-    setAdminHoldings([]);
     setWallet({
       connected: false,
       provider: null,
@@ -2105,7 +2076,6 @@ export default function App() {
             {activeTab === 'admin' && isAdmin && (
               <AdminVault
                 plots={plots}
-                adminHoldings={adminHoldings}
                 adminWallet={adminWallet}
                 totalTxTaxesUsdt={totalTxTaxesUsdt}
                 withdrawnUsdt={withdrawnUsdt}
@@ -2113,13 +2083,10 @@ export default function App() {
                 phantomPayouts={phantomPayouts}
                 onWithdrawAllToPhantom={handleWithdrawAllToPhantom}
                 onResetArena={handleResetArena}
-                onOpenEmpire={(plot) => {
-                  setActiveTab('map');
-                  handleSelectPlot(plot, 'buy');
-                }}
                 connectedWalletAddress={wallet.address}
                 connectedPhantomAddress={connectedPhantomAddress}
                 onOpenMeteoraConfig={() => openMeteoraVault('config')}
+                onConnectPhantom={handleConnectOrSwitchPhantom}
               />
             )}
           </main>
@@ -2237,18 +2204,26 @@ export default function App() {
           isOpen={isAdminTreasuryModalOpen}
           isAdmin={isAdmin}
           onClose={() => navigateBackOneStep(() => setIsAdminTreasuryModalOpen(false))}
-          plots={plots}
-          adminHoldings={adminHoldings}
           adminWallet={adminWallet}
           totalTxTaxesUsdt={totalTxTaxesUsdt}
           withdrawnUsdt={withdrawnUsdt}
           onWithdrawAllToPhantom={handleWithdrawAllToPhantom}
-          onOpenFullAdminVault={() => handleSelectTab('admin')}
+          onOpenFullAdminVault={() => {
+            setIsAdminTreasuryModalOpen(false);
+            handleSelectTab('admin');
+          }}
+          connectedPhantomAddress={connectedPhantomAddress}
+          onOpenMeteoraConfig={() => {
+            setIsAdminTreasuryModalOpen(false);
+            openMeteoraVault('config');
+          }}
+          onConnectPhantom={handleConnectOrSwitchPhantom}
         />
       )}
 
       <MeteoraVaultModal
         isOpen={isMeteoraModalOpen}
+        isAdmin={isAdmin}
         initialTab={meteoraModalTab}
         initialPoolAddress={meteoraTargetPool}
         privyWalletAddress={wallet.address}

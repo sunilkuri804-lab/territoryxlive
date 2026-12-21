@@ -1,62 +1,83 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Crown, Lock, Send, ShieldCheck, ArrowRight, X } from 'lucide-react';
-import { TOTAL_PLOT_SUPPLY } from '../config/constants';
-import { Plot, SupabaseUserHolding } from '../types/territory';
-import { formatShares, formatUsdt, shortenAddress } from '../utils/bondingCurve';
+import {
+  Crown,
+  Lock,
+  Send,
+  ShieldCheck,
+  ArrowRight,
+  X,
+  Copy,
+  Check,
+  Settings2,
+  Wallet,
+} from 'lucide-react';
+import { ADMIN_FEE_WALLET } from '../config/constants';
+import { formatUsdt, shortenAddress } from '../utils/bondingCurve';
+import { MeteoraVaultBadge } from './MeteoraVaultBadge';
 
 interface AdminTreasuryModalProps {
   isOpen: boolean;
   isAdmin: boolean;
   onClose: () => void;
-  plots: Plot[];
-  adminHoldings: SupabaseUserHolding[];
   adminWallet: string;
   totalTxTaxesUsdt: number;
   withdrawnUsdt: number;
   onWithdrawAllToPhantom: () => void;
   onOpenFullAdminVault: () => void;
+  connectedPhantomAddress?: string | null;
+  onOpenMeteoraConfig?: () => void;
+  onConnectPhantom?: () => void | Promise<void>;
 }
 
 export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
   isOpen,
   isAdmin,
   onClose,
-  plots,
-  adminHoldings,
   adminWallet,
   totalTxTaxesUsdt,
   withdrawnUsdt,
   onWithdrawAllToPhantom,
   onOpenFullAdminVault,
+  connectedPhantomAddress = null,
+  onOpenMeteoraConfig,
+  onConnectPhantom,
 }) => {
+  const [copied, setCopied] = useState(false);
+  const [connectingPhantom, setConnectingPhantom] = useState(false);
+
   // Strict defense-in-depth: never render Admin Treasury modal unless verified Admin
   if (!isOpen || !isAdmin) return null;
+
+  const officialWallet = ADMIN_FEE_WALLET;
+  const displayWallet = adminWallet || officialWallet;
+  const isOfficialPhantomConnected =
+    connectedPhantomAddress === officialWallet;
 
   const availableToWithdrawUsdt = Math.max(
     0,
     Number((totalTxTaxesUsdt - withdrawnUsdt).toFixed(4))
   );
 
-  const plotMap = new Map(plots.filter((p) => p.claimed).map((p) => [p.empireId || p.id, p]));
-  const totalAdminShares =
-    adminHoldings.length > 0
-      ? adminHoldings.reduce((s, h) => s + h.shares, 0)
-      : plots.reduce((s, p) => s + (p.adminFreeShares ?? 0), 0);
-  const totalAdminShareValueUsdt =
-    adminHoldings.length > 0
-      ? adminHoldings.reduce((s, h) => {
-          const p = plotMap.get(h.empireId);
-          return s + h.shares * (p?.currentPrice ?? h.avgEntryPrice);
-        }, 0)
-      : plots.reduce(
-          (s, p) => s + (p.adminFreeShares ?? 0) * (p.currentPrice || 0),
-          0
-        );
-  const allocatedEmpiresCount =
-    adminHoldings.length > 0
-      ? adminHoldings.length
-      : plots.filter((p) => p.claimed && (p.adminFreeShares ?? 0) > 0).length;
+  const handleCopyWallet = async () => {
+    try {
+      await navigator.clipboard.writeText(officialWallet);
+    } catch {
+      // ignore clipboard errors
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handlePhantomClick = async () => {
+    if (!onConnectPhantom) return;
+    setConnectingPhantom(true);
+    try {
+      await onConnectPhantom();
+    } finally {
+      setConnectingPhantom(false);
+    }
+  };
 
   return (
     <AnimatePresence>
@@ -92,7 +113,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
                   Admin Treasury
                 </h2>
                 <p className="text-[11px] font-mono text-slate-400">
-                  Locked to {shortenAddress(adminWallet)}
+                  Official Fee Wallet · {shortenAddress(officialWallet)}
                 </p>
               </div>
             </div>
@@ -109,7 +130,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-2xl bg-black border border-white/[0.08] p-3">
               <div className="text-[10px] font-mono uppercase text-slate-400">
-                Unclaimed USDC
+                Unclaimed Fee USDC
               </div>
               <div className="mt-1 font-mono text-lg font-extrabold text-[#4ade80] tabular-nums">
                 {formatUsdt(availableToWithdrawUsdt, 4)}
@@ -119,30 +140,89 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
               </div>
             </div>
 
-            <div className="rounded-2xl bg-black border border-white/[0.08] p-3">
+            <div className="rounded-2xl bg-black border border-[#4ade80]/25 p-3">
               <div className="text-[10px] font-mono uppercase text-slate-400">
-                20% Admin Shares
+                Pool Allocation
               </div>
-              <div className="mt-1 font-mono text-lg font-extrabold text-[#facc15] tabular-nums">
-                {formatUsdt(totalAdminShareValueUsdt, 2)}
+              <div className="mt-1 font-mono text-sm font-extrabold text-[#4ade80] leading-tight">
+                0% Pre-mine
               </div>
-              <div className="mt-0.5 font-mono text-[10px] text-slate-500 tabular-nums">
-                {formatShares(totalAdminShares)} ({allocatedEmpiresCount} Empires · {(TOTAL_PLOT_SUPPLY * 0.2 / 1_000_000).toFixed(0)}M each)
+              <div className="mt-0.5 font-mono text-[10px] text-slate-400 leading-snug">
+                100% Locked Meteora Pool
               </div>
             </div>
           </div>
 
-          <div className="rounded-2xl bg-black border border-white/[0.08] p-3 flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 text-slate-300 font-mono truncate">
-              <Lock className="w-3.5 h-3.5 text-[#facc15] shrink-0" />
-              <span className="truncate">{adminWallet}</span>
+          {/* Official Admin Fee Wallet */}
+          <div className="rounded-2xl bg-black border border-white/[0.08] p-3 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono uppercase text-slate-400 flex items-center gap-1.5">
+                <Lock className="w-3 h-3 text-[#facc15]" />
+                <span>Admin Fee Wallet (Fees Only)</span>
+              </span>
+              <span className="px-2 py-0.5 rounded bg-[#facc15]/15 text-[#facc15] font-mono text-[10px] font-bold shrink-0">
+                0.7% / 0.5%
+              </span>
             </div>
-            <span className="px-2 py-0.5 rounded bg-[#facc15]/15 text-[#facc15] font-mono text-[10px] font-bold shrink-0">
-              ADMIN ONLY
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[11px] text-[#4ade80] break-all">
+                {displayWallet}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyWallet}
+                aria-label="Copy official Admin Fee Wallet"
+                className="min-h-[30px] px-2.5 rounded-lg bg-[#171920] hover:bg-[#1f222c] border border-white/[0.1] text-white font-mono text-[10px] font-bold flex items-center gap-1 shrink-0"
+              >
+                {copied ? <Check className="w-3 h-3 text-[#4ade80]" /> : <Copy className="w-3 h-3" />}
+                <span>{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+            <p className="text-[10px] font-mono text-slate-400 leading-relaxed">
+              Receives <strong className="text-white">0.7%</strong> standard platform fees and{' '}
+              <strong className="text-[#facc15]">0.5%</strong> during a 12H War Winner boost. Never holds user liquidity.
+            </p>
           </div>
 
+          <MeteoraVaultBadge className="w-full justify-center" />
+
+          {/* External Phantom & Meteora Config Controls */}
           <div className="flex flex-col gap-2">
+            {onOpenMeteoraConfig && (
+              <button
+                type="button"
+                onClick={onOpenMeteoraConfig}
+                className="w-full min-h-[44px] px-4 rounded-xl bg-[#facc15] hover:brightness-110 text-black font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+              >
+                <Settings2 className="w-4 h-4 shrink-0" />
+                <span>Initialize Partner Config (Devnet/Mainnet)</span>
+              </button>
+            )}
+
+            {onConnectPhantom && (
+              <button
+                type="button"
+                disabled={connectingPhantom}
+                onClick={handlePhantomClick}
+                className={`w-full min-h-[42px] px-4 rounded-xl border font-bold text-xs flex items-center justify-center gap-2 transition-all ${
+                  isOfficialPhantomConnected
+                    ? 'bg-[#4ade80]/15 border-[#4ade80]/40 text-[#4ade80]'
+                    : 'bg-[#171920] hover:bg-[#1f222c] border-white/[0.12] text-white'
+                }`}
+              >
+                <Wallet className="w-4 h-4 shrink-0" />
+                <span>
+                  {connectingPhantom
+                    ? 'Connecting Phantom...'
+                    : isOfficialPhantomConnected
+                    ? `Phantom Ready · ${shortenAddress(officialWallet)} (Switch)`
+                    : connectedPhantomAddress
+                    ? `Switch Phantom to ${shortenAddress(officialWallet)}`
+                    : `Connect Phantom (${shortenAddress(officialWallet)})`}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={availableToWithdrawUsdt <= 0}
@@ -161,14 +241,11 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                onClose();
-                onOpenFullAdminVault();
-              }}
+              onClick={onOpenFullAdminVault}
               className="w-full min-h-[42px] px-4 rounded-xl bg-[#171920] hover:bg-[#1f222c] border border-white/[0.1] text-[#facc15] font-bold text-xs flex items-center justify-center gap-2 transition-all"
             >
               <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>Open Full Admin Vault &amp; 20% Holdings</span>
+              <span>Open Full Admin Vault</span>
               <ArrowRight className="w-3.5 h-3.5 shrink-0" />
             </button>
           </div>

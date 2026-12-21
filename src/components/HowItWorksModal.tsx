@@ -56,7 +56,7 @@ export const HowItWorksModal: React.FC<HowItWorksModalProps> = ({
 
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
             TerritoryX prevents rugs by ensuring every Empire launches fairly with{' '}
-            <strong className="text-white">1,000,000,000 fixed supply</strong> (80% automatic bonding curve + 20% Admin allocation),{' '}
+            <strong className="text-white">1,000,000,000 fixed supply</strong> (0% Pre-mine / 100% Locked Meteora Pool),{' '}
             <strong className="text-[#4ade80]">$0 launch cost</strong>, and automatic placement on the 10x10 Field.
           </p>
 

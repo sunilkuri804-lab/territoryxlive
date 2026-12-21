@@ -44,6 +44,7 @@ export type MeteoraModalTab = 'launch' | 'trade' | 'config';
 
 interface MeteoraVaultModalProps {
   isOpen: boolean;
+  isAdmin?: boolean;
   initialTab?: MeteoraModalTab;
   initialPoolAddress?: string;
   privyWalletAddress?: string | null;
@@ -53,6 +54,7 @@ interface MeteoraVaultModalProps {
 
 export const MeteoraVaultModal: React.FC<MeteoraVaultModalProps> = ({
   isOpen,
+  isAdmin = false,
   initialTab = 'launch',
   initialPoolAddress = '',
   privyWalletAddress = null,
@@ -92,9 +94,11 @@ export const MeteoraVaultModal: React.FC<MeteoraVaultModalProps> = ({
   const [statusTone, setStatusTone] = useState<'success' | 'error'>('success');
   const [lastTxSig, setLastTxSig] = useState<string | null>(null);
 
-  // Strict admin config gating: visible ONLY when connected wallet is 9XEcqn4CfftDGx3DJLdHgPc7KoF9YPUgeQvHaBztCEt2
+  // Strict admin config gating: signing requires 9XEcqn4CfftDGx3DJLdHgPc7KoF9YPUgeQvHaBztCEt2;
+  // verified Admin can open the tab to connect/switch their external Phantom wallet.
   const isAdminFeeWallet =
     phantomAddress === ADMIN_FEE_WALLET || privyWalletAddress === ADMIN_FEE_WALLET;
+  const canViewAdminConfig = isAdminFeeWallet || isAdmin;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -109,14 +113,14 @@ export const MeteoraVaultModal: React.FC<MeteoraVaultModalProps> = ({
     if (initialPoolAddress) {
       setPoolAddressInput(initialPoolAddress);
     }
-    if (initialTab === 'config' && !isAdminFeeWallet) {
+    if (initialTab === 'config' && !canViewAdminConfig) {
       setActiveTab('launch');
     } else {
       setActiveTab(initialTab);
     }
     setStatusMsg(null);
     setLastTxSig(null);
-  }, [isOpen, initialTab, initialPoolAddress, isAdminFeeWallet, onPhantomConnected]);
+  }, [isOpen, initialTab, initialPoolAddress, canViewAdminConfig, onPhantomConnected]);
 
   useEffect(() => {
     setConfigAddress(loadMeteoraConfigAddress(network));
@@ -142,9 +146,19 @@ export const MeteoraVaultModal: React.FC<MeteoraVaultModalProps> = ({
     return provider;
   };
 
-  const handleConnectPhantomClick = async () => {
+  const handleConnectPhantomClick = async (forceSwitch = false) => {
     setStatusMsg(null);
     try {
+      if (forceSwitch) {
+        const existing = phantom ?? getPhantomProvider();
+        if (existing && (phantomAddress || existing.publicKey)) {
+          try {
+            await existing.disconnect?.();
+          } catch {
+            // ignore disconnect errors and proceed to connect prompt
+          }
+        }
+      }
       const { provider, address } = await connectPhantomWallet();
       setPhantom(provider);
       setPhantomAddress(address);
@@ -421,7 +435,7 @@ export const MeteoraVaultModal: React.FC<MeteoraVaultModalProps> = ({
           {/* Sub-Tabs */}
           <div
             className={`grid gap-1.5 p-1 rounded-xl bg-[#111216] border border-white/[0.08] ${
-              isAdminFeeWallet ? 'grid-cols-3' : 'grid-cols-2'
+              canViewAdminConfig ? 'grid-cols-3' : 'grid-cols-2'
             }`}
           >
             <button
@@ -454,7 +468,7 @@ export const MeteoraVaultModal: React.FC<MeteoraVaultModalProps> = ({
               <ArrowUpRight className="w-3.5 h-3.5" />
               <span>Trade SOL</span>
             </button>
-            {isAdminFeeWallet && (
+            {canViewAdminConfig && (
               <button
                 type="button"
                 onClick={() => {
@@ -784,8 +798,8 @@ export const MeteoraVaultModal: React.FC<MeteoraVaultModalProps> = ({
             </div>
           )}
 
-          {/* ADMIN CONFIG SETUP TAB (STRICTLY ADMIN_FEE_WALLET ONLY) */}
-          {activeTab === 'config' && isAdminFeeWallet && (
+          {/* ADMIN CONFIG SETUP TAB (STRICTLY ADMIN / ADMIN_FEE_WALLET) */}
+          {activeTab === 'config' && canViewAdminConfig && (
             <div className="flex flex-col gap-3">
               <div className="rounded-xl bg-[#facc15]/10 border border-[#facc15]/35 p-3.5 font-mono text-[11px] flex flex-col gap-1.5">
                 <div className="text-[#facc15] font-bold">
@@ -799,7 +813,7 @@ export const MeteoraVaultModal: React.FC<MeteoraVaultModalProps> = ({
                 </div>
                 <div className="flex justify-between text-slate-300">
                   <span>Fee Split</span>
-                  <span className="text-[#4ade80]">1% total (0.3% Creator / 0.7% Admin)</span>
+                  <span className="text-[#4ade80]">0.7% Admin / 0.3% Creator (0.5%/0.5% War Winner)</span>
                 </div>
                 <div className="flex justify-between text-slate-300">
                   <span>Fee Receiver</span>
@@ -809,7 +823,7 @@ export const MeteoraVaultModal: React.FC<MeteoraVaultModalProps> = ({
                 </div>
                 <div className="flex justify-between text-slate-300">
                   <span>Supply / Decimals</span>
-                  <span className="text-white">1,000,000,000 / 6</span>
+                  <span className="text-white">1,000,000,000 / 6 (0% Pre-mine)</span>
                 </div>
                 <div className="flex justify-between text-slate-300">
                   <span>Migration Target</span>
@@ -817,11 +831,35 @@ export const MeteoraVaultModal: React.FC<MeteoraVaultModalProps> = ({
                 </div>
               </div>
 
+              {!isAdminFeeWallet && (
+                <div className="rounded-xl bg-black border border-[#facc15]/35 p-3 flex flex-col gap-2">
+                  <div className="font-mono text-[11px] text-slate-300 leading-relaxed">
+                    Connect external Phantom wallet{' '}
+                    <strong className="text-[#facc15]">
+                      {ADMIN_FEE_WALLET.slice(0, 6)}...{ADMIN_FEE_WALLET.slice(-6)}
+                    </strong>{' '}
+                    to initialize the Partner Config on {network === 'devnet' ? 'Devnet' : 'Mainnet'}.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectPhantomClick(Boolean(phantomAddress))}
+                    className="w-full min-h-[40px] rounded-xl bg-[#171920] hover:bg-[#1f222c] border border-white/[0.12] text-white font-mono text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Wallet className="w-3.5 h-3.5 text-[#facc15]" />
+                    <span>
+                      {phantomAddress
+                        ? `Switch Phantom to ${ADMIN_FEE_WALLET.slice(0, 6)}...${ADMIN_FEE_WALLET.slice(-4)}`
+                        : `Connect Phantom (${ADMIN_FEE_WALLET.slice(0, 6)}...${ADMIN_FEE_WALLET.slice(-4)})`}
+                    </span>
+                  </button>
+                </div>
+              )}
+
               <button
                 type="button"
-                disabled={isBusy}
+                disabled={isBusy || !isAdminFeeWallet}
                 onClick={() => void handleInitPartnerConfig()}
-                className="w-full min-h-[46px] rounded-xl bg-[#facc15] hover:brightness-110 text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-60"
+                className="w-full min-h-[46px] rounded-xl bg-[#facc15] hover:brightness-110 text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isBusy ? (
                   <>

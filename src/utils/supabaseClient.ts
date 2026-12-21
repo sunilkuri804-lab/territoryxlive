@@ -221,19 +221,9 @@ export function mapSupabaseRowToPlot(row: Record<string, unknown>): Plot {
   const updatedTs = row.updated_at
     ? new Date(String(row.updated_at)).getTime()
     : createdTs;
-  const adminFreeShares = Number(row.admin_free_shares ?? ADMIN_INITIAL_SHARES);
-  const poolSharePct =
-    row.pool_share_pct != null
-      ? Number(row.pool_share_pct)
-      : adminFreeShares > 0
-        ? 80
-        : 100;
-  const creatorKeptPct =
-    row.creator_kept_pct != null
-      ? Number(row.creator_kept_pct)
-      : adminFreeShares > 0
-        ? 20
-        : 0;
+  const adminFreeShares = 0;
+  const poolSharePct = 100;
+  const creatorKeptPct = 0;
 
   return {
     id,
@@ -448,42 +438,20 @@ export async function fetchEmpiresFromSupabase(): Promise<Plot[] | null> {
 }
 
 /**
- * Credits 20% (200,000,000) of an Empire's supply to Admin (sunilkuri804@gmail.com / VITE_ADMIN_WALLET)
- * inside the Supabase `user_holdings` table. Uses ignoreDuplicates so existing live balances aren't overwritten.
+ * Legacy helper retained as a no-op: TerritoryX enforces 0% Pre-mine / 100% Locked Meteora Pool.
+ * Only trading fees (0.7% standard, 0.5% during War Champion boost) route to ADMIN_FEE_WALLET.
  */
 export async function ensureAdmin20PercentHoldingInSupabase(
-  empireId: string,
-  ignoreDuplicates = true
+  _empireId: string,
+  _ignoreDuplicates = true
 ): Promise<void> {
-  const client = getSupabaseClient();
-  if (!client || !empireId) return;
-  try {
-    const { error } = await client.from('user_holdings').upsert(
-      {
-        id: `${ADMIN_PHANTOM_WALLET}:${empireId}`,
-        empire_id: empireId,
-        wallet_address: ADMIN_PHANTOM_WALLET,
-        user_email: ADMIN_EMAIL,
-        shares: ADMIN_ALLOCATED_SHARES,
-        avg_entry_price: BASE_FLOOR_PRICE_USDT,
-        total_invested_usdt: 0,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'id', ignoreDuplicates }
-    );
-    if (error) {
-      console.warn('Supabase admin user_holdings credit warning:', error.message);
-    }
-  } catch (err) {
-    console.warn('Supabase admin user_holdings credit failed:', err);
-  }
+  return;
 }
 
 /**
  * Fetches live Empires from Supabase `empires` table.
  * If the table has fewer than 15 rows, automatically seeds any missing entries from
- * the 15 initial tradeable Empires (1B supply, 20% Admin shares -> VITE_ADMIN_WALLET, $0.00 pool USDT),
- * and ensures Admin 20% (200M) allocations exist in `user_holdings`.
+ * the 15 initial tradeable Empires (1B supply, 0% Pre-mine / 100% Locked Meteora Pool).
  */
 export async function ensureSeededEmpiresInSupabase(): Promise<Plot[] | null> {
   const client = getSupabaseClient();
@@ -524,20 +492,7 @@ export async function ensureSeededEmpiresInSupabase(): Promise<Plot[] | null> {
             }
           }
 
-          // Ensure Admin 20% (200,000,000) shares exist in user_holdings for all seeded Empires
-          const adminHoldingsRows = seededList.map((p) => ({
-            id: `${ADMIN_PHANTOM_WALLET}:${p.id}`,
-            empire_id: p.id,
-            wallet_address: ADMIN_PHANTOM_WALLET,
-            user_email: ADMIN_EMAIL,
-            shares: ADMIN_ALLOCATED_SHARES,
-            avg_entry_price: BASE_FLOOR_PRICE_USDT,
-            total_invested_usdt: 0,
-            updated_at: new Date().toISOString(),
-          }));
-          await client
-            .from('user_holdings')
-            .upsert(adminHoldingsRows, { onConflict: 'id', ignoreDuplicates: true });
+          // 0% Pre-mine / 100% Locked Meteora Pool: no admin token pre-allocations created.
         } catch (err) {
           console.warn('Supabase initial seed failed:', err);
         } finally {

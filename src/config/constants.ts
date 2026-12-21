@@ -48,17 +48,16 @@ export function isAdminIdentity(
   return Boolean(
     normalizedWallet &&
       (normalizedWallet === ADMIN_FEE_WALLET ||
-        normalizedWallet === ADMIN_PHANTOM_WALLET ||
-        normalizedWallet === 'FC5EpkBBoS85atoLLERYoTZFEP7ofk9PuwceCc1s1kQS')
+        normalizedWallet === ADMIN_PHANTOM_WALLET)
   );
 }
 
-// Production Pump.fun Protocol Rules (Fixed 1B Supply, Zero Mint Fee, 20% Admin Allocation, 1% Split Fee)
+// Production Protocol Rules (Fixed 1B Supply, 0% Pre-mine, 100% Locked Meteora Pool, 1% Split Fee)
 export const TOTAL_PLOT_SUPPLY = 1_000_000_000; // Fixed 1 Billion Tokens per Coin
-export const BONDING_CURVE_CAP_SHARES = 800_000_000; // 800M curve graduation cap (80% of 1B)
+export const BONDING_CURVE_CAP_SHARES = 800_000_000; // 800M curve graduation cap (200M migrates to DAMM v2 LP)
 export const MINT_FEE_USDT = 0; // Zero creation fee
-export const ADMIN_INITIAL_SHARE_PCT = 20; // 20% Admin share allocation per Empire
-export const ADMIN_INITIAL_SHARES = 200_000_000; // 200,000,000 shares credited to Admin in user_holdings
+export const ADMIN_INITIAL_SHARE_PCT = 0; // 0% Pre-mine / 100% Locked Meteora Pool
+export const ADMIN_INITIAL_SHARES = 0; // Zero pre-mined shares allocated to any wallet
 
 export const TOTAL_TRADE_FEE_PCT = 0.01; // 1.0% Total Trade Fee
 export const ADMIN_FEE_PCT = 0.007; // 0.7% Admin Fee -> ADMIN_PHANTOM_WALLET

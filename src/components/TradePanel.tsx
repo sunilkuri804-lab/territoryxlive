@@ -427,20 +427,8 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       }
     }
 
-    if ((plot.adminFreeShares ?? 0) > 0 && adminWallet && !balanceByWallet.has(adminWallet)) {
-      balanceByWallet.set(adminWallet, plot.adminFreeShares);
-    }
-
     if (wallet.address) {
-      if (wallet.address === adminWallet) {
-        const adminAlloc = plot.adminFreeShares ?? 0;
-        if (userShares + adminAlloc > 0) {
-          balanceByWallet.set(
-            wallet.address,
-            Math.max(userShares + adminAlloc, balanceByWallet.get(wallet.address) ?? 0)
-          );
-        }
-      } else if (userShares > 0) {
+      if (userShares > 0) {
         balanceByWallet.set(wallet.address, userShares);
       } else if (supabaseHoldings.length === 0) {
         balanceByWallet.delete(wallet.address);
@@ -451,14 +439,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       .filter(([, sh]) => sh > 0.001)
       .map(([addr, sh]) => {
         const isYou = Boolean(wallet.address && addr === wallet.address);
-        const isAdminAlloc = Boolean(
-          (plot.adminFreeShares ?? 0) > 0 && addr === adminWallet
-        );
         const isCreator = Boolean(creatorWallet && addr === creatorWallet);
         let label: string | undefined;
-        if (isYou && isAdminAlloc) label = 'You · Admin 20%';
-        else if (isYou) label = 'You';
-        else if (isAdminAlloc) label = 'Admin · 20%';
+        if (isYou) label = 'You';
         else if (isCreator) label = 'Creator';
 
         return {
@@ -1054,9 +1037,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       </div>
                     </div>
                     <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
-                      <div className="text-[10px] text-slate-500">Curve / Admin Split</div>
+                      <div className="text-[10px] text-slate-500">Supply Model</div>
                       <div className="mt-1 font-bold text-[#4ade80]">
-                        {plot.adminFreeShares > 0 ? '80% / 20%' : '100% / 0%'}
+                        0% Pre-mine / 100% Locked
                       </div>
                     </div>
                     <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">

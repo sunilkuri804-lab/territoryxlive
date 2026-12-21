@@ -45,7 +45,7 @@ export interface Plot {
   creatorWallet: string; // Permanently stored Solana address
   creatorRewardsEarned: number; // Cumulative 0.3% SPL-USDT Creator Rewards earned
   totalSupply: number; // Fixed 1,000,000,000 tokens
-  adminFreeShares: number; // 200,000,000 (20% credited to Admin in user_holdings)
+  adminFreeShares: number; // 0 (0% Pre-mine / 100% Locked Meteora Pool)
   circulatingCurveShares: number; // tokens bought along bonding curve
   currentPrice: number; // starts at $0.000004 USDT ($4K MC)
   liquidityPoolUsdt: number;
