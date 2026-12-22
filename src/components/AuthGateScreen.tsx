@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   useLoginWithEmail,
-  useLoginWithOAuth,
   usePrivy,
 } from '@privy-io/react-auth';
 import {
@@ -29,7 +28,6 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
 }) => {
   const { ready, login } = usePrivy();
   const { sendCode, loginWithCode, state: emailOtpState } = useLoginWithEmail();
-  const { initOAuth, loading: oauthLoading } = useLoginWithOAuth();
 
   const [emailInput, setEmailInput] = useState('');
   const [otpInput, setOtpInput] = useState('');
@@ -110,31 +108,34 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     setInfoMsg(null);
     setBusyAction('google');
     try {
-      const inIframe = typeof window !== 'undefined' && window.self !== window.top;
-      if (inIframe && ready) {
-        // Inside an iframe, Privy's login modal launches Google OAuth in a popup account chooser
-        login({ loginMethods: ['google', 'email'] });
+      if (ready) {
+        login({ loginMethods: ['google'] });
         return;
       }
-      await initOAuth({ provider: 'google' });
+      if (isSupabaseConfigured) {
+        const res = await signInSupabaseGoogle();
+        if (res.ok) return;
+        setError(res.error || 'Google sign-in is unavailable right now.');
+        return;
+      }
+      setError('Authentication is still initializing. Please try again in a moment.');
     } catch (privyErr) {
       if (isSupabaseConfigured) {
         const res = await signInSupabaseGoogle();
-        if (res.ok) {
-          setBusyAction(null);
-          return;
-        }
-      }
-      // Fall back to Privy interactive modal if headless OAuth redirect is blocked
-      try {
-        login({ loginMethods: ['google', 'email'] });
-      } catch {
+        if (res.ok) return;
         setError(
-          privyErr instanceof Error
-            ? privyErr.message
-            : 'Google account selection failed to open.'
+          res.error ||
+            (privyErr instanceof Error
+              ? privyErr.message
+              : 'Google account selection failed to open.')
         );
+        return;
       }
+      setError(
+        privyErr instanceof Error
+          ? privyErr.message
+          : 'Google account selection failed to open.'
+      );
     } finally {
       setBusyAction(null);
     }
@@ -152,7 +153,6 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
 
   const isLoading =
     busyAction !== null ||
-    oauthLoading ||
     emailOtpState.status === 'sending-code' ||
     emailOtpState.status === 'submitting-code';
 
@@ -210,7 +210,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
               />
             </svg>
             <span>
-              {busyAction === 'google' || oauthLoading
+              {busyAction === 'google'
                 ? 'Connecting Google...'
                 : 'Continue with Google'}
             </span>

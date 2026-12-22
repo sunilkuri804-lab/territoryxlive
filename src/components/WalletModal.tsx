@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   useLoginWithEmail,
-  useLoginWithOAuth,
   usePrivy,
 } from '@privy-io/react-auth';
 import {
@@ -38,7 +37,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 }) => {
   const { ready, login } = usePrivy();
   const { sendCode, loginWithCode } = useLoginWithEmail();
-  const { initOAuth, loading: oauthLoading } = useLoginWithOAuth();
 
   const [emailInput, setEmailInput] = useState('');
   const [otpInput, setOtpInput] = useState('');
@@ -140,28 +138,29 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     setInfoMsg(null);
     setLoadingOption('google');
     try {
-      const inIframe = typeof window !== 'undefined' && window.self !== window.top;
-      if (inIframe && ready) {
+      if (ready) {
+        login({ loginMethods: ['google'] });
         onClose();
-        login({ loginMethods: ['google', 'email'] });
         return;
       }
-      await initOAuth({ provider: 'google' });
-      onClose();
-    } catch {
       if (isSupabaseConfigured) {
         const res = await signInSupabaseGoogle();
-        if (res.ok) {
-          setLoadingOption(null);
-          return;
-        }
+        if (res.ok) return;
+        setError(res.error || 'Google sign-in is unavailable right now.');
+        return;
       }
-      try {
-        onClose();
-        login({ loginMethods: ['google', 'email'] });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Google OAuth failed.');
+      setError('Authentication is still initializing. Please try again in a moment.');
+    } catch (privyErr) {
+      if (isSupabaseConfigured) {
+        const res = await signInSupabaseGoogle();
+        if (res.ok) return;
+        setError(
+          res.error ||
+            (privyErr instanceof Error ? privyErr.message : 'Google OAuth failed.')
+        );
+        return;
       }
+      setError(privyErr instanceof Error ? privyErr.message : 'Google OAuth failed.');
     } finally {
       setLoadingOption(null);
     }
@@ -218,7 +217,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
           <div className="rounded-2xl bg-[#15161b] border border-[#2a2c38] p-4 flex flex-col gap-3">
             <button
               type="button"
-              disabled={loadingOption !== null || oauthLoading}
+              disabled={loadingOption !== null}
               onClick={handleGoogleLogin}
               className="w-full min-h-[48px] px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2.5 shadow-[0_0_20px_rgba(255,255,255,0.12)] transition-all active:scale-[0.99]"
             >
@@ -241,7 +240,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 />
               </svg>
               <span>
-                {loadingOption === 'google' || oauthLoading
+                {loadingOption === 'google'
                   ? 'Connecting Google...'
                   : 'Continue with Google'}
               </span>
