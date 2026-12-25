@@ -108,6 +108,7 @@ import { WarChallengeModal } from './components/WarChallengeModal';
 import { useGlobalClock } from './context/GlobalClockContext';
 import {
   buySharesOnChain,
+  checkDevnetSolBalance,
   createEmpireOnChain,
   deriveEmpireIdU64,
   deriveEmpirePoolPda,
@@ -180,6 +181,7 @@ export default function App() {
   const { signTransaction: privySignSolanaTx } = usePrivySolanaSignTransaction();
   const privySolanaWalletsRef = React.useRef(privySolanaWallets);
   const privyUserRef = React.useRef(privyUser);
+  const preferredSolanaWalletAddrRef = React.useRef<string | null>(null);
   const creatingSolanaWalletRef = React.useRef(false);
   useEffect(() => {
     privySolanaWalletsRef.current = privySolanaWallets;
@@ -189,31 +191,50 @@ export default function App() {
   }, [privyUser]);
   const solUsdPrice = useSolUsdPrice();
 
-  // Returns the first/original Solana wallet address recorded in Privy's linkedAccounts (if any).
-  const getFirstLinkedSolanaAddress = useCallback((): string | undefined => {
-    const acct = privyUserRef.current?.linkedAccounts?.find(
-      (a) =>
+  // Returns all unique Solana wallet addresses recorded in Privy's linkedAccounts (in original order).
+  const getLinkedSolanaAddresses = useCallback((): string[] => {
+    const seen = new Set<string>();
+    const addrs: string[] = [];
+    for (const a of privyUserRef.current?.linkedAccounts ?? []) {
+      if (
         a.type === 'wallet' &&
         'chainType' in a &&
         a.chainType === 'solana' &&
         'address' in a &&
         typeof a.address === 'string' &&
-        a.address.length >= 32
-    ) as { address?: string } | undefined;
-    return acct?.address;
+        a.address.length >= 32 &&
+        !seen.has(a.address)
+      ) {
+        seen.add(a.address);
+        addrs.push(a.address);
+      }
+    }
+    return addrs;
   }, []);
 
-  // Always prefers the FIRST/original embedded Solana wallet (e.g. `wallets[0]`), never a newly created extra wallet.
+  // Wallet selection priority:
+  // 1) ALWAYS OFFICIAL_ADMIN_WALLET (4rdqPB3nJjpVGhFr3iyrtypXTKcMjShQfptb9Do4hoF1) if present
+  // 2) Cached preferred wallet (highest SOL balance, resolved during hydration)
+  // 3) First linked Solana wallet in `user.linkedAccounts`
+  // 4) `wallets[0]`
   const pickPrimarySolanaWallet = useCallback(() => {
     const list = privySolanaWalletsRef.current;
     if (list.length === 0) return undefined;
-    const linkedFirstAddr = getFirstLinkedSolanaAddress();
+    const adminWalletMatch = list.find((w) => w.address === OFFICIAL_ADMIN_WALLET);
+    if (adminWalletMatch) return adminWalletMatch;
+    if (preferredSolanaWalletAddrRef.current) {
+      const preferredMatch = list.find(
+        (w) => w.address === preferredSolanaWalletAddrRef.current
+      );
+      if (preferredMatch) return preferredMatch;
+    }
+    const linkedFirstAddr = getLinkedSolanaAddresses()[0];
     if (linkedFirstAddr) {
       const matched = list.find((w) => w.address === linkedFirstAddr);
       if (matched) return matched;
     }
     return list[0];
-  }, [getFirstLinkedSolanaAddress]);
+  }, [getLinkedSolanaAddresses]);
 
   const getPrivySolanaSignTx = useCallback((): PrivySignTransactionFn | undefined => {
     const activeSolanaWallet = pickPrimarySolanaWallet();
@@ -228,25 +249,35 @@ export default function App() {
     };
   }, [pickPrimarySolanaWallet, privySignSolanaTx]);
 
-  // Resolves the user's FIRST/original Privy embedded Solana wallet so Anchor instructions always
-  // receive a valid `signTransaction` handler. NEVER creates a new wallet if one already exists
-  // in `wallets` or `user.linkedAccounts`, and NEVER calls `createWallet` with `createAdditional: true`.
+  // Resolves the user's preferred Privy embedded Solana wallet so Anchor instructions always
+  // receive a valid `signTransaction` handler. Prioritizes OFFICIAL_ADMIN_WALLET, then highest
+  // SOL balance / first linked Solana wallet. NEVER creates a new wallet if one already exists
+  // in `wallets` or `user.linkedAccounts`, and NEVER uses `createAdditional: true`.
   const ensurePrivySolanaSignTx = useCallback(async (): Promise<{
     walletAddress?: string;
     signTx?: PrivySignTransactionFn;
   }> => {
+    const linkedAddrs = getLinkedSolanaAddresses();
+    const adminLinked = linkedAddrs.includes(OFFICIAL_ADMIN_WALLET);
     let targetSolanaWallet = pickPrimarySolanaWallet();
 
-    if (!targetSolanaWallet && privyAuthenticated) {
-      // Wait briefly in case useWallets() is still hydrating
-      for (let i = 0; i < 6 && !targetSolanaWallet; i++) {
+    // If OFFICIAL_ADMIN_WALLET is linked in Privy but not hydrated into `wallets` yet, wait briefly.
+    if (
+      privyAuthenticated &&
+      (!targetSolanaWallet ||
+        (adminLinked && targetSolanaWallet.address !== OFFICIAL_ADMIN_WALLET))
+    ) {
+      for (let i = 0; i < 6; i++) {
         await new Promise((r) => setTimeout(r, 200));
         targetSolanaWallet = pickPrimarySolanaWallet();
+        if (targetSolanaWallet && (!adminLinked || targetSolanaWallet.address === OFFICIAL_ADMIN_WALLET)) {
+          break;
+        }
       }
     }
 
     const hasExistingSolanaWallet =
-      privySolanaWalletsRef.current.length > 0 || Boolean(getFirstLinkedSolanaAddress());
+      privySolanaWalletsRef.current.length > 0 || linkedAddrs.length > 0;
 
     if (
       !targetSolanaWallet &&
@@ -287,7 +318,7 @@ export default function App() {
     };
   }, [
     pickPrimarySolanaWallet,
-    getFirstLinkedSolanaAddress,
+    getLinkedSolanaAddresses,
     privyAuthenticated,
     createPrivySolanaWallet,
     privySignSolanaTx,
@@ -741,36 +772,76 @@ export default function App() {
         email.split('@')[0] ||
         'Trader';
 
-      const linkedSolanaAccount = privyUser.linkedAccounts?.find(
-        (acct) =>
+      // Collect all unique Solana wallet addresses across `user.linkedAccounts` and `wallets`.
+      const linkedSolanaAddresses: string[] = [];
+      const seenAddrs = new Set<string>();
+      for (const acct of privyUser.linkedAccounts ?? []) {
+        if (
           acct.type === 'wallet' &&
           'chainType' in acct &&
           acct.chainType === 'solana' &&
           'address' in acct &&
           typeof acct.address === 'string' &&
-          acct.address.length >= 32
-      ) as { address?: string } | undefined;
+          acct.address.length >= 32 &&
+          !seenAddrs.has(acct.address)
+        ) {
+          seenAddrs.add(acct.address);
+          linkedSolanaAddresses.push(acct.address);
+        }
+      }
+      const candidateAddresses = [...linkedSolanaAddresses];
+      for (const w of privySolanaWallets) {
+        if (w.address && w.address.length >= 32 && !seenAddrs.has(w.address)) {
+          seenAddrs.add(w.address);
+          candidateAddresses.push(w.address);
+        }
+      }
 
-      // Always prefer the FIRST/original embedded Solana wallet from `user.linkedAccounts` or `wallets[0]`.
-      const linkedSolanaAddress = linkedSolanaAccount?.address;
-      const matchedFirstWallet = linkedSolanaAddress
-        ? privySolanaWallets.find((w) => w.address === linkedSolanaAddress)
-        : undefined;
-      let privySolAddress =
-        matchedFirstWallet?.address ||
-        linkedSolanaAddress ||
-        privySolanaWallets[0]?.address;
+      // Priority 1: ALWAYS select OFFICIAL_ADMIN_WALLET if it exists in linked/embedded wallets.
+      let privySolAddress: string | undefined;
+      if (candidateAddresses.includes(OFFICIAL_ADMIN_WALLET)) {
+        privySolAddress = OFFICIAL_ADMIN_WALLET;
+      } else if (candidateAddresses.length > 1) {
+        // Priority 2: Pick the wallet with the highest Devnet SOL balance.
+        const defaultFirst = linkedSolanaAddresses[0] || privySolanaWallets[0]?.address;
+        try {
+          const balances = await Promise.all(
+            candidateAddresses.map(async (addr) => ({
+              addr,
+              sol: await checkDevnetSolBalance(addr),
+            }))
+          );
+          let best = { addr: defaultFirst || candidateAddresses[0], sol: 0 };
+          for (const entry of balances) {
+            if (entry.sol > best.sol) {
+              best = entry;
+            }
+          }
+          privySolAddress = best.addr;
+        } catch {
+          privySolAddress = defaultFirst;
+        }
+      } else {
+        // Priority 3: First linked Solana wallet (`user.linkedAccounts`) or `wallets[0]`.
+        privySolAddress = linkedSolanaAddresses[0] || privySolanaWallets[0]?.address;
+      }
+
+      if (privySolAddress) {
+        preferredSolanaWalletAddrRef.current = privySolAddress;
+      }
 
       // NEVER create a new wallet if one already exists in `wallets` or `user.linkedAccounts`.
-      // Also never call `createWallet` with `createAdditional: true`.
-      const hasExistingSolanaWallet =
-        privySolanaWallets.length > 0 || Boolean(linkedSolanaAddress);
+      // NEVER call `createWallet` with `createAdditional: true`.
+      const hasExistingSolanaWallet = candidateAddresses.length > 0;
 
       if (!hasExistingSolanaWallet && !privySolAddress && !creatingSolanaWalletRef.current) {
         creatingSolanaWalletRef.current = true;
         try {
           const created = await createPrivySolanaWallet();
           privySolAddress = created?.wallet?.address || privySolAddress;
+          if (privySolAddress) {
+            preferredSolanaWalletAddrRef.current = privySolAddress;
+          }
         } catch {
           // Wallet may already exist or provisioning is blocked; fall through cleanly
         } finally {
