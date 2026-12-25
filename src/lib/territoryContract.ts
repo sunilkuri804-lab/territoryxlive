@@ -16,7 +16,7 @@ export type PrivySignTransactionFn = (
   txBytes: Uint8Array
 ) => Promise<{ signedTransaction: Uint8Array }>;
 
-export const PROGRAM_ID = 'Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa';
+export const PROGRAM_ID = 'Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa';
 export const PROGRAM_SHORT = CONFIG_PROGRAM_SHORT; // 'Ew2J...FiDa'
 export const SYSTEM_PROGRAM_ID = '11111111111111111111111111111111';
 export const OFFICIAL_ADMIN_WALLET = '4rdqPB3nJjpVGhFr3iyrtypXTKcMjShQfptb9Do4hoF1';
@@ -156,7 +156,7 @@ async function buildAnchorInstructionData(
 /**
  * Derives an Empire's locked pool PDA using the exact seed:
  *   ["empire", empire_id.to_le_bytes()]
- * against Program ID `Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
+ * against Program ID `Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
  */
 export async function deriveEmpirePoolPda(
   empireId: string | number | bigint
@@ -699,7 +699,7 @@ export async function createEmpireOnChain(params: {
 /**
  * 2) `buy_shares(amount)`
  * Sends an on-chain buy instruction via Privy Embedded Solana Wallet directly to
- * `Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
+ * `Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
  * Fee split enforced by contract:
  *   - Normal:     0.3% Creator + 0.7% Admin (in-app Privy wallet)
  *   - War Winner: 0.5% War Winner (12H) + 0.5% Admin (in-app Privy wallet)
@@ -772,7 +772,7 @@ export async function buySharesOnChain(params: {
 /**
  * 3) `sell_shares(amount)`
  * Sends an on-chain sell instruction via Privy Embedded Solana Wallet directly to
- * `Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
+ * `Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
  */
 export async function sellSharesOnChain(params: {
   empireId: string | number | bigint;
@@ -841,7 +841,7 @@ export async function sellSharesOnChain(params: {
 
 /**
  * 4) `set_war_winner()`
- * Calls the on-chain instruction on `Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa`
+ * Calls the on-chain instruction on `Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa`
  * to activate the 12-hour (43,200 seconds) 0.5% fee boost for the winning Empire of a 1v1 War.
  */
 export async function setWarWinnerOnChain(params: {

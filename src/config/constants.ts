@@ -63,7 +63,7 @@ export function setActiveAdminWallet(address: string): void {
 }
 
 // Live Deployed Custom Anchor Smart Contract on Solana Devnet
-export const PROGRAM_ID = 'Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa';
+export const PROGRAM_ID = 'Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa';
 export const TERRITORY_PROGRAM_SHORT = 'Ew2J...FiDa';
 export const PROGRAM_SHORT = TERRITORY_PROGRAM_SHORT;
 export const SOLANA_NETWORK = 'devnet' as const;
