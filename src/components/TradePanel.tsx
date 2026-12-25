@@ -985,7 +985,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                                 <td className="py-2.5 px-4 text-right whitespace-nowrap">
                                   {row.txSignature ? (
                                     <a
-                                      href={`https://solscan.io/tx/${row.txSignature}`}
+                                      href={`https://solscan.io/tx/${row.txSignature}?cluster=devnet`}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-300 hover:text-[#4ade80] hover:underline"
@@ -1600,7 +1600,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               <span className="truncate">{feedbackMsg}</span>
               {lastConfirmedSig && feedbackTone === 'success' && (
                 <a
-                  href={`https://solscan.io/tx/${lastConfirmedSig}`}
+                  href={`https://solscan.io/tx/${lastConfirmedSig}?cluster=devnet`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-bold text-white hover:underline shrink-0"

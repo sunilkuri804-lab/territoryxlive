@@ -408,7 +408,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
               </div>
               <div className="flex items-center justify-between gap-2 pt-1">
                 <a
-                  href={`https://solscan.io/account/${wallet.address}`}
+                  href={`https://solscan.io/account/${wallet.address}?cluster=devnet`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-mono text-[11px] text-sky-300 hover:underline"
@@ -557,7 +557,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
               <span>{actionMsg}</span>
               {actionTxSig && actionTone === 'success' && (
                 <a
-                  href={`https://solscan.io/tx/${actionTxSig}`}
+                  href={`https://solscan.io/tx/${actionTxSig}?cluster=devnet`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 font-mono font-bold text-white hover:underline shrink-0"
@@ -813,7 +813,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                             +{formatUsdt(entry.rewardUsdt, 4)}
                           </span>
                           <a
-                            href={`https://solscan.io/tx/${entry.txSignature}`}
+                            href={`https://solscan.io/tx/${entry.txSignature}?cluster=devnet`}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1c1e26] hover:bg-[#252834] border border-[#2a2c38] font-mono text-[10px] font-bold text-sky-300"

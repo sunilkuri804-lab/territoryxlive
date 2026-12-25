@@ -790,7 +790,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
           </div>
           <div className="flex items-center justify-between gap-2 pt-1">
             <a
-              href={`https://solscan.io/account/${wallet.address}`}
+              href={`https://solscan.io/account/${wallet.address}?cluster=devnet`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-mono text-[11px] text-sky-300 hover:underline"
@@ -845,7 +845,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
               <span>{copiedAddr ? 'Address Copied' : 'Copy Address'}</span>
             </button>
             <a
-              href={`https://solscan.io/account/${wallet.address}`}
+              href={`https://solscan.io/account/${wallet.address}?cluster=devnet`}
               target="_blank"
               rel="noopener noreferrer"
               className="h-10 px-4 rounded-xl bg-[#16181f] border border-white/[0.1] text-slate-200 font-mono text-xs font-bold flex items-center gap-1.5"
@@ -982,7 +982,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
           <span>{actionMsg}</span>
           {actionTxSig && actionTone === 'success' && (
             <a
-              href={`https://solscan.io/tx/${actionTxSig}`}
+              href={`https://solscan.io/tx/${actionTxSig}?cluster=devnet`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-mono font-bold text-white hover:underline shrink-0"
@@ -1379,7 +1379,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
                   </div>
                   {act.txSignature ? (
                     <a
-                      href={`https://solscan.io/tx/${act.txSignature}`}
+                      href={`https://solscan.io/tx/${act.txSignature}?cluster=devnet`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#14161c] border border-white/[0.08] font-mono text-[10px] font-bold text-sky-300 shrink-0"
@@ -1472,7 +1472,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
                   +{formatUsdt(entry.rewardUsdt, 4)}
                 </span>
                 <a
-                  href={`https://solscan.io/tx/${entry.txSignature}`}
+                  href={`https://solscan.io/tx/${entry.txSignature}?cluster=devnet`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#14161c] border border-white/[0.08] font-mono text-[10px] text-sky-300"
