@@ -1,4 +1,4 @@
-export type EmpireWarStatus = 'pending' | 'active' | 'ended' | 'declined';
+export type EmpireWarStatus = 'pending' | 'active' | 'ended' | 'settled' | 'declined';
 
 export const WAR_DURATION_MS = 12 * 60 * 60 * 1000; // 12 hours
 export const CHAMPION_BOOST_DURATION_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -21,7 +21,14 @@ export interface EmpireWar {
   status: EmpireWarStatus;
   challengerVolume: number;
   defenderVolume: number;
+  challengerStartMc?: number;
+  defenderStartMc?: number;
+  challengerCurrentMc?: number;
+  defenderCurrentMc?: number;
   winnerId: string | null;
+  winnerRewardUsdt?: number;
+  winnerRewardPaid?: boolean;
+  settledOnChainTx?: string;
   startsAt: number | null;
   endsAt: number | null;
   championUntil: number | null;

@@ -71,17 +71,29 @@ export const SOLANA_NETWORK = 'devnet' as const;
 export const SOLANA_DEVNET_RPC_URL = 'https://api.devnet.solana.com';
 export const SOLANA_RPC_URL = 'https://api.devnet.solana.com';
 
-// Solana Two-Currency Configuration (USDC & SOL)
-export const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+// Solana Two-Currency Configuration (Devnet USDC & SOL)
+export const SOLANA_USDC_MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
 export const SOLANA_USDC_DECIMALS = 6;
 export const SOLANA_SOL_MINT = 'So11111111111111111111111111111111111111112';
 export const SOLANA_SOL_DECIMALS = 9;
 export const MIN_SOL_FOR_GAS = 0.002;
 export const BUY_MAX_GAS_RESERVE_SOL = 0.004;
-// Internal alias so split-transfer helpers route real SPL-USDC
+// Internal alias so split-transfer helpers route real Devnet SPL-USDC
 export const SOLANA_USDT_MINT = SOLANA_USDC_MINT;
 export const SOLANA_USDT_DECIMALS = SOLANA_USDC_DECIMALS;
 export const LIQUIDITY_POOL_VAULT_WALLET = PROGRAM_ID;
+
+export function isSafeImageUrl(url?: string | null): boolean {
+  const trimmed = (url ?? '').trim();
+  if (!trimmed) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
 export function isAdminIdentity(
   email?: string | null,

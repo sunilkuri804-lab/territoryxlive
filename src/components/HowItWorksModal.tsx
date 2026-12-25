@@ -66,7 +66,7 @@ export const HowItWorksModal: React.FC<HowItWorksModalProps> = ({
           <ol className="flex flex-col gap-3 text-xs sm:text-sm text-slate-200 font-mono">
             <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
               <span className="text-[#4ade80] font-bold">step 1:</span> pick an Empire in the Arena or on the 10x10 Field, or click{' '}
-              <span className="text-white font-bold">[+ Create Empire]</span> to initialize its locked pool PDA.
+              <span className="text-white font-bold">[+ Create Empire]</span> to initialize its Devnet Bonding Curve.
             </li>
             <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
               <span className="text-[#4ade80] font-bold">step 2:</span> buy &amp; sell shares directly on-chain with your built-in Privy wallet (0.3% Creator Reward on every trade).

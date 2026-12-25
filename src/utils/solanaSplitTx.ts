@@ -9,7 +9,7 @@ import {
   SOLANA_USDC_DECIMALS,
   SOLANA_USDC_MINT,
 } from '../config/constants';
-import { decodeBase58, encodeBase58, generateSolanaTxSignature } from './embeddedWallet';
+import { decodeBase58, encodeBase58 } from './embeddedWallet';
 import { fetchSolanaMainnetBalances } from './solanaBalance';
 
 export interface AtomicUsdtSplitResult {
@@ -327,7 +327,7 @@ export function computeAtomicSplitPreview(params: {
   const poolUsdt = Number(Math.max(0, totalUsdt - adminFeeUsdt - creatorRewardUsdt).toFixed(6));
 
   return {
-    txSignature: generateSolanaTxSignature(),
+    txSignature: '',
     adminFeeUsdt,
     creatorRewardUsdt,
     poolUsdt,
@@ -387,21 +387,22 @@ export async function executeVerifiedBuySplitTx(params: {
     import('@solana/spl-token'),
   ]);
 
-  const safePublicKey = (address: string | undefined | null, fallback: string): PublicKey => {
-    try {
-      if (address && address.trim().length >= 32) {
-        return new PublicKeyClass(address.trim());
-      }
-    } catch {
-      // fallback below
+  const requirePublicKey = (address: string | undefined | null, label: string): PublicKey => {
+    const trimmed = (address ?? '').trim();
+    if (trimmed.length < 32) {
+      throw new Error(`Invalid ${label} Solana address.`);
     }
-    return new PublicKeyClass(fallback);
+    try {
+      return new PublicKeyClass(trimmed);
+    } catch {
+      throw new Error(`Invalid ${label} Solana address.`);
+    }
   };
 
   const usdcMint = new PublicKeyClass(SOLANA_USDC_MINT);
-  const adminPubkey = safePublicKey(resolvedAdmin, params.walletAddress);
-  const creatorPubkey = safePublicKey(resolvedCreator, params.walletAddress);
-  const poolPubkey = safePublicKey(resolvedPoolVault, params.walletAddress);
+  const adminPubkey = requirePublicKey(resolvedAdmin, 'admin');
+  const creatorPubkey = requirePublicKey(resolvedCreator, 'creator');
+  const poolPubkey = requirePublicKey(resolvedPoolVault, 'program');
 
   const scale = 10 ** SOLANA_USDC_DECIMALS;
   const totalUnits = BigInt(Math.max(0, Math.round(totalUsdc * scale)));

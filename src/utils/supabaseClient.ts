@@ -14,7 +14,9 @@ import {
 } from '../config/constants';
 import {
   ActivityEvent,
+  AdminPayoutEntry,
   CreatorRewardEntry,
+  EmpireComment,
   Plot,
   PricePoint,
   SupabaseUserHolding,
@@ -189,7 +191,7 @@ export async function signOutSupabase(): Promise<void> {
 const EMPIRES_BASE_COLUMNS =
   'id, coord, empire_name, ticker, color, logo_url, creator_wallet, creator_rewards_earned, total_supply, admin_free_shares, pool_share_pct, creator_kept_pct, circulating_curve_shares, liquidity_pool_usdt, volume_24h_usdt, current_price, pool_configured, is_genesis, created_at, updated_at';
 
-const EMPIRES_SELECT_COLUMNS = `${EMPIRES_BASE_COLUMNS}, plot_index`;
+const EMPIRES_SELECT_COLUMNS = `${EMPIRES_BASE_COLUMNS}, plot_index, war_boost_until`;
 
 export function mapSupabaseRowToPlot(row: Record<string, unknown>): Plot {
   const id = String(row.id);
@@ -275,6 +277,10 @@ export function mapSupabaseRowToPlot(row: Record<string, unknown>): Plot {
     initialPriceUsdt: BASE_FLOOR_PRICE_USDT,
     createdAt: createdTs,
     lastTradedAt: updatedTs,
+    warBoostUntil:
+      row.war_boost_until != null && Number(row.war_boost_until) > 0
+        ? Number(row.war_boost_until)
+        : undefined,
   };
 }
 
@@ -347,7 +353,11 @@ export function buildPriceHistoryFromTrades(
   return points;
 }
 
-function serializePlotForSupabase(plot: Plot, includePlotIndex = true) {
+function serializePlotForSupabase(
+  plot: Plot,
+  includePlotIndex = true,
+  includeWarBoost = true
+) {
   const parsed = parseFieldCoord(plot.coord);
   const derivedIndex =
     plot.plotIndex !== undefined
@@ -356,7 +366,7 @@ function serializePlotForSupabase(plot: Plot, includePlotIndex = true) {
         ? parsed.row * 10 + parsed.col
         : plot.row * 10 + plot.col;
 
-  const base = {
+  const base: Record<string, unknown> = {
     id: plot.empireId || plot.id,
     coord: plot.coord,
     empire_name: plot.empireName,
@@ -378,13 +388,13 @@ function serializePlotForSupabase(plot: Plot, includePlotIndex = true) {
     updated_at: new Date(plot.lastTradedAt || Date.now()).toISOString(),
   };
 
-  if (!includePlotIndex) {
-    return base;
+  if (includePlotIndex) {
+    base.plot_index = derivedIndex;
   }
-  return {
-    ...base,
-    plot_index: derivedIndex,
-  };
+  if (includeWarBoost && plot.warBoostUntil) {
+    base.war_boost_until = plot.warBoostUntil;
+  }
+  return base;
 }
 
 export async function upsertEmpireInSupabase(plot: Plot): Promise<boolean> {
@@ -393,14 +403,20 @@ export async function upsertEmpireInSupabase(plot: Plot): Promise<boolean> {
   try {
     const { error } = await client
       .from('empires')
-      .upsert(serializePlotForSupabase(plot, true), { onConflict: 'id' });
+      .upsert(serializePlotForSupabase(plot, true, true), { onConflict: 'id' });
     if (error) {
-      if (error.message.includes('plot_index')) {
+      if (error.message.includes('plot_index') || error.message.includes('war_boost_until')) {
         const retry = await client
           .from('empires')
-          .upsert(serializePlotForSupabase(plot, false), { onConflict: 'id' });
+          .upsert(serializePlotForSupabase(plot, !error.message.includes('plot_index'), !error.message.includes('war_boost_until')), {
+            onConflict: 'id',
+          });
         if (!retry.error) return true;
-        console.warn('Supabase empires upsert warning:', retry.error.message);
+        const retryBase = await client
+          .from('empires')
+          .upsert(serializePlotForSupabase(plot, false, false), { onConflict: 'id' });
+        if (!retryBase.error) return true;
+        console.warn('Supabase empires upsert warning:', retryBase.error.message);
         return false;
       }
       console.warn('Supabase empires upsert warning:', error.message);
@@ -409,6 +425,42 @@ export async function upsertEmpireInSupabase(plot: Plot): Promise<boolean> {
     return true;
   } catch (err) {
     console.warn('Supabase empires upsert failed:', err);
+    return false;
+  }
+}
+
+export async function updateEmpireWarBoostInSupabase(
+  empireId: string,
+  warBoostUntilMs: number,
+  updatedCreatorRewardsEarned?: number
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client || !empireId) return false;
+  try {
+    const payload: Record<string, unknown> = {
+      war_boost_until: Math.floor(warBoostUntilMs),
+      updated_at: new Date().toISOString(),
+    };
+    if (typeof updatedCreatorRewardsEarned === 'number' && Number.isFinite(updatedCreatorRewardsEarned)) {
+      payload.creator_rewards_earned = Number(updatedCreatorRewardsEarned.toFixed(6));
+    }
+    let { error } = await client.from('empires').update(payload).eq('id', empireId);
+    if (error && error.message.includes('war_boost_until') && payload.creator_rewards_earned !== undefined) {
+      const retry = await client
+        .from('empires')
+        .update({
+          creator_rewards_earned: payload.creator_rewards_earned,
+          updated_at: payload.updated_at,
+        })
+        .eq('id', empireId);
+      error = retry.error;
+    }
+    if (error) {
+      console.warn('Supabase war_boost_until update warning:', error.message);
+      return false;
+    }
+    return true;
+  } catch {
     return false;
   }
 }
@@ -422,7 +474,7 @@ export async function fetchEmpiresFromSupabase(): Promise<Plot[] | null> {
       .select(EMPIRES_SELECT_COLUMNS)
       .order('created_at', { ascending: false });
 
-    if (error && error.message.includes('plot_index')) {
+    if (error && (error.message.includes('plot_index') || error.message.includes('war_boost_until'))) {
       const fallback = await client
         .from('empires')
         .select(EMPIRES_BASE_COLUMNS)
@@ -748,9 +800,11 @@ export async function upsertUserHoldingInSupabase(params: {
   shares: number;
   avgEntryPrice: number;
   totalInvestedUsdt: number;
-}): Promise<void> {
+}): Promise<{ ok: boolean; error?: string }> {
   const client = getSupabaseClient();
-  if (!client || !params.walletAddress || !params.empireId) return;
+  if (!client || !params.walletAddress || !params.empireId) {
+    return { ok: false, error: 'Database unavailable.' };
+  }
   try {
     const { error } = await client.from('user_holdings').upsert(
       {
@@ -767,9 +821,13 @@ export async function upsertUserHoldingInSupabase(params: {
     );
     if (error) {
       console.warn('Supabase user_holdings upsert warning:', error.message);
+      return { ok: false, error: error.message };
     }
+    return { ok: true };
   } catch (err) {
-    console.warn('Supabase user_holdings upsert failed:', err);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('Supabase user_holdings upsert failed:', msg);
+    return { ok: false, error: msg };
   }
 }
 
@@ -913,6 +971,188 @@ export async function recordCreatorRewardInSupabase(
   } catch (err) {
     console.warn('Supabase trade sync failed:', err);
   }
+}
+
+export async function fetchTotalAdminFeesFromSupabase(): Promise<number | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  try {
+    const { data, error } = await client
+      .from('creator_reward_txs')
+      .select('admin_fee_usdt');
+    if (error || !Array.isArray(data)) return null;
+    const sum = data.reduce((acc, row) => acc + Number(row.admin_fee_usdt || 0), 0);
+    return Number(sum.toFixed(6));
+  } catch {
+    return null;
+  }
+}
+
+const ADMIN_PAYOUTS_LOCAL_KEY = 'territoryx_admin_payouts_v1';
+
+export async function fetchAdminPayoutsFromSupabase(): Promise<AdminPayoutEntry[]> {
+  let localFallback: AdminPayoutEntry[] = [];
+  try {
+    const raw = localStorage.getItem(ADMIN_PAYOUTS_LOCAL_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) localFallback = parsed as AdminPayoutEntry[];
+    }
+  } catch {
+    // ignore
+  }
+  const client = getSupabaseClient();
+  if (!client) return localFallback;
+  try {
+    const { data, error } = await client
+      .from('admin_payouts')
+      .select('id, kind, usdt_amount, sol_amount, label, to_address, tx_signature, created_at')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error || !Array.isArray(data)) {
+      return localFallback;
+    }
+    const remote: AdminPayoutEntry[] = data.map((row) => ({
+      id: String(row.id),
+      timestamp: row.created_at ? new Date(String(row.created_at)).getTime() : Date.now(),
+      kind: row.kind === 'WITHDRAW_USDT' ? 'WITHDRAW_USDT' : 'WITHDRAW_SOL',
+      usdtAmount: Number(row.usdt_amount || 0),
+      solAmount: row.sol_amount != null ? Number(row.sol_amount) : undefined,
+      label: row.label ? String(row.label) : undefined,
+      toAddress: String(row.to_address || ''),
+      txSignature: String(row.tx_signature || ''),
+    }));
+    try {
+      localStorage.setItem(ADMIN_PAYOUTS_LOCAL_KEY, JSON.stringify(remote));
+    } catch {
+      // ignore
+    }
+    return remote;
+  } catch {
+    return localFallback;
+  }
+}
+
+export async function recordAdminPayoutInSupabase(entry: AdminPayoutEntry): Promise<boolean> {
+  try {
+    const raw = localStorage.getItem(ADMIN_PAYOUTS_LOCAL_KEY);
+    const existing = raw ? (JSON.parse(raw) as AdminPayoutEntry[]) : [];
+    const next = [entry, ...existing.filter((p) => p.id !== entry.id)].slice(0, 100);
+    localStorage.setItem(ADMIN_PAYOUTS_LOCAL_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  const client = getSupabaseClient();
+  if (!client) return false;
+  try {
+    const { error } = await client.from('admin_payouts').upsert(
+      {
+        id: entry.id,
+        kind: entry.kind,
+        usdt_amount: entry.usdtAmount,
+        sol_amount: entry.solAmount ?? 0,
+        label: entry.label ?? 'Admin Fee Withdrawal',
+        to_address: entry.toAddress,
+        tx_signature: entry.txSignature,
+        created_at: new Date(entry.timestamp).toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      console.warn('Supabase admin_payouts insert warning:', error.message);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchEmpireCommentsFromSupabase(
+  empireId: string
+): Promise<EmpireComment[] | null> {
+  const client = getSupabaseClient();
+  if (!client || !empireId) return null;
+  try {
+    const { data, error } = await client
+      .from('empire_comments')
+      .select('id, empire_id, author_wallet, text, created_at')
+      .eq('empire_id', empireId)
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error || !Array.isArray(data)) return null;
+    return data.map((row) => ({
+      id: String(row.id),
+      empireId: String(row.empire_id),
+      authorWallet: String(row.author_wallet || ''),
+      text: String(row.text || ''),
+      timestamp: Number(row.created_at || Date.now()),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function insertEmpireCommentInSupabase(
+  comment: EmpireComment
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+  try {
+    const { error } = await client.from('empire_comments').upsert(
+      {
+        id: comment.id,
+        empire_id: comment.empireId,
+        author_wallet: comment.authorWallet,
+        text: comment.text,
+        created_at: comment.timestamp,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      console.warn('Supabase empire_comments insert warning:', error.message);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeToEmpireComments(
+  empireId: string,
+  onNewComment: (comment: EmpireComment) => void
+): () => void {
+  const client = getSupabaseClient();
+  if (!client || !empireId) return () => {};
+
+  const channel: RealtimeChannel = client
+    .channel(`territoryx-comments-${empireId}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'empire_comments',
+        filter: `empire_id=eq.${empireId}`,
+      },
+      (payload) => {
+        const row = payload.new as Record<string, unknown> | undefined;
+        if (!row?.id) return;
+        onNewComment({
+          id: String(row.id),
+          empireId: String(row.empire_id || empireId),
+          authorWallet: String(row.author_wallet || ''),
+          text: String(row.text || ''),
+          timestamp: Number(row.created_at || Date.now()),
+        });
+      }
+    )
+    .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
 }
 
 export function subscribeToSupabaseLiveSync(callbacks: {

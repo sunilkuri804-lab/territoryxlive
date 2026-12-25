@@ -3,10 +3,12 @@ import { EmpireWar, EmpireWarFeeProfile } from '../types/war';
 
 export const CHAMPION_CREATOR_FEE_PCT = 0.005; // 0.5% to War Champion for 12H
 export const CHAMPION_ADMIN_FEE_PCT = 0.005; // 0.5% to ADMIN_FEE_WALLET when Champion trades
+export const WAR_VICTORY_VOLUME_REWARD_PCT = 0.005; // 0.5% of total 12h war trading volume
 
 /**
  * Computes the effective fee split for an Empire at timestamp `now`:
- * - Active 👑 War Champion (`winnerId === empireId && championUntil > now`):
+ * - Active 👑 War Champion (`(status === 'ended' || status === 'settled') && winnerId === empireId && championUntil > now`,
+ *   OR persisted `empireWarBoostUntil > now` from Supabase `empires.war_boost_until`):
  *     0.5% Creator / 0.5% Admin (1.0% total)
  * - Everyone else (loser, tied, non-war, or expired crown):
  *     0.3% Creator / 0.7% Admin (1.0% total)
@@ -14,14 +16,16 @@ export const CHAMPION_ADMIN_FEE_PCT = 0.005; // 0.5% to ADMIN_FEE_WALLET when Ch
 export function resolveEmpireFeeProfile(
   empireId: string,
   wars: EmpireWar[],
-  now = Date.now()
+  now = Date.now(),
+  empireWarBoostUntil?: number | null
 ): EmpireWarFeeProfile {
-  let latestChampionUntil = 0;
-  let championWarId: string | null = null;
+  let latestChampionUntil =
+    empireWarBoostUntil && empireWarBoostUntil > now ? empireWarBoostUntil : 0;
+  let championWarId: string | null = latestChampionUntil > now ? 'onchain-boost' : null;
 
   for (const war of wars) {
     if (
-      war.status === 'ended' &&
+      (war.status === 'ended' || war.status === 'settled') &&
       war.winnerId === empireId &&
       war.championUntil &&
       war.championUntil > now &&
@@ -32,7 +36,7 @@ export function resolveEmpireFeeProfile(
     }
   }
 
-  if (championWarId) {
+  if (championWarId && latestChampionUntil > now) {
     return {
       isChampion: true,
       creatorFeePct: CHAMPION_CREATOR_FEE_PCT,
@@ -58,12 +62,23 @@ export function resolveEmpireFeeProfile(
  */
 export function buildActiveChampionsMap(
   wars: EmpireWar[],
-  now = Date.now()
+  now = Date.now(),
+  empireBoostEntries?: Array<{ empireId: string; warBoostUntil?: number | null }>
 ): Map<string, { warId: string; championUntil: number }> {
   const map = new Map<string, { warId: string; championUntil: number }>();
+  if (empireBoostEntries) {
+    for (const entry of empireBoostEntries) {
+      if (entry.warBoostUntil && entry.warBoostUntil > now) {
+        map.set(entry.empireId, {
+          warId: 'onchain-boost',
+          championUntil: entry.warBoostUntil,
+        });
+      }
+    }
+  }
   for (const war of wars) {
     if (
-      war.status === 'ended' &&
+      (war.status === 'ended' || war.status === 'settled') &&
       war.winnerId &&
       war.championUntil &&
       war.championUntil > now

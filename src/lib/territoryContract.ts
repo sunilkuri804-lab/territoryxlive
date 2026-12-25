@@ -611,15 +611,9 @@ export async function checkDevnetSolBalance(walletAddress: string): Promise<numb
 
 function resolveAdminPubkeyOrThrow(
   PublicKeyClass: typeof PublicKey,
-  explicitAdminWallet?: string,
-  fallbackWallet?: string
+  explicitAdminWallet?: string
 ): PublicKey {
-  const candidates = [
-    explicitAdminWallet,
-    getAdminWallet(),
-    OFFICIAL_ADMIN_WALLET,
-    fallbackWallet,
-  ];
+  const candidates = [explicitAdminWallet, getAdminWallet(), OFFICIAL_ADMIN_WALLET];
   for (const c of candidates) {
     const trimmed = (c || '').trim();
     if (trimmed.length < 32) continue;
@@ -660,8 +654,7 @@ export async function createEmpireOnChain(params: {
 
   const adminPubkey = resolveAdminPubkeyOrThrow(
     PublicKeyClass,
-    params.adminWallet || OFFICIAL_ADMIN_WALLET,
-    params.walletAddress
+    params.adminWallet || OFFICIAL_ADMIN_WALLET
   );
 
   // Send `create_empire` directly as its own confirmed transaction (no `initialize` / config PDA)
@@ -726,17 +719,13 @@ export async function buySharesOnChain(params: {
       buildAnchorInstructionData('buy_shares', u64ToLeBytes(safeAmount)),
     ]);
 
-  const adminPubkey = resolveAdminPubkeyOrThrow(
-    PublicKeyClass,
-    params.adminWallet,
-    params.walletAddress
-  );
+  const adminPubkey = resolveAdminPubkeyOrThrow(PublicKeyClass, params.adminWallet);
 
   let creatorPubkey: PublicKey;
   try {
     creatorPubkey = new PublicKeyClass(params.creatorWallet.trim());
   } catch {
-    creatorPubkey = adminPubkey;
+    throw new Error('Invalid creator Solana address for this Empire.');
   }
 
   const txSignature = await sendAnchorTxWithPrivy({
@@ -805,27 +794,29 @@ export async function sellSharesOnChain(params: {
       const rentExempt = BigInt(await conn.getMinimumBalanceForRentExemption(dataLen));
       const acctLamports = BigInt(info.lamports);
       const availableLamports = acctLamports > rentExempt ? acctLamports - rentExempt : 0n;
-      if (availableLamports > 0n && safeAmount > availableLamports) {
+      if (availableLamports <= 0n) {
+        throw new Error('This Empire bonding curve has no withdrawable SOL available right now.');
+      }
+      if (safeAmount > availableLamports) {
         safeAmount = availableLamports;
       }
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('no withdrawable SOL')) {
+      throw err;
+    }
     // Non-fatal: proceed with requested amount if RPC balance check fails
   }
 
   const data = await buildAnchorInstructionData('sell_shares', u64ToLeBytes(safeAmount));
 
-  const adminPubkey = resolveAdminPubkeyOrThrow(
-    PublicKeyClass,
-    params.adminWallet,
-    params.walletAddress
-  );
+  const adminPubkey = resolveAdminPubkeyOrThrow(PublicKeyClass, params.adminWallet);
 
   let creatorPubkey: PublicKey;
   try {
     creatorPubkey = new PublicKeyClass(params.creatorWallet.trim());
   } catch {
-    creatorPubkey = adminPubkey;
+    throw new Error('Invalid creator Solana address for this Empire.');
   }
 
   const txSignature = await sendAnchorTxWithPrivy({

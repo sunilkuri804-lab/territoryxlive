@@ -353,7 +353,7 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({
                 : 'text-white'
             }`}
           >
-            {formatSharePrice(activeCandle.close)} USDC
+            {formatSharePrice(activeCandle.close)} USD
           </span>
 
           <span
@@ -430,7 +430,7 @@ export const SvgPriceChart: React.FC<SvgPriceChartProps> = ({
               )}
             </div>
             <div className="font-bold text-white text-xs tabular-nums">
-              {formatSharePrice(hoveredCandle.close)} USDC
+              {formatSharePrice(hoveredCandle.close)} USD
             </div>
             {chartMode === 'candles' && (
               <div className="mt-1 grid grid-cols-2 gap-x-2.5 gap-y-0.5 text-[9px] text-slate-300 tabular-nums">

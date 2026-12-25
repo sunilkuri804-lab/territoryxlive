@@ -15,6 +15,7 @@ import {
   BONDING_CURVE_CAP_SHARES,
   CREATOR_REWARD_PCT,
   EMPIRE_COLOR_PALETTE,
+  isSafeImageUrl,
   MIN_SOL_FOR_GAS,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
@@ -166,6 +167,11 @@ export const MintModal: React.FC<MintModalProps> = ({
       setError('Ticker must be 2 to 6 alphanumeric characters.');
       return;
     }
+    const cleanLogoUrl = logoUrl.trim();
+    if (cleanLogoUrl && !isSafeImageUrl(cleanLogoUrl)) {
+      setError('Logo URL must use https://, http://, or an uploaded image.');
+      return;
+    }
     if (parsedInitialBuy > 0) {
       if (solBalance < MIN_SOL_FOR_GAS) {
         setError(
@@ -190,7 +196,7 @@ export const MintModal: React.FC<MintModalProps> = ({
       name: cleanName,
       ticker: cleanTicker,
       color,
-      logoUrl: logoUrl.trim() || undefined,
+      logoUrl: cleanLogoUrl || undefined,
       initialBuyUsdt: parsedInitialBuy,
       targetPlot: targetPlot ?? null,
     });
@@ -269,7 +275,7 @@ export const MintModal: React.FC<MintModalProps> = ({
           <div className="mb-3.5 flex flex-col gap-2">
             <ContractVerifiedBadge compact />
             <p className="font-mono text-[10px] text-slate-400">
-              Creates your on-chain Empire Pool PDA directly with your built-in Privy Wallet (no SPL token or external wallet popup).
+              Creates your on-chain Empire Bonding Curve directly with your built-in Privy Wallet (no SPL token or external wallet popup).
             </p>
           </div>
 
@@ -336,7 +342,7 @@ export const MintModal: React.FC<MintModalProps> = ({
                   maxLength={6}
                   value={ticker}
                   onChange={(e) => setTicker(e.target.value.toUpperCase())}
-                  placeholder="PEPE"
+                  placeholder="NOVA"
                   className="w-full h-11 rounded-xl bg-[#000000] border border-white/[0.08] focus:border-[#4ade80] focus:outline-none px-3 font-mono text-sm text-white uppercase"
                 />
               </div>

@@ -47,7 +47,11 @@ interface AdminTreasuryModalProps {
     toAddress: string,
     amountUsdc: number
   ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
-  onWithdrawAllToAdmin: () => void;
+  onWithdrawAdminFeesSol: (
+    toAddress: string,
+    amountSol: number,
+    usdEquivalent: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onOpenFullAdminVault: () => void;
 }
 
@@ -66,7 +70,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
   onRefreshBalance,
   onSendSol,
   onSendUsdc,
-  onWithdrawAllToAdmin,
+  onWithdrawAdminFeesSol,
   onOpenFullAdminVault,
 }) => {
   const PAYOUT_KEY = 'territoryx_admin_payout_phantom_v1';
@@ -126,7 +130,10 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
     setFeeSuccessSig(null);
     setFeeWithdrawing(true);
     try {
-      const res = await onSendSol(dest, Number(effectiveFeeWithdrawSol.toFixed(6)));
+      const amount = Number(effectiveFeeWithdrawSol.toFixed(6));
+      const usdEquivalent =
+        solUsdPrice && solUsdPrice > 0 ? amount * solUsdPrice : availableToWithdrawUsdt;
+      const res = await onWithdrawAdminFeesSol(dest, amount, usdEquivalent);
       if (!res.ok) {
         setFeeError(res.error || 'Fee withdrawal failed.');
       } else if (res.txSignature) {
@@ -336,22 +343,6 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
           <ContractVerifiedBadge className="w-full justify-center" />
 
           <div className="flex flex-col gap-2">
-            <button
-              type="button"
-              disabled={availableToWithdrawUsdt <= 0}
-              onClick={onWithdrawAllToAdmin}
-              className={`w-full min-h-[44px] px-4 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all ${
-                availableToWithdrawUsdt > 0
-                  ? 'bg-[#4ade80] hover:brightness-110 text-[#15161b] shadow-[0_0_20px_rgba(74,222,128,0.3)] active:scale-[0.99]'
-                  : 'bg-[#171920] text-slate-500 border border-white/[0.08] cursor-not-allowed'
-              }`}
-            >
-              <Send className="w-4 h-4 shrink-0" />
-              <span>
-                Withdraw to Admin Wallet · {formatUsdt(availableToWithdrawUsdt, 4)}
-              </span>
-            </button>
-
             <button
               type="button"
               onClick={onOpenFullAdminVault}

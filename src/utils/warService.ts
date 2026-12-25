@@ -31,10 +31,17 @@ export const EMPIRE_WARS_SQL_SCHEMA = `CREATE TABLE IF NOT EXISTS public.empire_
   defender_color TEXT NOT NULL DEFAULT '#f87171',
   defender_logo_url TEXT,
   defender_creator_wallet TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'ended', 'declined')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'ended', 'settled', 'declined')),
   challenger_volume DOUBLE PRECISION NOT NULL DEFAULT 0,
   defender_volume DOUBLE PRECISION NOT NULL DEFAULT 0,
+  challenger_start_mc DOUBLE PRECISION NOT NULL DEFAULT 0,
+  defender_start_mc DOUBLE PRECISION NOT NULL DEFAULT 0,
+  challenger_current_mc DOUBLE PRECISION NOT NULL DEFAULT 0,
+  defender_current_mc DOUBLE PRECISION NOT NULL DEFAULT 0,
   winner_id TEXT,
+  winner_reward_usdt DOUBLE PRECISION NOT NULL DEFAULT 0,
+  winner_reward_paid BOOLEAN NOT NULL DEFAULT FALSE,
+  settled_on_chain_tx TEXT,
   starts_at BIGINT,
   ends_at BIGINT,
   champion_until BIGINT,
@@ -42,14 +49,41 @@ export const EMPIRE_WARS_SQL_SCHEMA = `CREATE TABLE IF NOT EXISTS public.empire_
   updated_at BIGINT NOT NULL
 );
 
--- Composite and single-column B-tree indexes for 100,000+ concurrent battles
+ALTER TABLE public.empires ADD COLUMN IF NOT EXISTS war_boost_until BIGINT DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS public.admin_payouts (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'WITHDRAW_SOL',
+  usdt_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+  sol_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+  label TEXT,
+  to_address TEXT NOT NULL,
+  tx_signature TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.empire_comments (
+  id TEXT PRIMARY KEY,
+  empire_id TEXT NOT NULL,
+  author_wallet TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_empire_wars_status ON public.empire_wars (status);
 CREATE INDEX IF NOT EXISTS idx_empire_wars_challenger ON public.empire_wars (challenger_id);
 CREATE INDEX IF NOT EXISTS idx_empire_wars_defender ON public.empire_wars (defender_id);
 CREATE INDEX IF NOT EXISTS idx_empire_wars_ends_at ON public.empire_wars (ends_at);
 CREATE INDEX IF NOT EXISTS idx_empire_wars_status_ends_at ON public.empire_wars (status, ends_at);
-CREATE INDEX IF NOT EXISTS idx_empire_wars_defender_wallet_status ON public.empire_wars (defender_creator_wallet, status);
-CREATE INDEX IF NOT EXISTS idx_empire_wars_champion_until ON public.empire_wars (champion_until) WHERE status = 'ended' AND winner_id IS NOT NULL;`;
+CREATE INDEX IF NOT EXISTS idx_empire_wars_champion_until ON public.empire_wars (champion_until) WHERE status IN ('ended', 'settled') AND winner_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_empire_comments_empire_created ON public.empire_comments (empire_id, created_at DESC);
+
+ALTER TABLE public.empire_wars ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.admin_payouts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.empire_comments ENABLE ROW LEVEL SECURITY;
+CREATE POLICY IF NOT EXISTS "Public read empire_wars" ON public.empire_wars FOR SELECT USING (true);
+CREATE POLICY IF NOT EXISTS "Public read empire_comments" ON public.empire_comments FOR SELECT USING (true);
+CREATE POLICY IF NOT EXISTS "Public read admin_payouts" ON public.admin_payouts FOR SELECT USING (true);`;
 
 function mapRowToWar(row: Record<string, unknown>): EmpireWar {
   return {
@@ -69,7 +103,14 @@ function mapRowToWar(row: Record<string, unknown>): EmpireWar {
     status: (String(row.status ?? 'pending') as EmpireWarStatus),
     challengerVolume: Number(row.challenger_volume ?? 0),
     defenderVolume: Number(row.defender_volume ?? 0),
+    challengerStartMc: row.challenger_start_mc != null ? Number(row.challenger_start_mc) : undefined,
+    defenderStartMc: row.defender_start_mc != null ? Number(row.defender_start_mc) : undefined,
+    challengerCurrentMc: row.challenger_current_mc != null ? Number(row.challenger_current_mc) : undefined,
+    defenderCurrentMc: row.defender_current_mc != null ? Number(row.defender_current_mc) : undefined,
     winnerId: row.winner_id ? String(row.winner_id) : null,
+    winnerRewardUsdt: row.winner_reward_usdt != null ? Number(row.winner_reward_usdt) : undefined,
+    winnerRewardPaid: Boolean(row.winner_reward_paid),
+    settledOnChainTx: row.settled_on_chain_tx ? String(row.settled_on_chain_tx) : undefined,
     startsAt: row.starts_at != null ? Number(row.starts_at) : null,
     endsAt: row.ends_at != null ? Number(row.ends_at) : null,
     championUntil: row.champion_until != null ? Number(row.champion_until) : null,
@@ -96,7 +137,14 @@ function mapWarToRow(war: EmpireWar): Record<string, unknown> {
     status: war.status,
     challenger_volume: war.challengerVolume,
     defender_volume: war.defenderVolume,
+    challenger_start_mc: war.challengerStartMc ?? 0,
+    defender_start_mc: war.defenderStartMc ?? 0,
+    challenger_current_mc: war.challengerCurrentMc ?? 0,
+    defender_current_mc: war.defenderCurrentMc ?? 0,
     winner_id: war.winnerId,
+    winner_reward_usdt: war.winnerRewardUsdt ?? 0,
+    winner_reward_paid: Boolean(war.winnerRewardPaid),
+    settled_on_chain_tx: war.settledOnChainTx ?? null,
     starts_at: war.startsAt,
     ends_at: war.endsAt,
     champion_until: war.championUntil,
@@ -144,11 +192,22 @@ export function settleExpiredWarsInList(
       winnerId = war.challengerId;
     } else if (war.defenderVolume > war.challengerVolume) {
       winnerId = war.defenderId;
+    } else {
+      const cGrowth = (war.challengerCurrentMc ?? 0) - (war.challengerStartMc ?? 0);
+      const dGrowth = (war.defenderCurrentMc ?? 0) - (war.defenderStartMc ?? 0);
+      if (cGrowth > dGrowth) winnerId = war.challengerId;
+      else if (dGrowth > cGrowth) winnerId = war.defenderId;
     }
+    const totalWarVolume = Math.max(0, war.challengerVolume + war.defenderVolume);
+    const winnerRewardUsdt = winnerId
+      ? Number((totalWarVolume * 0.005).toFixed(6))
+      : 0;
     const settled: EmpireWar = {
       ...war,
       status: 'ended',
       winnerId,
+      winnerRewardUsdt,
+      winnerRewardPaid: false,
       championUntil: winnerId ? war.endsAt + CHAMPION_BOOST_DURATION_MS : null,
       updatedAt: now,
     };
@@ -162,11 +221,35 @@ export async function syncWarToBackend(war: EmpireWar): Promise<void> {
   const client = getSupabaseClient();
   if (!client || supabaseTableAvailable === false) return;
   try {
-    const { error } = await client
+    const row = mapWarToRow(war);
+    let { error } = await client
       .from('empire_wars')
-      .upsert(mapWarToRow(war), { onConflict: 'id' });
+      .upsert(row, { onConflict: 'id' });
+    if (
+      error &&
+      (error.message.includes('winner_reward') ||
+        error.message.includes('start_mc') ||
+        error.message.includes('current_mc') ||
+        error.message.includes('settled_on_chain_tx') ||
+        error.message.includes('check constraint'))
+    ) {
+      // Fallback for older empire_wars table schema
+      const {
+        challenger_start_mc: _1,
+        defender_start_mc: _2,
+        challenger_current_mc: _3,
+        defender_current_mc: _4,
+        winner_reward_usdt: _5,
+        winner_reward_paid: _6,
+        settled_on_chain_tx: _7,
+        ...legacyRow
+      } = row;
+      if (legacyRow.status === 'settled') legacyRow.status = 'ended';
+      const retry = await client.from('empire_wars').upsert(legacyRow, { onConflict: 'id' });
+      error = retry.error;
+    }
     if (error) {
-      if (error.code === '42P01' || error.message.includes('empire_wars')) {
+      if (error.code === '42P01' || error.message.includes('does not exist')) {
         supabaseTableAvailable = false;
       }
       return;
@@ -198,10 +281,12 @@ export async function fetchWarsPage(
 
       if (options.status === 'champions') {
         query = query
-          .eq('status', 'ended')
+          .in('status', ['ended', 'settled'])
           .not('winner_id', 'is', null)
           .gt('champion_until', now)
           .order('champion_until', { ascending: false });
+      } else if (options.status === 'ended') {
+        query = query.in('status', ['ended', 'settled']).order('created_at', { ascending: false });
       } else if (options.status) {
         query = query.eq('status', options.status);
         if (options.status === 'active') {
@@ -247,8 +332,17 @@ export async function fetchWarsPage(
   let list = (localFallbackList ?? loadLocalWars()).slice();
   if (options.status === 'champions') {
     list = list
-      .filter((w) => w.status === 'ended' && w.winnerId && (w.championUntil ?? 0) > now)
+      .filter(
+        (w) =>
+          (w.status === 'ended' || w.status === 'settled') &&
+          w.winnerId &&
+          (w.championUntil ?? 0) > now
+      )
       .sort((a, b) => (b.championUntil ?? 0) - (a.championUntil ?? 0));
+  } else if (options.status === 'ended') {
+    list = list
+      .filter((w) => w.status === 'ended' || w.status === 'settled')
+      .sort((a, b) => b.createdAt - a.createdAt);
   } else if (options.status) {
     list = list.filter((w) => w.status === options.status);
     if (options.status === 'active') {
@@ -297,7 +391,7 @@ export async function fetchRelevantWarsForApp(): Promise<EmpireWar[]> {
       .from('empire_wars')
       .select('*')
       .or(
-        `status.eq.active,status.eq.pending,and(status.eq.ended,champion_until.gt.${now})`
+        `status.eq.active,status.eq.pending,and(status.in.(ended,settled),champion_until.gt.${now})`
       )
       .order('updated_at', { ascending: false })
       .limit(200);
@@ -326,6 +420,8 @@ export function buildWarChallenge(challenger: Plot, defender: Plot): EmpireWar {
   const now = Date.now();
   const cId = challenger.empireId || challenger.id;
   const dId = defender.empireId || defender.id;
+  const cMc = challenger.currentPrice * (challenger.totalSupply || 1_000_000_000);
+  const dMc = defender.currentPrice * (defender.totalSupply || 1_000_000_000);
   return {
     id: `war-${now}-${Math.random().toString(36).slice(2, 8)}`,
     challengerId: cId,
@@ -343,7 +439,13 @@ export function buildWarChallenge(challenger: Plot, defender: Plot): EmpireWar {
     status: 'pending',
     challengerVolume: 0,
     defenderVolume: 0,
+    challengerStartMc: cMc,
+    defenderStartMc: dMc,
+    challengerCurrentMc: cMc,
+    defenderCurrentMc: dMc,
     winnerId: null,
+    winnerRewardUsdt: 0,
+    winnerRewardPaid: false,
     startsAt: null,
     endsAt: null,
     championUntil: null,
@@ -352,10 +454,19 @@ export function buildWarChallenge(challenger: Plot, defender: Plot): EmpireWar {
   };
 }
 
-export function activateWar(war: EmpireWar, now = Date.now()): EmpireWar {
+export function activateWar(
+  war: EmpireWar,
+  now = Date.now(),
+  challengerStartMc?: number,
+  defenderStartMc?: number
+): EmpireWar {
   return {
     ...war,
     status: 'active',
+    challengerStartMc: challengerStartMc ?? war.challengerStartMc ?? 0,
+    defenderStartMc: defenderStartMc ?? war.defenderStartMc ?? 0,
+    challengerCurrentMc: challengerStartMc ?? war.challengerCurrentMc ?? war.challengerStartMc ?? 0,
+    defenderCurrentMc: defenderStartMc ?? war.defenderCurrentMc ?? war.defenderStartMc ?? 0,
     startsAt: now,
     endsAt: now + WAR_DURATION_MS,
     updatedAt: now,
@@ -374,7 +485,8 @@ export function applyTradeVolumeToWars(
   wars: EmpireWar[],
   empireId: string,
   tradeUsdt: number,
-  now = Date.now()
+  now = Date.now(),
+  updatedMarketCap?: number
 ): { updated: EmpireWar[]; touched: EmpireWar[] } {
   const amount = Math.max(0, Number(tradeUsdt) || 0);
   if (amount <= 0) return { updated: wars, touched: [] };
@@ -386,6 +498,7 @@ export function applyTradeVolumeToWars(
       const next: EmpireWar = {
         ...war,
         challengerVolume: Number((war.challengerVolume + amount).toFixed(4)),
+        challengerCurrentMc: updatedMarketCap ?? war.challengerCurrentMc,
         updatedAt: now,
       };
       touched.push(next);
@@ -395,6 +508,7 @@ export function applyTradeVolumeToWars(
       const next: EmpireWar = {
         ...war,
         defenderVolume: Number((war.defenderVolume + amount).toFixed(4)),
+        defenderCurrentMc: updatedMarketCap ?? war.defenderCurrentMc,
         updatedAt: now,
       };
       touched.push(next);

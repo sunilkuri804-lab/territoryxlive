@@ -145,12 +145,22 @@ export interface HolderBalance {
 export interface AdminPayoutEntry {
   id: string;
   timestamp: number;
-  kind: 'WITHDRAW_USDT';
+  kind: 'WITHDRAW_SOL' | 'WITHDRAW_USDT';
   usdtAmount: number;
+  solAmount?: number;
+  label?: string;
   empireName?: string;
   ticker?: string;
   toAddress: string;
   txSignature: string;
+}
+
+export interface EmpireComment {
+  id: string;
+  empireId: string;
+  authorWallet: string;
+  text: string;
+  timestamp: number;
 }
 
 // Backwards-compatible alias

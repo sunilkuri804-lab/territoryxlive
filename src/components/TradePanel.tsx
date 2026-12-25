@@ -33,7 +33,6 @@ import {
   MIN_SOL_FOR_GAS,
   PROGRAM_ID,
   PROGRAM_SHORT,
-  SOLANA_USDC_MINT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import {
@@ -54,13 +53,17 @@ import {
   calculateSellQuote,
   formatCompactUsdt,
   formatFullShares,
-  formatSharePrice,
   formatShares,
   formatUsdt,
   getEffectiveSlope,
   shortenAddress,
 } from '../utils/bondingCurve';
-import { fetchAllHoldingsForEmpireFromSupabase } from '../utils/supabaseClient';
+import {
+  fetchAllHoldingsForEmpireFromSupabase,
+  fetchEmpireCommentsFromSupabase,
+  insertEmpireCommentInSupabase,
+  subscribeToEmpireComments,
+} from '../utils/supabaseClient';
 import { getWarriorGamerTag } from '../utils/warriorIdentity';
 import { EmpireAvatar } from './EmpireAvatar';
 import { WarriorAvatar } from './WarriorAvatar';
@@ -222,6 +225,47 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       setThreadComments([]);
     }
     let cancelled = false;
+    void fetchEmpireCommentsFromSupabase(eid).then((remote) => {
+      if (cancelled || !remote || remote.length === 0) return;
+      setThreadComments((prev) => {
+        const merged = new Map<
+          string,
+          { id: string; authorWallet: string; text: string; timestamp: number }
+        >();
+        for (const c of [...remote, ...prev]) {
+          merged.set(c.id, {
+            id: c.id,
+            authorWallet: c.authorWallet,
+            text: c.text,
+            timestamp: c.timestamp,
+          });
+        }
+        return Array.from(merged.values())
+          .sort((a, b) => b.timestamp - a.timestamp)
+          .slice(0, 100);
+      });
+    });
+    const unsubscribeComments = subscribeToEmpireComments(eid, (incoming) => {
+      if (cancelled) return;
+      setThreadComments((prev) => {
+        if (prev.some((c) => c.id === incoming.id)) return prev;
+        const next = [
+          {
+            id: incoming.id,
+            authorWallet: incoming.authorWallet,
+            text: incoming.text,
+            timestamp: incoming.timestamp,
+          },
+          ...prev,
+        ].slice(0, 100);
+        try {
+          localStorage.setItem(`territoryx_thread_${eid}`, JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
+    });
     void deriveEmpirePoolPda(eid)
       .then((info) => {
         if (!cancelled) setDerivedPoolPda(info.pda);
@@ -236,6 +280,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       });
     return () => {
       cancelled = true;
+      unsubscribeComments();
     };
   }, [plot?.empireId, plot?.id, plot?.lastTradedAt]);
 
@@ -345,7 +390,12 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     if (!plot) {
       return resolveEmpireFeeProfile('', wars, clockNow);
     }
-    return resolveEmpireFeeProfile(plot.empireId || plot.id, wars, clockNow);
+    return resolveEmpireFeeProfile(
+      plot.empireId || plot.id,
+      wars,
+      clockNow,
+      plot.warBoostUntil
+    );
   }, [plot, wars, clockNow]);
 
   const activeCreatorPctLabel = `${(activeFeeProfile.creatorFeePct * 100).toFixed(1)}%`;
@@ -664,12 +714,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   };
 
   const handleExecuteSell = async (overrideShares?: number) => {
-    const sharesToSell =
-      overrideShares !== undefined
-        ? overrideShares
-        : sellShares > 0 && sellShares <= userShares
-        ? sellShares
-        : userShares;
+    const sharesToSell = overrideShares !== undefined ? overrideShares : sellShares;
 
     setFeedbackMsg(null);
     setLastConfirmedSig(null);
@@ -923,7 +968,8 @@ export const TradePanel: React.FC<TradePanelProps> = ({
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#facc15]/15 border border-[#facc15]/45 font-mono text-[11px] font-bold text-[#facc15]">
               <Crown className="w-3.5 h-3.5 fill-[#facc15] shrink-0" />
               <span>
-                War Champion · 0.5% Fee ({formatWarCountdown(activeFeeProfile.championUntil, clockNow)})
+                🏆 War Champion: +0.5% Fee Boost (12h) ·{' '}
+                {formatWarCountdown(activeFeeProfile.championUntil, clockNow)}
               </span>
             </div>
           ) : (
@@ -1001,15 +1047,13 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         return;
                       }
                       const eid = plot.empireId || plot.id;
-                      const next = [
-                        {
-                          id: `msg-${Date.now()}`,
-                          authorWallet: wallet.address,
-                          text: clean,
-                          timestamp: Date.now(),
-                        },
-                        ...threadComments,
-                      ].slice(0, 100);
+                      const newComment = {
+                        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                        authorWallet: wallet.address,
+                        text: clean,
+                        timestamp: Date.now(),
+                      };
+                      const next = [newComment, ...threadComments].slice(0, 100);
                       setThreadComments(next);
                       setThreadDraft('');
                       try {
@@ -1017,6 +1061,13 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       } catch {
                         // ignore storage quota errors
                       }
+                      void insertEmpireCommentInSupabase({
+                        id: newComment.id,
+                        empireId: eid,
+                        authorWallet: newComment.authorWallet,
+                        text: newComment.text,
+                        timestamp: newComment.timestamp,
+                      });
                     }}
                     className="flex items-center gap-2"
                   >
@@ -1213,7 +1264,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                             <td className="py-2.5 px-3 font-mono text-sky-300 whitespace-nowrap">
                               <div className="inline-flex items-center gap-2">
                                 <WarriorAvatar seed={holder.wallet} size={22} shape="circle" />
-                                <span>{shortenAddress(holder.wallet)}</span>
+                                <span>{getWarriorGamerTag(holder.wallet)}</span>
                                 {holder.label && (
                                   <span
                                     className={`text-[10px] font-bold ${
@@ -1551,7 +1602,11 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         <button
                           key={pct}
                           type="button"
-                          onClick={() => setSellSharesStr(String(Math.floor(userShares * pct)))}
+                          onClick={() =>
+                            setSellSharesStr(
+                              String(pct === 1 ? userShares : Number((userShares * pct).toFixed(4)))
+                            )
+                          }
                           className="min-h-[34px] rounded-lg bg-[#111216] hover:bg-[#f87171]/20 border border-white/[0.08] font-mono text-[11px] font-bold text-slate-200 transition-all active:scale-95"
                         >
                           {pct === 1 ? '100% / Max' : `${pct * 100}%`}
@@ -1969,14 +2024,23 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
                 <button
                   type="button"
-                  disabled={isSubmittingTrade}
-                  onClick={() => void handleExecuteSell()}
-                  className="min-h-[46px] rounded-full bg-[#f87171] hover:brightness-110 text-black font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-[0_0_20px_rgba(248,113,113,0.25)] transition-all active:scale-[0.98] disabled:opacity-60"
+                  disabled={isSubmittingTrade || userShares <= 0}
+                  onClick={() => {
+                    if (sellShares > 0 && sellShares <= userShares) {
+                      void handleExecuteSell(sellShares);
+                    } else {
+                      setTradeTab('sell');
+                      setSellSharesStr(String(userShares));
+                      setFeedbackTone('error');
+                      setFeedbackMsg('Confirm your share amount to sell.');
+                    }
+                  }}
+                  className="min-h-[46px] rounded-full bg-[#f87171] hover:brightness-110 text-black font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-[0_0_20px_rgba(248,113,113,0.25)] transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isSubmittingTrade ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <span>Sell</span>
+                    <span>{userShares <= 0 ? 'No Shares' : 'Sell'}</span>
                   )}
                 </button>
               </div>

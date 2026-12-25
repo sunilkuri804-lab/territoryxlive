@@ -99,19 +99,7 @@ export function generateEmbeddedSolanaKeypair(): {
   secretKeyBase58: string;
   recoveryPhrase: string;
 } {
-  const pubBytes = new Uint8Array(32);
-  const privBytes = new Uint8Array(64);
-  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(pubBytes);
-    window.crypto.getRandomValues(privBytes);
-  }
-  privBytes.set(pubBytes, 32);
-
-  return {
-    publicKey: encodeBase58(pubBytes),
-    secretKeyBase58: encodeBase58(privBytes),
-    recoveryPhrase: deriveRecoveryPhrase(privBytes),
-  };
+  throw new Error('Secure Ed25519 keypair generation requires WebCrypto (@solana/web3.js).');
 }
 
 /**
@@ -122,27 +110,15 @@ export async function generateRealSolanaKeypairAsync(): Promise<{
   secretKeyBase58: string;
   recoveryPhrase: string;
 }> {
-  try {
-    ensureBufferPolyfill();
-    const { Keypair } = await import('@solana/web3.js');
-    const kp = await Keypair.generate();
-    const secretBytes = kp.secretKey;
-    return {
-      publicKey: kp.publicKey.toBase58(),
-      secretKeyBase58: encodeBase58(secretBytes),
-      recoveryPhrase: deriveRecoveryPhrase(secretBytes),
-    };
-  } catch {
-    return generateEmbeddedSolanaKeypair();
-  }
-}
-
-export function generateSolanaTxSignature(): string {
-  const sigBytes = new Uint8Array(64);
-  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(sigBytes);
-  }
-  return encodeBase58(sigBytes);
+  ensureBufferPolyfill();
+  const { Keypair } = await import('@solana/web3.js');
+  const kp = await Keypair.generate();
+  const secretBytes = kp.secretKey;
+  return {
+    publicKey: kp.publicKey.toBase58(),
+    secretKeyBase58: encodeBase58(secretBytes),
+    recoveryPhrase: deriveRecoveryPhrase(secretBytes),
+  };
 }
 
 const PRIVY_USER_KEY_STORAGE = 'territoryx_privy_user_keys_v1';
@@ -161,47 +137,36 @@ export async function createPrivyEmbeddedWalletAsync(params: {
   let secretKeyBase58 = '';
   let recoveryPhrase = '';
 
-  // Reuse stored non-custodial backup credentials for the same Privy user ID if present
+  // Only remember the public key mapping in localStorage — never store plaintext private keys or recovery phrases.
   if (params.privyUserId && typeof localStorage !== 'undefined') {
     try {
       const raw = localStorage.getItem(PRIVY_USER_KEY_STORAGE);
-      const map = raw
-        ? (JSON.parse(raw) as Record<
-            string,
-            { publicKey: string; secretKeyBase58: string; recoveryPhrase: string }
-          >)
-        : {};
+      const map = raw ? (JSON.parse(raw) as Record<string, { publicKey?: string }>) : {};
       const existing = map[params.privyUserId];
-      if (existing?.publicKey) {
-        if (!publicKey) publicKey = existing.publicKey;
-        secretKeyBase58 = existing.secretKeyBase58;
-        recoveryPhrase = existing.recoveryPhrase;
+      if (!publicKey && existing?.publicKey) {
+        publicKey = existing.publicKey;
       }
     } catch {
       // ignore storage errors
     }
   }
 
-  if (!publicKey || !secretKeyBase58) {
+  // If Privy did not supply a wallet address yet, generate a session-only Ed25519 keypair in memory.
+  if (!publicKey) {
     const generated = await generateRealSolanaKeypairAsync();
-    if (!publicKey) publicKey = generated.publicKey;
-    if (!secretKeyBase58) secretKeyBase58 = generated.secretKeyBase58;
-    if (!recoveryPhrase) recoveryPhrase = generated.recoveryPhrase;
+    publicKey = generated.publicKey;
+    secretKeyBase58 = generated.secretKeyBase58;
+    recoveryPhrase = generated.recoveryPhrase;
+  }
 
-    if (params.privyUserId && typeof localStorage !== 'undefined') {
-      try {
-        const raw = localStorage.getItem(PRIVY_USER_KEY_STORAGE);
-        const map = raw
-          ? (JSON.parse(raw) as Record<
-              string,
-              { publicKey: string; secretKeyBase58: string; recoveryPhrase: string }
-            >)
-          : {};
-        map[params.privyUserId] = { publicKey, secretKeyBase58, recoveryPhrase };
-        localStorage.setItem(PRIVY_USER_KEY_STORAGE, JSON.stringify(map));
-      } catch {
-        // ignore storage errors
-      }
+  if (params.privyUserId && publicKey && typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(PRIVY_USER_KEY_STORAGE);
+      const map = raw ? (JSON.parse(raw) as Record<string, { publicKey: string }>) : {};
+      map[params.privyUserId] = { publicKey };
+      localStorage.setItem(PRIVY_USER_KEY_STORAGE, JSON.stringify(map));
+    } catch {
+      // ignore storage errors
     }
   }
 
@@ -217,8 +182,8 @@ export async function createPrivyEmbeddedWalletAsync(params: {
     authMethod: params.method,
     displayName: params.displayName || params.email.split('@')[0],
     email: params.email,
-    embeddedSecretKey: secretKeyBase58,
-    recoveryPhrase,
+    embeddedSecretKey: secretKeyBase58 || undefined,
+    recoveryPhrase: recoveryPhrase || undefined,
     sessionExpiresAt: expiresAt,
   };
 }
@@ -270,8 +235,9 @@ export function saveWalletSession(wallet: WalletState): void {
       localStorage.removeItem(SESSION_STORAGE_KEY);
       return;
     }
+    const { embeddedSecretKey: _sk, recoveryPhrase: _rp, ...safeWallet } = wallet;
     const payload: WalletState = {
-      ...wallet,
+      ...safeWallet,
       sessionExpiresAt: wallet.sessionExpiresAt || Date.now() + SESSION_DURATION_MS,
     };
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));

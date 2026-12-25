@@ -12,6 +12,7 @@ import {
   getAdminWallet,
   isAdminIdentity,
   isLegacyPurgedWallet,
+  isSafeImageUrl,
   MIN_SOL_FOR_GAS,
   setActiveAdminWallet,
   TOTAL_PLOT_SUPPLY,
@@ -39,7 +40,6 @@ import {
   clearWalletSession,
   createPrivyEmbeddedWalletAsync,
   decodeBase58,
-  generateSolanaTxSignature,
   hasBackedUpWalletKey,
   loadPersistentWalletSession,
   markWalletKeyBackedUp,
@@ -62,18 +62,22 @@ import {
   buildPriceHistoryFromTrades,
   ensureAdmin2PercentHoldingInSupabase,
   ensureSeededEmpiresInSupabase,
+  fetchAdminPayoutsFromSupabase,
   fetchAdminVaultHoldingsFromSupabase,
   fetchAdminWalletFromSupabase,
   fetchEmpiresFromSupabase,
+  fetchTotalAdminFeesFromSupabase,
   fetchTradeActivitiesFromSupabase,
   fetchUserHoldingsFromSupabase,
   isSupabaseConfigured,
   mapTradeRowToActivityAndReward,
+  recordAdminPayoutInSupabase,
   recordCreatorRewardInSupabase,
   restoreSupabaseSession,
   saveAdminWalletToSupabase,
   signOutSupabase,
   subscribeToSupabaseLiveSync,
+  updateEmpireWarBoostInSupabase,
   upsertEmpireInSupabase,
   upsertUserHoldingInSupabase,
 } from './utils/supabaseClient';
@@ -151,6 +155,12 @@ export default function App() {
   const [globalVolumeUsdt, setGlobalVolumeUsdt] = useState<number>(0);
   const [holdings, setHoldings] = useState<Record<string, UserHolding>>({});
   const [adminHoldings, setAdminHoldings] = useState<SupabaseUserHolding[]>([]);
+  const holdingsRef = React.useRef<Record<string, UserHolding>>(holdings);
+  const tradeInFlightRef = React.useRef<Set<string>>(new Set());
+  const settlingWarIdsRef = React.useRef<Set<string>>(new Set());
+  useEffect(() => {
+    holdingsRef.current = holdings;
+  }, [holdings]);
 
   const [wallet, setWallet] = useState<WalletState>(() => loadPersistentWalletSession());
   const {
@@ -216,21 +226,53 @@ export default function App() {
     };
   }, []);
 
-  // Settle any expired active 12H wars driven purely by the single global clock
-  // Calls `set_war_winner()` on-chain on Devnet Anchor contract Ew2J...FiDa for the winning Empire.
-  useEffect(() => {
-    const hasExpired = wars.some(
-      (w) => w.status === 'active' && w.endsAt != null && w.endsAt <= globalNow
-    );
-    if (!hasExpired) return;
-    const { updated, changed } = settleExpiredWarsInList(wars, globalNow);
-    if (changed.length > 0) {
-      setWars(updated);
-      saveLocalWars(updated);
-      for (const settled of changed) {
-        void syncWarToBackend(settled);
-        if (settled.winnerId && wallet.connected && wallet.address) {
-          const winnerId = settled.winnerId;
+  const isAdmin = useMemo(
+    () => Boolean(wallet.connected && isAdminIdentity(wallet.email, wallet.address)),
+    [wallet.connected, wallet.email, wallet.address]
+  );
+
+  // Guarded Admin settlement: executes `set_war_winner()` on Devnet, credits 0.5% of total
+  // 12h war trading volume to the winning Empire creator, and persists the 12h fee boost in Supabase.
+  const handleSettleWarOnChain = useCallback(
+    async (warId: string): Promise<{ ok: boolean; txSignature?: string; error?: string }> => {
+      if (!isAdmin || !wallet.connected || !wallet.address) {
+        return { ok: false, error: 'Only the Platform Admin can settle 1v1 wars on-chain.' };
+      }
+      if (settlingWarIdsRef.current.has(warId)) {
+        return { ok: false, error: 'Settlement already in progress for this war.' };
+      }
+      const target = wars.find((w) => w.id === warId);
+      if (!target) {
+        return { ok: false, error: 'War not found.' };
+      }
+      if (target.status === 'settled' || target.winnerRewardPaid) {
+        return { ok: false, error: 'This war has already been settled.' };
+      }
+
+      const now = Date.now();
+      let winnerId = target.winnerId;
+      if (!winnerId) {
+        if (target.challengerVolume > target.defenderVolume) {
+          winnerId = target.challengerId;
+        } else if (target.defenderVolume > target.challengerVolume) {
+          winnerId = target.defenderId;
+        } else {
+          const cGrowth = (target.challengerCurrentMc ?? 0) - (target.challengerStartMc ?? 0);
+          const dGrowth = (target.defenderCurrentMc ?? 0) - (target.defenderStartMc ?? 0);
+          if (cGrowth > dGrowth) winnerId = target.challengerId;
+          else if (dGrowth > cGrowth) winnerId = target.defenderId;
+        }
+      }
+
+      const totalWarVol = Math.max(0, target.challengerVolume + target.defenderVolume);
+      const rewardUsdt = winnerId ? Number((totalWarVol * 0.005).toFixed(6)) : 0;
+
+      settlingWarIdsRef.current.add(warId);
+      try {
+        let txSignature: string | undefined;
+        let boostUntilMs = now + 12 * 60 * 60 * 1000;
+
+        if (winnerId) {
           const activeSolanaWallet =
             privySolanaWallets.find((w) => w.address === wallet.address) ??
             privySolanaWallets[0];
@@ -242,41 +284,107 @@ export default function App() {
                   chain: 'solana:devnet',
                 })
             : undefined;
-          if (!privySignTx) continue;
-          void setWarWinnerOnChain({
+
+          const res = await setWarWinnerOnChain({
             empireId: winnerId,
             walletAddress: wallet.address,
             embeddedSecretKey: wallet.embeddedSecretKey,
             privySignTransaction: privySignTx,
-          })
-            .then(({ warBoostUntilMs }) => {
-              setPlots((prev) =>
-                prev.map((p) =>
-                  (p.empireId || p.id) === winnerId
-                    ? { ...p, warBoostUntil: warBoostUntilMs }
-                    : p
-                )
-              );
-            })
-            .catch(() => {
-              // On-chain boost activation can be retried by Admin/winner if wallet lacks Devnet SOL
-            });
+          });
+          txSignature = res.txSignature;
+          boostUntilMs = res.warBoostUntilMs;
+
+          const winnerPlot = plotsRef.current.find((p) => (p.empireId || p.id) === winnerId);
+          const nextCreatorRewards = Number(
+            ((winnerPlot?.creatorRewardsEarned ?? 0) + rewardUsdt).toFixed(6)
+          );
+          setPlots((prev) =>
+            prev.map((p) =>
+              (p.empireId || p.id) === winnerId
+                ? {
+                    ...p,
+                    warBoostUntil: boostUntilMs,
+                    creatorRewardsEarned: nextCreatorRewards,
+                  }
+                : p
+            )
+          );
+          await updateEmpireWarBoostInSupabase(winnerId, boostUntilMs, nextCreatorRewards);
+        }
+
+        const settledWar: EmpireWar = {
+          ...target,
+          status: 'settled',
+          winnerId: winnerId ?? null,
+          winnerRewardUsdt: rewardUsdt,
+          winnerRewardPaid: true,
+          settledOnChainTx: txSignature,
+          championUntil: winnerId ? boostUntilMs : null,
+          updatedAt: now,
+        };
+        setWars((prev) => {
+          const next = prev.map((w) => (w.id === warId ? settledWar : w));
+          saveLocalWars(next);
+          return next;
+        });
+        await syncWarToBackend(settledWar);
+
+        if (winnerId) {
+          const winnerName =
+            winnerId === target.challengerId ? target.challengerTicker : target.defenderTicker;
+          spawnArcadePopup(
+            `🏆 $${winnerName} WON`,
+            `+${formatUsdt(rewardUsdt, 4)} (0.5%) · 12h Fee Boost`,
+            'mint'
+          );
+        }
+        return { ok: true, txSignature };
+      } catch (err) {
+        return { ok: false, error: formatSolanaTxError(err) };
+      } finally {
+        settlingWarIdsRef.current.delete(warId);
+      }
+    },
+    [
+      isAdmin,
+      wallet.connected,
+      wallet.address,
+      wallet.embeddedSecretKey,
+      wars,
+      privySolanaWallets,
+      privySignSolanaTx,
+      spawnArcadePopup,
+    ]
+  );
+
+  // Settle any expired active 12H wars driven purely by the single global clock.
+  // Only the Platform Admin (`isAdmin`) executes `set_war_winner()` on-chain.
+  useEffect(() => {
+    const hasExpired = wars.some(
+      (w) => w.status === 'active' && w.endsAt != null && w.endsAt <= globalNow
+    );
+    if (!hasExpired) return;
+    const { updated, changed } = settleExpiredWarsInList(wars, globalNow);
+    if (changed.length > 0) {
+      setWars(updated);
+      saveLocalWars(updated);
+      for (const settled of changed) {
+        void syncWarToBackend(settled);
+        if (isAdmin && settled.winnerId && !settlingWarIdsRef.current.has(settled.id)) {
+          void handleSettleWarOnChain(settled.id);
         }
       }
     }
-  }, [globalNow, wars, wallet.connected, wallet.address, wallet.embeddedSecretKey, privySolanaWallets, privySignSolanaTx]);
+  }, [globalNow, wars, isAdmin, handleSettleWarOnChain]);
 
   const pendingInboxCount = useMemo(() => {
-    const emailIsAdmin =
-      wallet.connected &&
-      (wallet.email ?? '').trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
     const normUser = (wallet.address || '').trim().toLowerCase();
     return wars.filter((w) => {
       if (w.status !== 'pending') return false;
-      if (emailIsAdmin) return true;
+      if (isAdmin) return true;
+      if (!normUser) return false;
       const normDef = (w.defenderCreatorWallet || '').trim().toLowerCase();
-      if (!normUser || !normDef) return true;
-      if (normDef === normUser) return true;
+      if (normDef && normDef === normUser) return true;
       const defPlot = plots.find((p) => (p.empireId || p.id) === w.defenderId);
       const normPlotCreator = (
         defPlot?.creatorWallet ||
@@ -287,7 +395,7 @@ export default function App() {
         .toLowerCase();
       return Boolean(normPlotCreator && normPlotCreator === normUser);
     }).length;
-  }, [wars, plots, wallet.connected, wallet.email, wallet.address]);
+  }, [wars, plots, isAdmin, wallet.address]);
 
   const handleOpenChallengeModal = useCallback((defenderPlot: Plot | null = null) => {
     setChallengeTargetDefender(defenderPlot);
@@ -328,13 +436,33 @@ export default function App() {
     [wars, spawnArcadePopup]
   );
 
+  const canRespondToWar = useCallback(
+    (war: EmpireWar): boolean => {
+      if (isAdmin) return true;
+      const normUser = (wallet.address || '').trim().toLowerCase();
+      if (!normUser) return false;
+      const normDef = (war.defenderCreatorWallet || '').trim().toLowerCase();
+      if (normDef && normDef === normUser) return true;
+      const defPlot = plots.find((p) => (p.empireId || p.id) === war.defenderId);
+      const normPlotCreator = (defPlot?.creatorWallet || defPlot?.ownerWallet || '')
+        .trim()
+        .toLowerCase();
+      return Boolean(normPlotCreator && normPlotCreator === normUser);
+    },
+    [isAdmin, wallet.address, plots]
+  );
+
   const handleAcceptWar = useCallback(
     (warId: string) => {
       const now = Date.now();
       let activated: EmpireWar | null = null;
       const next = wars.map((w) => {
-        if (w.id === warId && w.status === 'pending') {
-          activated = activateWar(w, now);
+        if (w.id === warId && w.status === 'pending' && canRespondToWar(w)) {
+          const cPlot = plots.find((p) => (p.empireId || p.id) === w.challengerId);
+          const dPlot = plots.find((p) => (p.empireId || p.id) === w.defenderId);
+          const cMc = cPlot ? cPlot.currentPrice * (cPlot.totalSupply || TOTAL_PLOT_SUPPLY) : undefined;
+          const dMc = dPlot ? dPlot.currentPrice * (dPlot.totalSupply || TOTAL_PLOT_SUPPLY) : undefined;
+          activated = activateWar(w, now, cMc, dMc);
           return activated;
         }
         return w;
@@ -345,7 +473,7 @@ export default function App() {
       void syncWarToBackend(activated);
       spawnArcadePopup('⚔️ 12H WAR STARTED!', 'Highest Volume Wins 0.5%', 'buy');
     },
-    [wars, spawnArcadePopup]
+    [wars, plots, canRespondToWar, spawnArcadePopup]
   );
 
   const handleDeclineWar = useCallback(
@@ -353,7 +481,7 @@ export default function App() {
       const now = Date.now();
       let declined: EmpireWar | null = null;
       const next = wars.map((w) => {
-        if (w.id === warId && w.status === 'pending') {
+        if (w.id === warId && w.status === 'pending' && canRespondToWar(w)) {
           declined = declineWar(w, now);
           return declined;
         }
@@ -364,7 +492,7 @@ export default function App() {
       saveLocalWars(next);
       void syncWarToBackend(declined);
     },
-    [wars]
+    [wars, canRespondToWar]
   );
 
   // Sync live Solana Mainnet SPL-USDC & native SOL balances for active wallet
@@ -511,11 +639,6 @@ export default function App() {
     plotsRef.current = plots;
   }, [plots]);
 
-  const isAdmin = useMemo(
-    () => Boolean(wallet.connected && isAdminIdentity(wallet.email, wallet.address)),
-    [wallet.connected, wallet.email, wallet.address]
-  );
-
   // Automatically bind the official ADMIN_WALLET to the real built-in Privy Solana wallet
   // generated when sunilkuri804@gmail.com logs in, purge any legacy FC5E/9XEc addresses
   // from loaded Empire records, and persist it to Supabase platform_config.
@@ -585,9 +708,21 @@ export default function App() {
     if (wallet.connected && wallet.address) {
       const remoteHoldings = await fetchUserHoldingsFromSupabase(wallet.address);
       if (remoteHoldings) {
-        setHoldings(remoteHoldings);
+        const isPlatformAdminWallet = wallet.address === OFFICIAL_ADMIN_WALLET;
+        const normalized: Record<string, UserHolding> = {};
+        for (const [eid, h] of Object.entries(remoteHoldings)) {
+          const tradeableShares = isPlatformAdminWallet
+            ? Math.max(0, h.shares - ADMIN_ALLOCATED_SHARES)
+            : h.shares;
+          if (tradeableShares > 0.0001) {
+            normalized[eid] = { ...h, shares: tradeableShares };
+          }
+        }
+        holdingsRef.current = normalized;
+        setHoldings(normalized);
       }
     } else {
+      holdingsRef.current = {};
       setHoldings({});
     }
     if (isAdmin) {
@@ -634,6 +769,45 @@ export default function App() {
       if (txData) {
         setActivities(txData.activities);
         setCreatorRewardLedger(txData.rewards);
+        const sumTaxes = txData.rewards.reduce(
+          (acc, r) => acc + Number(r.adminFeeUsdt || 0),
+          0
+        );
+        setTotalTxTaxesUsdt((prev) => Math.max(prev, Number(sumTaxes.toFixed(6))));
+        setAdminLedger(
+          txData.rewards
+            .filter((r) => r.adminFeeUsdt > 0)
+            .map((r) => ({
+              id: `led-${r.id}`,
+              source: 'TX_TAX' as const,
+              timestamp: r.timestamp,
+              usdtAmount: r.adminFeeUsdt,
+              plotCoord: r.coord,
+              empireName: r.empireName,
+              fromWallet: r.traderWallet,
+              routedTo: OFFICIAL_ADMIN_WALLET,
+              txSignature: r.txSignature,
+            }))
+        );
+      }
+    };
+
+    const hydrateAdminAccounting = async () => {
+      const [remoteTotalFees, remotePayouts] = await Promise.all([
+        fetchTotalAdminFeesFromSupabase(),
+        fetchAdminPayoutsFromSupabase(),
+      ]);
+      if (!active) return;
+      if (remoteTotalFees !== null) {
+        setTotalTxTaxesUsdt(remoteTotalFees);
+      }
+      if (remotePayouts.length > 0) {
+        setPhantomPayouts(remotePayouts);
+        const totalWithdrawn = remotePayouts.reduce(
+          (acc, p) => acc + Number(p.usdtAmount || 0),
+          0
+        );
+        setWithdrawnUsdt(Number(totalWithdrawn.toFixed(4)));
       }
     };
 
@@ -642,7 +816,7 @@ export default function App() {
       if (!active || !remoteEmpires) return;
       const txData = await fetchTradeActivitiesFromSupabase(remoteEmpires);
       applyRemoteSnapshot(remoteEmpires, txData);
-      await syncHoldingsFromSupabase();
+      await Promise.all([syncHoldingsFromSupabase(), hydrateAdminAccounting()]);
     };
 
     void initialLoad();
@@ -661,6 +835,7 @@ export default function App() {
           const updated = [...prev];
           updated[idx] = {
             ...incomingPlot,
+            warBoostUntil: incomingPlot.warBoostUntil ?? existing.warBoostUntil,
             priceHistory:
               existing.priceHistory.length > incomingPlot.priceHistory.length
                 ? existing.priceHistory
@@ -683,10 +858,34 @@ export default function App() {
           if (prev.some((a) => a.id === activity.id)) return prev;
           return [activity, ...prev.slice(0, 99)];
         });
+        let isNewReward = false;
         setCreatorRewardLedger((prev) => {
           if (prev.some((r) => r.id === reward.id)) return prev;
+          isNewReward = true;
           return [reward, ...prev.slice(0, 99)];
         });
+        if (reward.adminFeeUsdt > 0) {
+          setAdminLedger((prev) => {
+            if (prev.some((l) => l.id === `led-${reward.id}`)) return prev;
+            if (isNewReward) {
+              setTotalTxTaxesUsdt((t) => Number((t + reward.adminFeeUsdt).toFixed(6)));
+            }
+            return [
+              {
+                id: `led-${reward.id}`,
+                source: 'TX_TAX',
+                timestamp: reward.timestamp,
+                usdtAmount: reward.adminFeeUsdt,
+                plotCoord: reward.coord,
+                empireName: reward.empireName,
+                fromWallet: reward.traderWallet,
+                routedTo: OFFICIAL_ADMIN_WALLET,
+                txSignature: reward.txSignature,
+              },
+              ...prev,
+            ];
+          });
+        }
 
         const key = activity.empireId || '';
         if (key) {
@@ -742,18 +941,23 @@ export default function App() {
       onHoldingChange: (incoming) => {
         if (!active) return;
         if (wallet.address && incoming.walletAddress === wallet.address) {
+          const isPlatformAdminWallet = wallet.address === OFFICIAL_ADMIN_WALLET;
+          const tradeableShares = isPlatformAdminWallet
+            ? Math.max(0, incoming.shares - ADMIN_ALLOCATED_SHARES)
+            : incoming.shares;
           setHoldings((prev) => {
             const next = { ...prev };
-            if (incoming.shares <= 0.0001) {
+            if (tradeableShares <= 0.0001) {
               delete next[incoming.empireId];
             } else {
               next[incoming.empireId] = {
                 plotId: incoming.empireId,
-                shares: incoming.shares,
+                shares: tradeableShares,
                 avgEntryPrice: incoming.avgEntryPrice,
                 totalInvestedUsdt: incoming.totalInvestedUsdt,
               };
             }
+            holdingsRef.current = next;
             return next;
           });
         }
@@ -1015,6 +1219,9 @@ export default function App() {
     if (!wallet.connected || !wallet.address) {
       return { ok: false, error: 'Log in with Google or Email first.' };
     }
+    if (params.logoUrl && !isSafeImageUrl(params.logoUrl)) {
+      return { ok: false, error: 'Logo URL must start with https:// or http://.' };
+    }
 
     const initialBuy = Math.max(0, Number(params.initialBuyUsdt) || 0);
     let initialBuySol = 0;
@@ -1106,6 +1313,66 @@ export default function App() {
       return { ok: false, error: formatSolanaTxError(err) };
     }
 
+    const derivedPdaInfo = await deriveEmpirePoolPda(coinId);
+    const empireIdU64 = deriveEmpireIdU64(coinId).toString();
+
+    // Persist base Empire immediately after `create_empire` succeeds on-chain
+    // so the PDA is never orphaned in Supabase if an optional initial buy fails.
+    const baseCoin: Plot = {
+      id: coinId,
+      coord: finalCoord,
+      plotIndex,
+      row: finalRow,
+      col: finalCol,
+      claimed: true,
+      isGenesis: false,
+      empireId: coinId,
+      empireName: params.name,
+      ticker: params.ticker,
+      color: params.color,
+      logoUrl: params.logoUrl,
+      ownerWallet: creatorAddress,
+      creatorWallet: creatorAddress,
+      creatorRewardsEarned: 0,
+      totalSupply: TOTAL_PLOT_SUPPLY,
+      adminFreeShares: ADMIN_ALLOCATED_SHARES,
+      circulatingCurveShares: 0,
+      currentPrice: BASE_FLOOR_PRICE_USDT,
+      liquidityPoolUsdt: 0,
+      volume24hUsdt: 0,
+      priceHistory: [
+        {
+          timestamp: now - 1000,
+          price: BASE_FLOOR_PRICE_USDT,
+          label: 'Launch',
+          open: BASE_FLOOR_PRICE_USDT,
+          high: BASE_FLOOR_PRICE_USDT,
+          low: BASE_FLOOR_PRICE_USDT,
+          close: BASE_FLOOR_PRICE_USDT,
+          volumeUsdt: 0,
+          tradeSide: 'mint' as const,
+        },
+      ],
+      capturedCount: 1,
+      poolConfigured: true,
+      poolSharePct: SEED_CURVE_SHARE_PCT,
+      creatorKeptPct: ADMIN_ALLOCATED_PCT,
+      initialPriceUsdt: BASE_FLOOR_PRICE_USDT,
+      createdAt: now,
+      lastTradedAt: now,
+      poolPda: confirmedCreatePda || derivedPdaInfo.pda,
+      empireIdU64,
+      onChainCreated,
+    };
+
+    setPlots((prev) => [baseCoin, ...prev]);
+    const savedEmpireOk = await upsertEmpireInSupabase(baseCoin);
+    const platformAdminWallet = OFFICIAL_ADMIN_WALLET;
+    if (savedEmpireOk) {
+      // Credit 20,000,000 (2%) Admin locked allocation strictly to Platform Admin in Supabase
+      await ensureAdmin2PercentHoldingInSupabase(coinId, false, platformAdminWallet);
+    }
+
     if (initialBuy > 0) {
       const quote = calculateBuyQuote(
         initialBuy,
@@ -1137,7 +1404,10 @@ export default function App() {
         });
         confirmedSplitTxSignature = buyRes.txSignature;
       } catch (err) {
-        return { ok: false, error: formatSolanaTxError(err) };
+        return {
+          ok: false,
+          error: `Empire created on Devnet, but initial buy failed: ${formatSolanaTxError(err)}`,
+        };
       }
 
       // Deduct Native SOL spent only after on-chain confirmation succeeded
@@ -1152,9 +1422,6 @@ export default function App() {
         ),
       }));
     }
-
-    const derivedPdaInfo = await deriveEmpirePoolPda(coinId);
-    const empireIdU64 = deriveEmpireIdU64(coinId).toString();
 
     const initialHistory = [
       {
@@ -1186,116 +1453,65 @@ export default function App() {
     ];
 
     const newCoin: Plot = {
-      id: coinId,
-      coord: finalCoord,
-      plotIndex,
-      row: finalRow,
-      col: finalCol,
-      claimed: true,
-      isGenesis: false,
-      empireId: coinId,
-      empireName: params.name,
-      ticker: params.ticker,
-      color: params.color,
-      logoUrl: params.logoUrl,
-      ownerWallet: creatorAddress,
-      creatorWallet: creatorAddress,
+      ...baseCoin,
       creatorRewardsEarned: Number(initialCreatorReward.toFixed(6)),
-      totalSupply: TOTAL_PLOT_SUPPLY,
-      adminFreeShares: ADMIN_ALLOCATED_SHARES,
       circulatingCurveShares: initialCurveShares,
       currentPrice: initialPrice,
       liquidityPoolUsdt: initialLiquidity,
       volume24hUsdt: initialBuy,
       priceHistory: initialHistory,
-      capturedCount: 1,
-      poolConfigured: true,
-      poolSharePct: SEED_CURVE_SHARE_PCT,
-      creatorKeptPct: ADMIN_ALLOCATED_PCT,
-      initialPriceUsdt: BASE_FLOOR_PRICE_USDT,
-      createdAt: now,
-      lastTradedAt: now,
       lastTradeSide: initialBuy > 0 ? 'buy' : undefined,
-      poolPda: confirmedCreatePda || derivedPdaInfo.pda,
-      empireIdU64,
-      onChainCreated,
     };
 
-    setPlots((prev) => [newCoin, ...prev]);
+    setPlots((prev) => prev.map((p) => (p.id === coinId ? newCoin : p)));
+    if (initialBuy > 0) {
+      await upsertEmpireInSupabase(newCoin);
+    }
 
-    const savedEmpireOk = await upsertEmpireInSupabase(newCoin);
-    const platformAdminWallet = OFFICIAL_ADMIN_WALLET;
-    const isCreatorPlatformAdmin = creatorAddress === platformAdminWallet;
-
-    // 1. Always credit the 20,000,000 (20M / 2%) Admin / Platform Allocation strictly to
-    //    4rdqPB3nJjpVGhFr3iyrtypXTKcMjShQfptb9Do4hoF1 — NEVER to regular Empire creators.
-    if (isCreatorPlatformAdmin) {
-      const adminTotalShares = ADMIN_ALLOCATED_SHARES + creatorTokensBought;
-      const adminCreatorHolding: UserHolding = {
+    // Keep Admin's locked 2% (20,000,000) shares strictly SEPARATE from tradeable `holdings`
+    // so neither Admin nor regular creators can accidentally sell the 2% platform allocation.
+    if (initialBuy > 0 && creatorTokensBought > 0) {
+      const boughtHolding: UserHolding = {
         plotId: coinId,
-        shares: adminTotalShares,
-        avgEntryPrice:
-          adminTotalShares > 0 ? initialBuy / adminTotalShares : BASE_FLOOR_PRICE_USDT,
+        shares: creatorTokensBought,
+        avgEntryPrice: initialPrice,
         totalInvestedUsdt: initialBuy,
       };
       setHoldings((prev) => ({
         ...prev,
-        [coinId]: adminCreatorHolding,
+        [coinId]: boughtHolding,
       }));
       if (savedEmpireOk) {
+        const isCreatorPlatformAdmin = creatorAddress === platformAdminWallet;
         await upsertUserHoldingInSupabase({
+          empireId: coinId,
+          walletAddress: creatorAddress,
+          userEmail: wallet.email,
+          // In Supabase user_holdings row for Admin, store locked 2% + bought shares
+          // while client `holdings` keeps ONLY tradeable bought shares.
+          shares: isCreatorPlatformAdmin
+            ? ADMIN_ALLOCATED_SHARES + boughtHolding.shares
+            : boughtHolding.shares,
+          avgEntryPrice: boughtHolding.avgEntryPrice,
+          totalInvestedUsdt: boughtHolding.totalInvestedUsdt,
+        });
+      }
+    }
+
+    if (isAdmin) {
+      setAdminHoldings((prev) => [
+        {
+          id: `${platformAdminWallet}:${coinId}`,
           empireId: coinId,
           walletAddress: platformAdminWallet,
           userEmail: ADMIN_EMAIL,
-          shares: adminCreatorHolding.shares,
-          avgEntryPrice: adminCreatorHolding.avgEntryPrice,
-          totalInvestedUsdt: adminCreatorHolding.totalInvestedUsdt,
-        });
-      }
-      if (isAdmin) {
-        setAdminHoldings((prev) => [
-          {
-            id: `${platformAdminWallet}:${coinId}`,
-            empireId: coinId,
-            walletAddress: platformAdminWallet,
-            userEmail: ADMIN_EMAIL,
-            shares: adminCreatorHolding.shares,
-            avgEntryPrice: adminCreatorHolding.avgEntryPrice,
-            totalInvestedUsdt: initialBuy,
-            updatedAt: now,
-          },
-          ...prev.filter((h) => h.empireId !== coinId),
-        ]);
-      }
-    } else {
-      // Regular creator: ONLY receives whatever initial shares they personally bought with SOL
-      if (initialBuy > 0 && creatorTokensBought > 0) {
-        const boughtHolding: UserHolding = {
-          plotId: coinId,
-          shares: creatorTokensBought,
-          avgEntryPrice: initialPrice,
-          totalInvestedUsdt: initialBuy,
-        };
-        setHoldings((prev) => ({
-          ...prev,
-          [coinId]: boughtHolding,
-        }));
-        if (savedEmpireOk) {
-          await upsertUserHoldingInSupabase({
-            empireId: coinId,
-            walletAddress: creatorAddress,
-            userEmail: wallet.email,
-            shares: boughtHolding.shares,
-            avgEntryPrice: boughtHolding.avgEntryPrice,
-            totalInvestedUsdt: boughtHolding.totalInvestedUsdt,
-          });
-        }
-      }
-
-      // Credit 20,000,000 (2%) platform shares directly to Platform Admin wallet in Supabase
-      if (savedEmpireOk) {
-        await ensureAdmin2PercentHoldingInSupabase(coinId, false, platformAdminWallet);
-      }
+          shares: ADMIN_ALLOCATED_SHARES,
+          avgEntryPrice: BASE_FLOOR_PRICE_USDT,
+          totalInvestedUsdt: 0,
+          updatedAt: now,
+        },
+        ...prev.filter((h) => h.empireId !== coinId),
+      ]);
     }
 
     if (initialBuy > 0 && creatorTokensBought > 0 && confirmedSplitTxSignature) {
@@ -1312,7 +1528,7 @@ export default function App() {
           plotCoord: finalCoord,
           empireName: params.name,
           fromWallet: creatorAddress,
-          routedTo: adminWallet,
+          routedTo: resolvedAdminWallet,
           txSignature: confirmedSplitTxSignature!,
         },
         ...prev,
@@ -1450,19 +1666,30 @@ export default function App() {
       };
     }
 
-    const plot = plots.find((p) => p.id === plotId);
+    const plot = plotsRef.current.find((p) => p.id === plotId);
     if (!plot || !plot.claimed) {
       return { ok: false, error: 'Selected Empire was not found.' };
     }
 
+    const buyEmpireKey = plot.empireId || plot.id;
+    if (tradeInFlightRef.current.has(buyEmpireKey)) {
+      return { ok: false, error: 'A trade on this Empire is already confirming. Please wait.' };
+    }
+    tradeInFlightRef.current.add(buyEmpireKey);
+
+    try {
     const maxAvail = Math.max(0, BONDING_CURVE_CAP_SHARES - plot.circulatingCurveShares);
     const baseFloor =
       plot.initialPriceUsdt && plot.initialPriceUsdt > 0
         ? plot.initialPriceUsdt
         : BASE_FLOOR_PRICE_USDT;
     const slope = getEffectiveSlope(baseFloor, BONDING_CURVE_CAP_SHARES);
-    const buyEmpireKey = plot.empireId || plot.id;
-    const feeProfile = resolveEmpireFeeProfile(buyEmpireKey, wars, Date.now());
+    const feeProfile = resolveEmpireFeeProfile(
+      buyEmpireKey,
+      wars,
+      Date.now(),
+      plot.warBoostUntil
+    );
     const quote = calculateBuyQuote(
       grossUsdt,
       plot.circulatingCurveShares,
@@ -1478,7 +1705,7 @@ export default function App() {
       return { ok: false, error: 'No bonding curve shares available for this amount.' };
     }
 
-    const resolvedAdminWallet = adminWallet || (isAdmin ? wallet.address : '');
+    const resolvedAdminWallet = adminWallet || OFFICIAL_ADMIN_WALLET;
     const resolvedCreatorWallet =
       plot.creatorWallet || plot.ownerWallet || resolvedAdminWallet;
 
@@ -1563,7 +1790,7 @@ export default function App() {
       setRecentTradeFlash((curr) => (curr?.nonce === now ? null : curr));
     }, 900);
 
-    const existingHolding = holdings[buyKey];
+    const existingHolding = holdingsRef.current[buyKey];
     const prevShares = existingHolding?.shares ?? 0;
     const prevInvested = existingHolding?.totalInvestedUsdt ?? 0;
     const totalShares = prevShares + quote.sharesReceived;
@@ -1575,6 +1802,10 @@ export default function App() {
       totalInvestedUsdt: totalInvested,
     };
 
+    holdingsRef.current = {
+      ...holdingsRef.current,
+      [buyKey]: updatedHolding,
+    };
     setHoldings((prev) => ({
       ...prev,
       [buyKey]: updatedHolding,
@@ -1593,7 +1824,7 @@ export default function App() {
         plotCoord: plot.coord,
         empireName: plot.empireName,
         fromWallet: wallet.address!,
-        routedTo: adminWallet,
+        routedTo: resolvedAdminWallet,
         txSignature: signedRes.txSignature,
       },
       ...prev,
@@ -1647,12 +1878,15 @@ export default function App() {
     ]);
 
     // 2. Persist confirmed trade & holding to Supabase
+    const isBuyPlatformAdminWallet = wallet.address === OFFICIAL_ADMIN_WALLET;
     await Promise.all([
       upsertUserHoldingInSupabase({
         empireId: buyKey,
         walletAddress: wallet.address!,
         userEmail: wallet.email,
-        shares: updatedHolding.shares,
+        shares: isBuyPlatformAdminWallet
+          ? ADMIN_ALLOCATED_SHARES + updatedHolding.shares
+          : updatedHolding.shares,
         avgEntryPrice: updatedHolding.avgEntryPrice,
         totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
       }),
@@ -1667,9 +1901,12 @@ export default function App() {
       ),
     ]);
 
-    // Record live 1v1 War trading volume
+    // Record live 1v1 War trading volume & MC growth
+    const buyUpdatedMc = Number(
+      (quote.newPrice * (plot.totalSupply || TOTAL_PLOT_SUPPLY)).toFixed(2)
+    );
     const { updated: updatedWarsAfterBuy, touched: touchedBuyWars } =
-      applyTradeVolumeToWars(wars, buyKey, grossUsdt, now);
+      applyTradeVolumeToWars(wars, buyKey, grossUsdt, now, buyUpdatedMc);
     if (touchedBuyWars.length > 0) {
       setWars(updatedWarsAfterBuy);
       saveLocalWars(updatedWarsAfterBuy);
@@ -1681,28 +1918,34 @@ export default function App() {
     void refreshWalletBalanceFromRpc();
     spawnArcadePopup(
       `+${formatShares(quote.sharesReceived)} $${plot.ticker}`,
-      `-${formatUsdt(grossUsdt)} USDC`,
+      `-${buySolAmount.toFixed(4)} SOL (${formatUsdt(grossUsdt)})`,
       'buy'
     );
     return { ok: true, txSignature: signedRes.txSignature };
+    } finally {
+      tradeInFlightRef.current.delete(buyEmpireKey);
+    }
   };
 
   const handleSell = async (
     plotId: string,
     sharesToSell: number
   ): Promise<{ ok: boolean; txSignature?: string; error?: string }> => {
-    const plot = plots.find((p) => p.id === plotId);
+    const plot = plotsRef.current.find((p) => p.id === plotId);
     if (!plot || !plot.claimed || !wallet.connected || !wallet.address) {
       return { ok: false, error: 'Log in with Google or Email first.' };
     }
 
     const holdingKey = plot.empireId || plot.id;
-    const existing = holdings[holdingKey];
+    if (tradeInFlightRef.current.has(holdingKey)) {
+      return { ok: false, error: 'A trade on this Empire is already confirming. Please wait.' };
+    }
+    const existing = holdingsRef.current[holdingKey];
     const userOwnedShares = existing?.shares ?? 0;
     if (userOwnedShares <= 0) {
       return { ok: false, error: 'You do not hold any shares of this Empire to sell.' };
     }
-    if (sharesToSell <= 0 || sharesToSell > userOwnedShares) {
+    if (!Number.isFinite(sharesToSell) || sharesToSell <= 0 || sharesToSell > userOwnedShares) {
       return { ok: false, error: 'Insufficient share balance to sell.' };
     }
     if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
@@ -1714,13 +1957,20 @@ export default function App() {
       };
     }
 
+    tradeInFlightRef.current.add(holdingKey);
+    try {
     const baseFloor =
       plot.initialPriceUsdt && plot.initialPriceUsdt > 0
         ? plot.initialPriceUsdt
         : BASE_FLOOR_PRICE_USDT;
     const slope = getEffectiveSlope(baseFloor, BONDING_CURVE_CAP_SHARES);
 
-    const sellFeeProfile = resolveEmpireFeeProfile(holdingKey, wars, Date.now());
+    const sellFeeProfile = resolveEmpireFeeProfile(
+      holdingKey,
+      wars,
+      Date.now(),
+      plot.warBoostUntil
+    );
     const quote = calculateSellQuote(
       sharesToSell,
       plot.circulatingCurveShares,
@@ -1734,7 +1984,7 @@ export default function App() {
 
     // 1. Execute and strictly confirm `sell_shares(amount)` on our Devnet Anchor contract
     // using the user's built-in Privy Embedded Wallet.
-    const resolvedAdminWallet = adminWallet || (isAdmin ? wallet.address : '');
+    const resolvedAdminWallet = adminWallet || OFFICIAL_ADMIN_WALLET;
     const resolvedCreatorWallet =
       plot.creatorWallet || plot.ownerWallet || resolvedAdminWallet;
     const activeSellSolUsdPrice =
@@ -1826,7 +2076,7 @@ export default function App() {
       setRecentTradeFlash((curr) => (curr?.nonce === now ? null : curr));
     }, 900);
 
-    const currentOwnedBeforeSell = holdings[holdingKey]?.shares ?? 0;
+    const currentOwnedBeforeSell = holdingsRef.current[holdingKey]?.shares ?? 0;
     const remShares = Math.max(0, currentOwnedBeforeSell - sharesToSell);
     const ratioLeft = currentOwnedBeforeSell > 0 ? remShares / currentOwnedBeforeSell : 0;
     const updatedHolding: UserHolding = {
@@ -1834,6 +2084,10 @@ export default function App() {
       shares: remShares,
       avgEntryPrice: existing?.avgEntryPrice ?? plot.currentPrice,
       totalInvestedUsdt: Math.max(0, (existing?.totalInvestedUsdt ?? 0) * ratioLeft),
+    };
+    holdingsRef.current = {
+      ...holdingsRef.current,
+      [holdingKey]: updatedHolding,
     };
     setHoldings((prev) => ({
       ...prev,
@@ -1853,7 +2107,7 @@ export default function App() {
         plotCoord: plot.coord,
         empireName: plot.empireName,
         fromWallet: wallet.address!,
-        routedTo: adminWallet,
+        routedTo: resolvedAdminWallet,
         txSignature: signedRes.txSignature,
       },
       ...prev,
@@ -1907,12 +2161,15 @@ export default function App() {
     ]);
 
     // 2. Persist confirmed sell & strict deducted holding update to Supabase
+    const isSellPlatformAdminWallet = wallet.address === OFFICIAL_ADMIN_WALLET;
     await Promise.all([
       upsertUserHoldingInSupabase({
         empireId: holdingKey,
         walletAddress: wallet.address!,
         userEmail: wallet.email,
-        shares: updatedHolding.shares,
+        shares: isSellPlatformAdminWallet
+          ? ADMIN_ALLOCATED_SHARES + updatedHolding.shares
+          : updatedHolding.shares,
         avgEntryPrice: updatedHolding.avgEntryPrice,
         totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
       }),
@@ -1927,9 +2184,12 @@ export default function App() {
       ),
     ]);
 
-    // Record live 1v1 War trading volume
+    // Record live 1v1 War trading volume & MC growth
+    const sellUpdatedMc = Number(
+      (quote.newPrice * (plot.totalSupply || TOTAL_PLOT_SUPPLY)).toFixed(2)
+    );
     const { updated: updatedWarsAfterSell, touched: touchedSellWars } =
-      applyTradeVolumeToWars(wars, holdingKey, quote.grossPayoutUsdt, now);
+      applyTradeVolumeToWars(wars, holdingKey, quote.grossPayoutUsdt, now, sellUpdatedMc);
     if (touchedSellWars.length > 0) {
       setWars(updatedWarsAfterSell);
       saveLocalWars(updatedWarsAfterSell);
@@ -1940,11 +2200,14 @@ export default function App() {
 
     void refreshWalletBalanceFromRpc();
     spawnArcadePopup(
-      `+${formatUsdt(quote.netPayoutUsdt)} USDC`,
+      `+${payoutSol.toFixed(4)} SOL (${formatUsdt(quote.netPayoutUsdt)})`,
       `-${formatShares(sharesToSell)} $${plot.ticker}`,
       'sell'
     );
     return { ok: true, txSignature: signedRes.txSignature };
+    } finally {
+      tradeInFlightRef.current.delete(holdingKey);
+    }
   };
 
   const handleDisconnectWallet = () => {
@@ -1954,6 +2217,7 @@ export default function App() {
     historyInitializedRef.current = false;
     setSelectedPlotId(null);
     setActiveTab('map');
+    holdingsRef.current = {};
     setHoldings({});
     setAdminHoldings([]);
     setWallet({
@@ -2139,33 +2403,33 @@ export default function App() {
     ]
   );
 
-  const handleWithdrawAllToPhantom = () => {
-    if (!isAdmin) return;
-    const available = Math.max(
-      0,
-      Number((totalTxTaxesUsdt - withdrawnUsdt).toFixed(4))
-    );
-    if (available <= 0) return;
-
+  const handleWithdrawAdminFeesSol = async (
+    toAddress: string,
+    amountSol: number,
+    usdEquivalent: number
+  ): Promise<{ ok: boolean; txSignature?: string; error?: string }> => {
+    if (!isAdmin) {
+      return { ok: false, error: 'Admin access required.' };
+    }
+    const res = await handleWithdrawSol(toAddress, amountSol);
+    if (!res.ok || !res.txSignature) {
+      return res;
+    }
     const now = Date.now();
-    const txSignature = generateSolanaTxSignature();
-    setWithdrawnUsdt((prev) => Number((prev + available).toFixed(4)));
-    setPhantomPayouts((prev) => [
-      {
-        id: `ph-withdraw-${now}`,
-        timestamp: now,
-        kind: 'WITHDRAW_USDT',
-        usdtAmount: available,
-        toAddress: adminWallet,
-        txSignature,
-      },
-      ...prev,
-    ]);
-    spawnArcadePopup(
-      `+${formatUsdt(available, 4)} ADMIN`,
-      `Sent to ${shortenAddress(adminWallet)}`,
-      'buy'
-    );
+    const payoutEntry: AdminPayoutEntry = {
+      id: `adm-payout-${now}`,
+      timestamp: now,
+      kind: 'WITHDRAW_SOL',
+      usdtAmount: Number(Math.max(0, usdEquivalent).toFixed(4)),
+      solAmount: Number(amountSol.toFixed(6)),
+      toAddress: toAddress.trim(),
+      txSignature: res.txSignature,
+      label: 'Admin Fee Withdrawal (SOL)',
+    };
+    setPhantomPayouts((prev) => [payoutEntry, ...prev]);
+    setWithdrawnUsdt((prev) => Number((prev + payoutEntry.usdtAmount).toFixed(4)));
+    void recordAdminPayoutInSupabase(payoutEntry);
+    return res;
   };
 
   const handleResetArena = () => {
@@ -2180,6 +2444,19 @@ export default function App() {
           setCreatorRewardLedger(txData.rewards);
         }
       }
+      const [remoteTotalFees, remotePayouts] = await Promise.all([
+        fetchTotalAdminFeesFromSupabase(),
+        fetchAdminPayoutsFromSupabase(),
+      ]);
+      if (remoteTotalFees !== null) {
+        setTotalTxTaxesUsdt(remoteTotalFees);
+      }
+      setPhantomPayouts(remotePayouts);
+      const totalWithdrawn = remotePayouts.reduce(
+        (acc, p) => acc + Number(p.usdtAmount || 0),
+        0
+      );
+      setWithdrawnUsdt(Number(totalWithdrawn.toFixed(4)));
       await syncHoldingsFromSupabase();
     })();
   };
@@ -2327,6 +2604,7 @@ export default function App() {
                 onOpenChallengePicker={() => handleOpenChallengeModal(null)}
                 onAcceptWar={handleAcceptWar}
                 onDeclineWar={handleDeclineWar}
+                onSettleWar={handleSettleWarOnChain}
                 onOpenEmpireById={(empireId) => {
                   const target = plots.find((p) => (p.empireId || p.id) === empireId);
                   if (target) handleSelectPlot(target, 'buy');
@@ -2396,7 +2674,7 @@ export default function App() {
                 onRefreshBalance={refreshWalletBalanceFromRpc}
                 onSendSol={handleWithdrawSol}
                 onSendUsdc={handleWithdrawUsdt}
-                onWithdrawAllToAdmin={handleWithdrawAllToPhantom}
+                onWithdrawAdminFeesSol={handleWithdrawAdminFeesSol}
                 onResetArena={handleResetArena}
                 onOpenEmpire={(plot) => {
                   setActiveTab('map');
@@ -2532,7 +2810,7 @@ export default function App() {
           onRefreshBalance={refreshWalletBalanceFromRpc}
           onSendSol={handleWithdrawSol}
           onSendUsdc={handleWithdrawUsdt}
-          onWithdrawAllToAdmin={handleWithdrawAllToPhantom}
+          onWithdrawAdminFeesSol={handleWithdrawAdminFeesSol}
           onOpenFullAdminVault={() => {
             setIsAdminTreasuryModalOpen(false);
             handleSelectTab('admin');

@@ -28,7 +28,7 @@ export const ContractVerifiedBadge: React.FC<ContractVerifiedBadgeProps> = ({
     >
       <ShieldCheck className={compact ? 'w-2.5 h-2.5 shrink-0' : 'w-3.5 h-3.5 shrink-0'} />
       <span className="truncate">
-        Verified Smart Contract: {PROGRAM_SHORT} (100% Locked Pool)
+        Verified Smart Contract: {PROGRAM_SHORT} (Devnet Verified)
       </span>
       <ExternalLink className={compact ? 'w-2.5 h-2.5 shrink-0 opacity-75' : 'w-3 h-3 shrink-0 opacity-80'} />
     </a>

@@ -16,11 +16,7 @@ import {
 const JUPITER_QUOTE_API = 'https://lite-api.jup.ag/swap/v1/quote';
 const JUPITER_SWAP_API = 'https://lite-api.jup.ag/swap/v1/swap';
 
-const SWAP_BROADCAST_RPCS = [
-  SOLANA_RPC_URL,
-  'https://solana-rpc.publicnode.com',
-  'https://rpc.ankr.com/solana',
-].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
+const SWAP_BROADCAST_RPCS = [SOLANA_RPC_URL];
 
 export type SwapDirection = 'SOL_TO_USDC' | 'USDC_TO_SOL';
 

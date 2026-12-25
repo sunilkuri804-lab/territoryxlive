@@ -55,7 +55,11 @@ interface AdminVaultProps {
     toAddress: string,
     amountUsdc: number
   ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
-  onWithdrawAllToAdmin: () => void;
+  onWithdrawAdminFeesSol: (
+    toAddress: string,
+    amountSol: number,
+    usdEquivalent: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onResetArena: () => void;
   onOpenEmpire?: (plot: Plot) => void;
 }
@@ -74,7 +78,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
   onRefreshBalance,
   onSendSol,
   onSendUsdc,
-  onWithdrawAllToAdmin,
+  onWithdrawAdminFeesSol,
   onResetArena,
   onOpenEmpire,
 }) => {
@@ -136,7 +140,9 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
     setFeeWithdrawing(true);
     try {
       const amount = Number(effectiveFeeWithdrawSol.toFixed(6));
-      const res = await onSendSol(dest, amount);
+      const usdEquivalent =
+        solUsdPrice && solUsdPrice > 0 ? amount * solUsdPrice : availableToWithdrawUsdt;
+      const res = await onWithdrawAdminFeesSol(dest, amount, usdEquivalent);
       if (!res.ok) {
         setFeeError(res.error || 'Fee withdrawal failed.');
       } else if (res.txSignature) {
@@ -240,23 +246,6 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={availableToWithdrawUsdt <= 0}
-            onClick={onWithdrawAllToAdmin}
-            className={`min-h-[42px] px-4 rounded-xl font-extrabold text-xs sm:text-sm flex items-center gap-2 transition-all ${
-              availableToWithdrawUsdt > 0
-                ? 'bg-[#4ade80] hover:brightness-110 text-[#15161b] shadow-[0_0_24px_rgba(74,222,128,0.35)] active:scale-95'
-                : 'bg-[#171920] text-slate-500 border border-white/[0.08] cursor-not-allowed'
-            }`}
-          >
-            <Send className="w-4 h-4 shrink-0" />
-            <span>
-              Withdraw to Admin Wallet ({shortWallet}) ·{' '}
-              {formatUsdt(availableToWithdrawUsdt, 4)}
-            </span>
-          </button>
-
           <button
             type="button"
             onClick={onResetArena}
@@ -616,7 +605,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
                       ADMIN WITHDRAW
                     </span>
                     <span className="font-semibold text-white truncate">
-                      Treasury USDC Sweep
+                      {tx.label || 'Admin Fee Withdrawal'}
                     </span>
                   </div>
                   <div className="mt-1 font-mono text-[11px] text-slate-400">
@@ -631,7 +620,9 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
 
                 <div className="flex items-center gap-3 shrink-0">
                   <span className="font-mono font-extrabold text-sm text-[#4ade80] tabular-nums">
-                    +{formatUsdt(tx.usdtAmount, 4)} USDC
+                    {tx.solAmount
+                      ? `+${tx.solAmount.toFixed(4)} SOL`
+                      : `+${formatUsdt(tx.usdtAmount, 4)}`}
                   </span>
                   <a
                     href={getDevnetSolscanUrl('tx', tx.txSignature)}

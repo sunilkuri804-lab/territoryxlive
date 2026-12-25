@@ -31,6 +31,7 @@ interface WarChallengeHubProps {
   pendingInboxCount: number;
   onAcceptWar: (warId: string) => void;
   onDeclineWar: (warId: string) => void;
+  onSettleWar?: (warId: string) => void;
   onOpenChallengePicker: () => void;
   onOpenEmpireById: (empireId: string) => void;
 }
@@ -39,14 +40,16 @@ interface WarRowProps {
   war: EmpireWar;
   now: number;
   mode: WarHubTab;
+  isAdmin: boolean;
   canRespond: boolean;
   onAccept: (warId: string) => void;
   onDecline: (warId: string) => void;
+  onSettle?: (warId: string) => void;
   onOpenEmpire: (empireId: string) => void;
 }
 
 const WarBattleRow = memo<WarRowProps>(
-  ({ war, now, mode, canRespond, onAccept, onDecline, onOpenEmpire }) => {
+  ({ war, now, mode, isAdmin, canRespond, onAccept, onDecline, onSettle, onOpenEmpire }) => {
     const totalVol = war.challengerVolume + war.defenderVolume;
     const challengerPct =
       totalVol > 0 ? Math.min(100, Math.max(0, (war.challengerVolume / totalVol) * 100)) : 50;
@@ -54,7 +57,27 @@ const WarBattleRow = memo<WarRowProps>(
     const isChallengerWinner = war.winnerId === war.challengerId;
     const isDefenderWinner = war.winnerId === war.defenderId;
     const isChampionLive =
-      war.status === 'ended' && Boolean(war.winnerId) && (war.championUntil ?? 0) > now;
+      (war.status === 'ended' || war.status === 'settled') &&
+      Boolean(war.winnerId) &&
+      (war.championUntil ?? 0) > now;
+    const challengerMcGrowth =
+      war.challengerStartMc && war.challengerStartMc > 0 && war.challengerCurrentMc
+        ? ((war.challengerCurrentMc - war.challengerStartMc) / war.challengerStartMc) * 100
+        : null;
+    const defenderMcGrowth =
+      war.defenderStartMc && war.defenderStartMc > 0 && war.defenderCurrentMc
+        ? ((war.defenderCurrentMc - war.defenderStartMc) / war.defenderStartMc) * 100
+        : null;
+    const winnerRewardPreview =
+      war.winnerRewardUsdt !== undefined
+        ? war.winnerRewardUsdt
+        : Number((totalVol * 0.005).toFixed(4));
+    const canAdminSettle =
+      isAdmin &&
+      Boolean(onSettle) &&
+      war.status === 'ended' &&
+      !war.winnerRewardPaid &&
+      Boolean(war.winnerId);
 
     const timerText =
       mode === 'active'
@@ -98,7 +121,13 @@ const WarBattleRow = memo<WarRowProps>(
             {mode === 'history' && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.06] text-slate-300 font-bold uppercase">
                 <Trophy className="w-3 h-3" />
-                <span>{war.winnerId ? 'Settled' : 'Tie'}</span>
+                <span>
+                  {war.status === 'settled' || war.winnerRewardPaid
+                    ? 'Settled On-Chain'
+                    : war.winnerId
+                      ? 'Ended · Unsettled'
+                      : 'Tie'}
+                </span>
               </span>
             )}
           </div>
@@ -197,10 +226,38 @@ const WarBattleRow = memo<WarRowProps>(
               />
             </div>
             <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
-              <span>{challengerPct.toFixed(0)}% vol</span>
-              <span>Total {formatUsdt(totalVol, 2)}</span>
-              <span>{defenderPct.toFixed(0)}% vol</span>
+              <span>
+                {challengerPct.toFixed(0)}% vol
+                {challengerMcGrowth !== null
+                  ? ` · MC ${challengerMcGrowth >= 0 ? '+' : ''}${challengerMcGrowth.toFixed(1)}%`
+                  : ''}
+              </span>
+              <span className="text-[#facc15]/90">
+                Vol {formatUsdt(totalVol, 2)} · Prize {formatUsdt(winnerRewardPreview, 4)}
+              </span>
+              <span>
+                {defenderPct.toFixed(0)}% vol
+                {defenderMcGrowth !== null
+                  ? ` · MC ${defenderMcGrowth >= 0 ? '+' : ''}${defenderMcGrowth.toFixed(1)}%`
+                  : ''}
+              </span>
             </div>
+          </div>
+        )}
+
+        {canAdminSettle && (
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+            <span className="font-mono text-[10px] text-[#facc15]">
+              0.5% War Reward: {formatUsdt(winnerRewardPreview, 4)}
+            </span>
+            <button
+              type="button"
+              onClick={() => onSettle?.(war.id)}
+              className="min-h-[32px] px-3 rounded-lg bg-[#facc15] hover:brightness-110 text-black font-extrabold text-[11px] inline-flex items-center gap-1 transition-all active:scale-95"
+            >
+              <Crown className="w-3 h-3" />
+              <span>Settle Winner On-Chain</span>
+            </button>
           </div>
         )}
 
@@ -249,6 +306,7 @@ export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
   pendingInboxCount,
   onAcceptWar,
   onDeclineWar,
+  onSettleWar,
   onOpenChallengePicker,
   onOpenEmpireById,
 }) => {
@@ -316,19 +374,21 @@ export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-0.5">
-            Highest 12-hour trading volume wins War Champion (0.5% creator reward). All other Empires stay at 0.3%.
+            Winner earns 0.5% of the 12H war volume + a 12-hour War Champion fee boost (0.5% per trade).
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowSchema((prev) => !prev)}
-            className="min-h-[38px] px-3 rounded-xl bg-[#151720] hover:bg-[#1e212d] border border-white/[0.08] font-mono text-[11px] font-bold text-slate-300 flex items-center gap-1.5"
-          >
-            <Database className="w-3.5 h-3.5 text-[#4ade80]" />
-            <span className="hidden sm:inline">SQL Indexes</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowSchema((prev) => !prev)}
+              className="min-h-[38px] px-3 rounded-xl bg-[#151720] hover:bg-[#1e212d] border border-white/[0.08] font-mono text-[11px] font-bold text-slate-300 flex items-center gap-1.5"
+            >
+              <Database className="w-3.5 h-3.5 text-[#4ade80]" />
+              <span className="hidden sm:inline">SQL Indexes</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenChallengePicker}
@@ -340,8 +400,8 @@ export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
         </div>
       </div>
 
-      {/* Optional Copyable Indexed SQL Schema */}
-      {showSchema && (
+      {/* Optional Copyable Indexed SQL Schema (Admin Only) */}
+      {isAdmin && showSchema && (
         <div className="rounded-2xl bg-black border border-[#4ade80]/30 p-3.5 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-[11px] font-bold text-[#4ade80]">
@@ -438,19 +498,20 @@ export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
               .toLowerCase();
             const canRespond =
               isAdmin ||
-              !normDefender ||
-              !normUser ||
-              normDefender === normUser ||
-              (Boolean(normPlotCreator) && normPlotCreator === normUser);
+              (Boolean(normUser) &&
+                ((Boolean(normDefender) && normDefender === normUser) ||
+                  (Boolean(normPlotCreator) && normPlotCreator === normUser)));
             return (
               <WarBattleRow
                 key={war.id}
                 war={war}
                 now={now}
                 mode={hubTab}
+                isAdmin={isAdmin}
                 canRespond={canRespond}
                 onAccept={onAcceptWar}
                 onDecline={onDeclineWar}
+                onSettle={onSettleWar}
                 onOpenEmpire={onOpenEmpireById}
               />
             );

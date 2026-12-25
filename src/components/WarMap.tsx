@@ -40,6 +40,7 @@ interface WarMapProps {
   onOpenChallengePicker: () => void;
   onAcceptWar: (warId: string) => void;
   onDeclineWar: (warId: string) => void;
+  onSettleWar?: (warId: string) => void;
   onOpenEmpireById: (empireId: string) => void;
 }
 
@@ -85,6 +86,7 @@ export const WarMap: React.FC<WarMapProps> = ({
   onOpenChallengePicker,
   onAcceptWar,
   onDeclineWar,
+  onSettleWar,
   onOpenEmpireById,
 }) => {
   const { now } = useGlobalClock();
@@ -220,7 +222,17 @@ export const WarMap: React.FC<WarMapProps> = ({
     () => wars.filter((w) => w.status === 'active').length,
     [wars]
   );
-  const activeChampionsMap = useMemo(() => buildActiveChampionsMap(wars, now), [wars, now]);
+  const empireBoostEntries = useMemo(
+    () =>
+      plots
+        .filter((p) => p.claimed)
+        .map((p) => ({ empireId: p.empireId || p.id, warBoostUntil: p.warBoostUntil })),
+    [plots]
+  );
+  const activeChampionsMap = useMemo(
+    () => buildActiveChampionsMap(wars, now, empireBoostEntries),
+    [wars, now, empireBoostEntries]
+  );
   const activeWarEmpireSet = useMemo(() => buildActiveWarEmpireSet(wars, now), [wars, now]);
 
   const filteredRows = useMemo(() => {
@@ -350,6 +362,7 @@ export const WarMap: React.FC<WarMapProps> = ({
           pendingInboxCount={pendingInboxCount}
           onAcceptWar={onAcceptWar}
           onDeclineWar={onDeclineWar}
+          onSettleWar={onSettleWar}
           onOpenChallengePicker={onOpenChallengePicker}
           onOpenEmpireById={onOpenEmpireById}
         />
@@ -569,7 +582,7 @@ export const WarMap: React.FC<WarMapProps> = ({
                       {isChampion && (
                         <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#facc15]/20 text-[#facc15] font-mono text-[10px] font-extrabold leading-none shrink-0">
                           <Crown className="w-2.5 h-2.5 fill-[#facc15]" />
-                          <span>0.5%</span>
+                          <span>🏆 +0.5% (12h)</span>
                         </span>
                       )}
                       {isInActiveWar && (
@@ -670,7 +683,7 @@ export const WarMap: React.FC<WarMapProps> = ({
 
       {/* Quiet footer note */}
       <div className="text-center font-mono text-[11px] text-slate-600 pt-1">
-        0.3% Creator Reward (0.5% War Winner boost) · Verified Smart Contract: Ew2J...FiDa (100% Locked Pool)
+        0.3% Creator Reward (0.5% War Winner boost) · Verified Smart Contract: Ew2J...FiDa (Devnet Verified)
       </div>
     </section>
   );
