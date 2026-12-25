@@ -2980,6 +2980,7 @@ export default function App() {
                 solUsdPrice={solUsdPrice}
                 plots={plots}
                 holdings={holdings}
+                adminHoldings={isAdmin ? adminHoldings : []}
                 activities={activities}
                 creatorRewardLedger={creatorRewardLedger}
                 onDisconnect={handleDisconnectWallet}
