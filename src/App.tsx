@@ -106,6 +106,7 @@ import {
   createEmpireOnChain,
   deriveEmpireIdU64,
   deriveEmpirePoolPda,
+  OFFICIAL_ADMIN_WALLET,
   sellSharesOnChain,
   setWarWinnerOnChain,
 } from './lib/territoryContract';
@@ -1047,9 +1048,10 @@ export default function App() {
     let confirmedCreatePda: string | undefined;
     let onChainCreated = false;
 
-    // 1. Initialize on-chain EmpirePool PDA via `create_empire(empire_id)` on Devnet Anchor contract
-    // Signed with built-in Privy Embedded Wallet (NO SPL token, NO Phantom popup).
-    const resolvedAdminWallet = adminWallet || (isAdmin ? creatorAddress : '');
+    // 1. Ensure `platform_config` PDA exists, then execute `create_empire(empire_id)` as its own
+    // confirmed transaction on Solana Devnet before sending any initial `buy_shares` transaction.
+    const resolvedAdminWallet =
+      adminWallet || (isAdmin ? creatorAddress : '') || OFFICIAL_ADMIN_WALLET;
     try {
       const createdRes = await createEmpireOnChain({
         empireId: coinId,

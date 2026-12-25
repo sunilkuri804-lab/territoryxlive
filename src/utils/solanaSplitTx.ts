@@ -49,6 +49,9 @@ export function formatSolanaTxError(err: unknown): string {
   if (lower.includes('insufficient funds') || lower.includes('insufficient lamports')) {
     return `Insufficient SOL or USDC on Solana Devnet (at least ${MIN_SOL_FOR_GAS} SOL required for gas).`;
   }
+  if (lower.includes('7050004') || lower.includes('program_account_not_found')) {
+    return 'Solana error #7050004: Program account not found on Solana Devnet. Confirm your contract Program ID is deployed on Devnet.';
+  }
   if (lower.includes('blockhash') || lower.includes('expired')) {
     return 'Solana transaction expired before confirmation. Please try again.';
   }
