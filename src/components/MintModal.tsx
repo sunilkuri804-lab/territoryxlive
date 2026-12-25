@@ -439,7 +439,7 @@ export const MintModal: React.FC<MintModalProps> = ({
                   htmlFor="initial-buy-usd"
                   className="text-xs font-semibold text-white"
                 >
-                  Initial buy amount (paid in Native SOL)
+                  Choose how much you want to buy first
                 </label>
                 <span className="font-mono text-[10px] text-slate-400 shrink-0">
                   Optional

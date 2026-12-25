@@ -16,6 +16,7 @@ import { ContractVerifiedBadge } from './ContractVerifiedBadge';
 import { EmpireAvatar } from './EmpireAvatar';
 import { LiveTicker } from './LiveTicker';
 import { WarChallengeHub } from './WarChallengeHub';
+import { WarriorAvatar } from './WarriorAvatar';
 
 export type SocialSubTab = 'arena' | 'wars' | 'following' | 'top';
 
@@ -205,7 +206,20 @@ export const WarMap: React.FC<WarMapProps> = ({
       .map((item, idx) => ({ ...item, rank: idx + 1 }));
   }, [plots, tradesCountByEmpire]);
 
-  const kingEmpire = empireRows[0] ?? null;
+  const kingEmpire = useMemo(() => {
+    if (empireRows.length === 0) return null;
+    // Pick the #1 fastest-growing / highest-volume Ruling Empire
+    return [...empireRows].sort((a, b) => {
+      const scoreA = (a.plot.volume24hUsdt || 0) * 1.5 + a.marketCap * 0.25 + Math.max(0, a.changePct) * 10;
+      const scoreB = (b.plot.volume24hUsdt || 0) * 1.5 + b.marketCap * 0.25 + Math.max(0, b.changePct) * 10;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      return b.marketCap - a.marketCap;
+    })[0];
+  }, [empireRows]);
+  const activeWarCount = useMemo(
+    () => wars.filter((w) => w.status === 'active').length,
+    [wars]
+  );
   const activeChampionsMap = useMemo(() => buildActiveChampionsMap(wars, now), [wars, now]);
   const activeWarEmpireSet = useMemo(() => buildActiveWarEmpireSet(wars, now), [wars, now]);
 
@@ -341,7 +355,35 @@ export const WarMap: React.FC<WarMapProps> = ({
         />
       )}
 
-      {/* Compact #1 King of the Empire Row */}
+      {/* 1v1 Empire War Arena Banner */}
+      {activeSubTab === 'arena' && !isSearchOpen && !searchQuery.trim() && (
+        <button
+          type="button"
+          onClick={() => onChangeSubTab('wars')}
+          className="w-full rounded-2xl bg-gradient-to-r from-[#1a1408] via-[#12100a] to-[#0a130c] hover:brightness-110 border border-[#facc15]/40 px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-all active:scale-[0.99]"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-[#facc15]/20 border border-[#facc15]/45 flex items-center justify-center shrink-0">
+              <Swords className="w-4 h-4 text-[#facc15]" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-display text-xs sm:text-sm font-extrabold text-white truncate">
+                1v1 Empire War Arena
+              </div>
+              <div className="font-mono text-[10px] text-slate-300 truncate">
+                {activeWarCount > 0
+                  ? `${activeWarCount} live 12H market-cap battle${activeWarCount === 1 ? '' : 's'} active`
+                  : 'Challenge any rival Empire to a 12-hour market-cap war'}
+              </div>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-full bg-[#facc15] text-black font-mono text-[10px] font-extrabold shrink-0">
+            Enter Arena →
+          </span>
+        </button>
+      )}
+
+      {/* Ruling Empire Spotlight (Pump.fun King of the Hill style) */}
       {activeSubTab !== 'wars' && kingEmpire && !isSearchOpen && !searchQuery.trim() && activeSubTab !== 'following' && (
         <div
           role="button"
@@ -353,48 +395,81 @@ export const WarMap: React.FC<WarMapProps> = ({
               onSelectPlot(kingEmpire.plot, 'buy');
             }
           }}
-          className="min-h-[74px] px-3 py-2.5 rounded-2xl bg-[#0b0c10] hover:bg-[#12141b] border border-[#facc15]/45 animate-king-gold-glow flex items-center gap-3 cursor-pointer transition-colors"
+          className="p-3.5 rounded-2xl bg-[#0b0c10] hover:bg-[#12141b] border border-[#facc15]/55 animate-king-gold-glow flex flex-col gap-2.5 cursor-pointer transition-colors"
         >
-          <EmpireAvatar
-            name={kingEmpire.plot.empireName}
-            ticker={kingEmpire.plot.ticker}
-            color="#facc15"
-            logoUrl={kingEmpire.plot.logoUrl}
-            iconId={kingEmpire.plot.iconId}
-            size="row54"
-            shape="square"
-          />
-
-          <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
-            <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-extrabold uppercase tracking-wider text-[#facc15]">
               <Crown className="w-3.5 h-3.5 text-[#facc15] fill-[#facc15] shrink-0" />
-              <span className="font-display text-[15px] font-extrabold text-white truncate">
-                {kingEmpire.plot.empireName}
-              </span>
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-500/20 text-[#fb923c] font-mono text-[10px] font-extrabold leading-none shrink-0">
-                <Flame className="w-2.5 h-2.5 fill-[#fb923c]" />
-                <span>HOT</span>
-              </span>
+              <span>Ruling Empire</span>
+            </span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-orange-500/20 text-[#fb923c] font-mono text-[10px] font-extrabold leading-none shrink-0">
+              <Flame className="w-2.5 h-2.5 fill-[#fb923c]" />
+              <span>#1 GROWING</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <EmpireAvatar
+              name={kingEmpire.plot.empireName}
+              ticker={kingEmpire.plot.ticker}
+              color="#facc15"
+              logoUrl={kingEmpire.plot.logoUrl}
+              iconId={kingEmpire.plot.iconId}
+              size="row54"
+              shape="square"
+            />
+
+            <div className="flex-1 min-w-0 flex flex-col justify-center gap-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="font-display text-base font-extrabold text-white truncate">
+                  {kingEmpire.plot.empireName}
+                </span>
+                <span className="font-mono text-xs font-bold text-slate-400 shrink-0">
+                  ${kingEmpire.plot.ticker}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 font-mono text-[11px] text-slate-300 truncate tabular-nums">
+                <WarriorAvatar
+                  seed={kingEmpire.plot.creatorWallet || kingEmpire.plot.ownerWallet}
+                  size={18}
+                  shape="circle"
+                />
+                <span>24h Vol {formatCompactUsdt(kingEmpire.plot.volume24hUsdt || 0)}</span>
+                <span aria-hidden="true">·</span>
+                <span>{kingEmpire.tradesCount} trades</span>
+              </div>
             </div>
-            <div className="font-mono text-[11px] text-slate-400 truncate tabular-nums">
-              King #1 · ${kingEmpire.plot.ticker} · {kingEmpire.tradesCount} trades
+
+            <div className="shrink-0 flex flex-col items-end justify-center gap-1 text-right">
+              <span className="font-display text-base font-extrabold text-white tabular-nums leading-none">
+                {formatCompactUsdt(kingEmpire.marketCap)}
+              </span>
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded-md font-mono text-[11px] font-extrabold tabular-nums leading-none ${
+                  kingEmpire.changePct >= 0
+                    ? 'bg-[#4ade80]/15 text-[#4ade80]'
+                    : 'bg-[#f87171]/15 text-[#f87171]'
+                }`}
+              >
+                {kingEmpire.changePct >= 0 ? '+' : ''}
+                {kingEmpire.changePct.toFixed(1)}%
+              </span>
             </div>
           </div>
 
-          <div className="shrink-0 flex flex-col items-end justify-center gap-1 text-right">
-            <span className="font-display text-[15px] font-extrabold text-white tabular-nums leading-none">
-              {formatCompactUsdt(kingEmpire.marketCap)}
-            </span>
-            <span
-              className={`inline-flex items-center px-2 py-0.5 rounded-md font-mono text-[11px] font-extrabold tabular-nums leading-none ${
-                kingEmpire.changePct >= 0
-                  ? 'bg-[#4ade80]/15 text-[#4ade80]'
-                  : 'bg-[#f87171]/15 text-[#f87171]'
-              }`}
-            >
-              {kingEmpire.changePct >= 0 ? '+' : ''}
-              {kingEmpire.changePct.toFixed(1)}%
-            </span>
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between font-mono text-[10px]">
+              <span className="text-slate-400">Bonding Curve Progress</span>
+              <span className="font-bold text-[#4ade80] tabular-nums">
+                {kingEmpire.bondingPct}%
+              </span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-black border border-white/[0.08] overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-[#facc15] to-[#4ade80] transition-all duration-300"
+                style={{ width: `${Math.max(4, kingEmpire.bondingPct)}%` }}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -442,9 +517,9 @@ export const WarMap: React.FC<WarMapProps> = ({
 
             const flashClass =
               tradeFlashSide === 'buy'
-                ? 'animate-price-flash-green border-[#4ade80]'
+                ? 'animate-pump-buy border-[#4ade80]'
                 : tradeFlashSide === 'sell'
-                  ? 'animate-price-flash-red border-[#f87171]'
+                  ? 'animate-pump-sell border-[#f87171]'
                   : isSelected
                     ? 'border-[#4ade80]/70 bg-[#101218]'
                     : isChampion
@@ -512,17 +587,16 @@ export const WarMap: React.FC<WarMapProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-400 truncate tabular-nums">
+                      <WarriorAvatar
+                        seed={plot.creatorWallet || plot.ownerWallet}
+                        size={16}
+                        shape="circle"
+                      />
                       <span className="text-slate-300 font-semibold">${plot.ticker}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{plot.coord}</span>
+                      <span>Curve {bondingPct}%</span>
                       <span aria-hidden="true">·</span>
                       <span>{tradesCount} trades</span>
-                      {bondingPct > 0 && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{bondingPct}%</span>
-                        </>
-                      )}
                       {userHolding > 0.001 && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -556,6 +630,16 @@ export const WarMap: React.FC<WarMapProps> = ({
                       {changePct.toFixed(1)}%
                     </span>
                   </div>
+                </div>
+
+                {/* Compact Bonding Curve % Progress Bar */}
+                <div className="h-1.5 w-full rounded-full bg-black border border-white/[0.06] overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      tradeFlashSide === 'sell' ? 'bg-[#f87171]' : 'bg-[#4ade80]'
+                    }`}
+                    style={{ width: `${Math.max(2, bondingPct)}%` }}
+                  />
                 </div>
 
                 {/* Verified Smart Contract + Compact Challenge Action Row on Every Empire Card */}

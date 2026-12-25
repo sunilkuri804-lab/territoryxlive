@@ -9,10 +9,15 @@ import {
   X,
   Copy,
   Check,
+  Wallet,
+  Loader2,
+  AlertTriangle,
+  ExternalLink,
 } from 'lucide-react';
 import { ADMIN_INITIAL_SHARES } from '../config/constants';
 import { Plot, SupabaseUserHolding } from '../types/territory';
 import { formatShares, formatUsdt, shortenAddress } from '../utils/bondingCurve';
+import { getDevnetSolscanUrl } from '../lib/territoryContract';
 import { ContractVerifiedBadge } from './ContractVerifiedBadge';
 import { AdminWithdrawForm } from './AdminWithdrawForm';
 
@@ -25,6 +30,7 @@ interface AdminTreasuryModalProps {
   adminWallet: string;
   solBalance: number;
   usdcBalance: number;
+  solUsdPrice?: number | null;
   totalTxTaxesUsdt: number;
   withdrawnUsdt: number;
   onRefreshBalance: () => Promise<{
@@ -54,6 +60,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
   adminWallet,
   solBalance,
   usdcBalance,
+  solUsdPrice = null,
   totalTxTaxesUsdt,
   withdrawnUsdt,
   onRefreshBalance,
@@ -62,7 +69,18 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
   onWithdrawAllToAdmin,
   onOpenFullAdminVault,
 }) => {
+  const PAYOUT_KEY = 'territoryx_admin_payout_phantom_v1';
   const [copied, setCopied] = useState(false);
+  const [payoutPhantom, setPayoutPhantom] = useState<string>(() => {
+    try {
+      return localStorage.getItem(PAYOUT_KEY) || adminWallet || '';
+    } catch {
+      return adminWallet || '';
+    }
+  });
+  const [feeWithdrawing, setFeeWithdrawing] = useState(false);
+  const [feeError, setFeeError] = useState<string | null>(null);
+  const [feeSuccessSig, setFeeSuccessSig] = useState<string | null>(null);
 
   // Strict defense-in-depth: never render Admin Treasury modal unless verified Admin
   if (!isOpen || !isAdmin) return null;
@@ -73,6 +91,53 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
     0,
     Number((totalTxTaxesUsdt - withdrawnUsdt).toFixed(4))
   );
+  const totalAdminFeesSol =
+    solUsdPrice && solUsdPrice > 0 ? totalTxTaxesUsdt / solUsdPrice : null;
+  const availableFeesSol =
+    solUsdPrice && solUsdPrice > 0 ? availableToWithdrawUsdt / solUsdPrice : null;
+  const maxSendableSol = Math.max(0, solBalance - 0.001);
+  const effectiveFeeWithdrawSol =
+    availableFeesSol !== null
+      ? Math.min(availableFeesSol, maxSendableSol)
+      : maxSendableSol;
+
+  const handlePayoutChange = (value: string) => {
+    setPayoutPhantom(value);
+    setFeeError(null);
+    setFeeSuccessSig(null);
+    try {
+      localStorage.setItem(PAYOUT_KEY, value.trim());
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleWithdrawFees = async () => {
+    const dest = payoutPhantom.trim();
+    if (!dest) {
+      setFeeError('Enter a destination Phantom wallet address.');
+      return;
+    }
+    if (effectiveFeeWithdrawSol <= 0) {
+      setFeeError('No available SOL balance to withdraw.');
+      return;
+    }
+    setFeeError(null);
+    setFeeSuccessSig(null);
+    setFeeWithdrawing(true);
+    try {
+      const res = await onSendSol(dest, Number(effectiveFeeWithdrawSol.toFixed(6)));
+      if (!res.ok) {
+        setFeeError(res.error || 'Fee withdrawal failed.');
+      } else if (res.txSignature) {
+        setFeeSuccessSig(res.txSignature);
+      }
+    } catch (err) {
+      setFeeError(err instanceof Error ? err.message : 'Fee withdrawal failed.');
+    } finally {
+      setFeeWithdrawing(false);
+    }
+  };
 
   const plotMap = new Map(plots.filter((p) => p.claimed).map((p) => [p.empireId || p.id, p]));
   const claimedCount = plots.filter((p) => p.claimed).length;
@@ -152,13 +217,13 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-2xl bg-black border border-white/[0.08] p-3">
               <div className="text-[10px] font-mono uppercase text-slate-400">
-                Unclaimed Fee USDC
+                Admin Fees Earned (0.7%)
               </div>
               <div className="mt-1 font-mono text-lg font-extrabold text-[#4ade80] tabular-nums">
-                {formatUsdt(availableToWithdrawUsdt, 4)}
+                {totalAdminFeesSol !== null ? `${totalAdminFeesSol.toFixed(4)} SOL` : formatUsdt(totalTxTaxesUsdt, 4)}
               </div>
-              <div className="mt-0.5 font-mono text-[10px] text-slate-500">
-                Withdrawn: {formatUsdt(withdrawnUsdt, 4)}
+              <div className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                {formatUsdt(totalTxTaxesUsdt, 4)} · Avail: {formatUsdt(availableToWithdrawUsdt, 4)}
               </div>
             </div>
 
@@ -170,9 +235,61 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
                 {formatUsdt(totalAdminShareValueUsdt, 2)}
               </div>
               <div className="mt-0.5 font-mono text-[10px] text-slate-400 tabular-nums">
-                {formatShares(totalAdminShares)} ({claimedCount} Empires · 20M each)
+                {formatShares(totalAdminShares)} ({claimedCount} Empires · 20.00M each)
               </div>
             </div>
+          </div>
+
+          <div className="rounded-2xl bg-black border border-[#4ade80]/25 p-3 flex flex-col gap-2">
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-slate-400">
+              <Wallet className="w-3 h-3 text-[#4ade80]" />
+              <span>Payout Phantom Wallet Address</span>
+            </div>
+            <input
+              type="text"
+              value={payoutPhantom}
+              onChange={(e) => handlePayoutChange(e.target.value)}
+              placeholder="Destination Phantom Solana address..."
+              className="w-full h-9 rounded-lg bg-[#0d0e12] border border-white/[0.1] px-2.5 font-mono text-[11px] text-white placeholder:text-slate-600 focus:outline-none focus:border-[#4ade80]/55"
+            />
+            <button
+              type="button"
+              disabled={feeWithdrawing || effectiveFeeWithdrawSol <= 0 || !payoutPhantom.trim()}
+              onClick={handleWithdrawFees}
+              className={`w-full min-h-[38px] px-3 rounded-lg font-extrabold text-xs flex items-center justify-center gap-1.5 transition-all ${
+                !feeWithdrawing && effectiveFeeWithdrawSol > 0 && payoutPhantom.trim()
+                  ? 'bg-[#4ade80] hover:brightness-110 text-[#15161b] active:scale-[0.99]'
+                  : 'bg-[#171920] text-slate-500 border border-white/[0.08] cursor-not-allowed'
+              }`}
+            >
+              {feeWithdrawing ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <Send className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {feeWithdrawing
+                  ? 'Sending...'
+                  : `Withdraw Fees (${effectiveFeeWithdrawSol.toFixed(4)} SOL)`}
+              </span>
+            </button>
+            {feeError && (
+              <div className="flex items-start gap-1.5 text-[10px] font-mono text-rose-300">
+                <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
+                <span className="break-all">{feeError}</span>
+              </div>
+            )}
+            {feeSuccessSig && (
+              <a
+                href={getDevnetSolscanUrl('tx', feeSuccessSig)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1 text-[10px] font-mono font-bold text-sky-300 hover:underline"
+              >
+                <span>Fees Sent · View Solscan Devnet</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
           </div>
 
           <div className="rounded-2xl bg-black border border-white/[0.08] p-3 flex flex-col gap-2">

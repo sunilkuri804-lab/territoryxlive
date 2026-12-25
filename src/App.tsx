@@ -2388,6 +2388,7 @@ export default function App() {
                 adminWallet={wallet.address || adminWallet}
                 solBalance={wallet.solBalance ?? 0}
                 usdcBalance={wallet.usdtBalance}
+                solUsdPrice={solUsdPrice}
                 totalTxTaxesUsdt={totalTxTaxesUsdt}
                 withdrawnUsdt={withdrawnUsdt}
                 ledger={adminLedger}
@@ -2525,6 +2526,7 @@ export default function App() {
           adminWallet={wallet.address || adminWallet}
           solBalance={wallet.solBalance ?? 0}
           usdcBalance={wallet.usdtBalance}
+          solUsdPrice={solUsdPrice}
           totalTxTaxesUsdt={totalTxTaxesUsdt}
           withdrawnUsdt={withdrawnUsdt}
           onRefreshBalance={refreshWalletBalanceFromRpc}

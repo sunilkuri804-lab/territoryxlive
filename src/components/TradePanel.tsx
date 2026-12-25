@@ -61,6 +61,7 @@ import {
   shortenAddress,
 } from '../utils/bondingCurve';
 import { fetchAllHoldingsForEmpireFromSupabase } from '../utils/supabaseClient';
+import { getWarriorGamerTag } from '../utils/warriorIdentity';
 import { EmpireAvatar } from './EmpireAvatar';
 import { WarriorAvatar } from './WarriorAvatar';
 import { ContractVerifiedBadge } from './ContractVerifiedBadge';
@@ -171,9 +172,13 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 }) => {
   const { now: clockNow } = useGlobalClock();
   const [tradeTab, setTradeTab] = useState<'buy' | 'sell'>(initialTab);
-  const [detailTab, setDetailTab] = useState<'callouts' | 'holders' | 'about' | 'pairs'>(
-    'callouts'
+  const [detailTab, setDetailTab] = useState<'thread' | 'trades' | 'holders' | 'about'>(
+    'trades'
   );
+  const [threadComments, setThreadComments] = useState<
+    Array<{ id: string; authorWallet: string; text: string; timestamp: number }>
+  >([]);
+  const [threadDraft, setThreadDraft] = useState('');
   const [buyAmountStr, setBuyAmountStr] = useState<string>('5');
   const [sellSharesStr, setSellSharesStr] = useState<string>('100000');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -206,7 +211,15 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     if (!eid) {
       setDerivedPoolPda(null);
       setOnChainPoolState(null);
+      setThreadComments([]);
       return;
+    }
+    try {
+      const raw = localStorage.getItem(`territoryx_thread_${eid}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setThreadComments(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setThreadComments([]);
     }
     let cancelled = false;
     void deriveEmpirePoolPda(eid)
@@ -940,7 +953,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               <SvgPriceChart plot={plot} tall recentTrades={liveTrades} />
             </section>
 
-            {/* Sub-Tabs: Callouts | Holders | About | Pairs */}
+            {/* Sub-Tabs: Thread | Trades | Holders | About */}
             <section
               aria-label="Empire Details"
               className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] overflow-hidden"
@@ -949,10 +962,10 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
                   {(
                     [
-                      { id: 'callouts', label: `Callouts (${liveTrades.length})`, Icon: Megaphone },
+                      { id: 'thread', label: `Thread (${threadComments.length})`, Icon: Megaphone },
+                      { id: 'trades', label: `Trades (${liveTrades.length})`, Icon: Layers },
                       { id: 'holders', label: `Holders (${poolStats.holders.length})`, Icon: Users },
                       { id: 'about', label: 'About', Icon: Info },
-                      { id: 'pairs', label: 'Pairs', Icon: Layers },
                     ] as const
                   ).map(({ id, label, Icon }) => {
                     const active = detailTab === id;
@@ -976,7 +989,90 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </div>
               </div>
 
-              {detailTab === 'callouts' && (
+              {detailTab === 'thread' && (
+                <div className="p-3.5 sm:p-4 flex flex-col gap-3">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = threadDraft.trim();
+                      if (!clean) return;
+                      if (!wallet.connected || !wallet.address) {
+                        onOpenWalletModal();
+                        return;
+                      }
+                      const eid = plot.empireId || plot.id;
+                      const next = [
+                        {
+                          id: `msg-${Date.now()}`,
+                          authorWallet: wallet.address,
+                          text: clean,
+                          timestamp: Date.now(),
+                        },
+                        ...threadComments,
+                      ].slice(0, 100);
+                      setThreadComments(next);
+                      setThreadDraft('');
+                      try {
+                        localStorage.setItem(`territoryx_thread_${eid}`, JSON.stringify(next));
+                      } catch {
+                        // ignore storage quota errors
+                      }
+                    }}
+                    className="flex items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      maxLength={280}
+                      value={threadDraft}
+                      onChange={(e) => setThreadDraft(e.target.value)}
+                      placeholder={
+                        wallet.connected
+                          ? `Post a callout or trash-talk for $${plot.ticker}...`
+                          : 'Log in to post in the Empire thread...'
+                      }
+                      className="flex-1 h-10 rounded-xl bg-[#111216] border border-white/[0.1] focus:border-[#4ade80] focus:outline-none px-3 text-xs text-white placeholder:text-slate-500"
+                    />
+                    <button
+                      type="submit"
+                      className="h-10 px-4 rounded-xl bg-[#4ade80] hover:brightness-110 text-black font-display font-extrabold text-xs shrink-0 transition-all active:scale-95"
+                    >
+                      Post
+                    </button>
+                  </form>
+
+                  {threadComments.length === 0 ? (
+                    <div className="py-6 text-center font-mono text-xs text-slate-400">
+                      No messages yet. Start the battle chat for ${plot.ticker}!
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-2 max-h-[320px] overflow-y-auto">
+                      {threadComments.map((msg) => (
+                        <div
+                          key={msg.id}
+                          className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3 flex items-start gap-2.5"
+                        >
+                          <WarriorAvatar seed={msg.authorWallet} size={28} shape="circle" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 font-mono text-[10px]">
+                              <span className="font-bold text-sky-300">
+                                {getWarriorGamerTag(msg.authorWallet)}
+                              </span>
+                              <span className="text-slate-500">
+                                {formatTimeAgo(msg.timestamp)}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs text-slate-200 break-words leading-relaxed">
+                              {msg.text}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'trades' && (
                 <div className="flex flex-col divide-y divide-white/[0.06]">
                   {/* Holders Only Callouts Card */}
                   <div className="p-3.5 sm:p-4 bg-[#07080b] flex items-start justify-between gap-3">
@@ -1014,9 +1110,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         <thead className="bg-[#111216] text-slate-400 font-mono text-[11px] border-b border-white/[0.08]">
                           <tr>
                             <th className="py-2.5 px-4 font-semibold">account</th>
-                            <th className="py-2.5 px-3 font-semibold">side</th>
-                            <th className="py-2.5 px-3 font-semibold text-right">USDC</th>
-                            <th className="py-2.5 px-3 font-semibold text-right">{plot.ticker}</th>
+                            <th className="py-2.5 px-3 font-semibold">type</th>
+                            <th className="py-2.5 px-3 font-semibold text-right">SOL / USD</th>
+                            <th className="py-2.5 px-3 font-semibold text-right">shares</th>
                             <th className="py-2.5 px-3 font-semibold text-right">time</th>
                             <th className="py-2.5 px-4 font-semibold text-right">tx</th>
                           </tr>
@@ -1025,12 +1121,14 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                           {liveTrades.map((row) => {
                             const isBuy = row.side === 'BUY';
                             const isMe = wallet.address && row.wallet === wallet.address;
+                            const rowSol =
+                              hasLiveSolPrice ? row.usdtAmount / (solUsdPrice as number) : 0;
                             return (
                               <tr key={row.id} className="hover:bg-white/[0.03] transition-colors">
                                 <td className="py-2.5 px-4 font-mono text-sky-300 whitespace-nowrap">
                                   <div className="inline-flex items-center gap-2">
                                     <WarriorAvatar seed={row.wallet} size={22} shape="circle" />
-                                    <span>{shortenAddress(row.wallet)}</span>
+                                    <span>{getWarriorGamerTag(row.wallet)}</span>
                                     {isMe && (
                                       <span className="text-[10px] font-bold text-[#4ade80]">
                                         (you)
@@ -1044,11 +1142,16 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                                       isBuy ? 'text-[#4ade80]' : 'text-[#f87171]'
                                     }`}
                                   >
-                                    {isBuy ? 'buy' : 'sell'}
+                                    {isBuy ? 'Buy' : 'Sell'}
                                   </span>
                                 </td>
                                 <td className="py-2.5 px-3 text-right font-mono font-bold text-white tabular-nums whitespace-nowrap">
-                                  {formatUsdt(row.usdtAmount)}
+                                  {hasLiveSolPrice ? `${rowSol.toFixed(4)} SOL` : formatUsdt(row.usdtAmount)}
+                                  {hasLiveSolPrice && (
+                                    <div className="text-[10px] font-normal text-slate-400">
+                                      {formatUsdt(row.usdtAmount)}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-2.5 px-3 text-right font-mono text-slate-200 tabular-nums whitespace-nowrap">
                                   {formatShares(row.sharesAmount)}
@@ -1206,45 +1309,6 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   </div>
                 </div>
               )}
-
-              {detailTab === 'pairs' && (
-                <div className="p-4 flex flex-col gap-3 text-xs font-mono">
-                  <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3.5 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="font-display text-sm font-extrabold text-white">
-                        ${plot.ticker} / SPL-USDC
-                      </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">
-                        Solana Devnet (Testing Mode) Bonding Curve · Mint {shortenAddress(SOLANA_USDC_MINT)}
-                      </div>
-                    </div>
-                    <span className="px-2 py-1 rounded-md bg-[#4ade80]/15 text-[#4ade80] font-bold text-[11px]">
-                      ACTIVE
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
-                      <div className="text-[10px] text-slate-500">Market Cap</div>
-                      <div className="mt-1 font-bold text-[#4ade80] tabular-nums">
-                        {formatCompactUsdt(marketCap)}
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
-                      <div className="text-[10px] text-slate-500">24h Volume</div>
-                      <div className="mt-1 font-bold text-white tabular-nums">
-                        {formatUsdt(plot.volume24hUsdt)}
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
-                      <div className="text-[10px] text-slate-500">Floor Price</div>
-                      <div className="mt-1 font-bold text-slate-300 tabular-nums">
-                        {formatSharePrice(baseFloor)}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
             </section>
 
             {/* Quick Empire Switcher Carousel below sub-tabs */}
@@ -1346,7 +1410,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               </div>
 
               <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 px-1">
-                <span>your {plot.ticker} shares</span>
+                <span>Your Shares</span>
                 <span className="text-white font-bold tabular-nums">
                   {formatShares(userShares)} ({formatUsdt(userShares * plot.currentPrice)})
                 </span>
@@ -1376,11 +1440,13 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-1.5 mt-2">
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 mt-2">
                       {[
                         { label: '$1', val: 1 },
                         { label: '$5', val: 5 },
                         { label: '$10', val: 10 },
+                        { label: '$25', val: 25 },
+                        { label: '$50', val: 50 },
                         {
                           label: 'Max',
                           val: maxSpendableUsd,
@@ -1399,6 +1465,14 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   </div>
 
                   <div className="rounded-xl bg-[#111216] border border-white/[0.08] p-3 flex flex-col gap-1.5 font-mono text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">cost (SOL / USD)</span>
+                      <span className="font-bold text-sky-300 tabular-nums">
+                        {hasLiveSolPrice
+                          ? `${(buyUsdt / (solUsdPrice as number)).toFixed(4)} SOL (${formatUsdt(buyUsdt)})`
+                          : formatUsdt(buyUsdt)}
+                      </span>
+                    </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">you receive</span>
                       <span className="font-bold text-white tabular-nums">
@@ -1480,7 +1554,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                           onClick={() => setSellSharesStr(String(Math.floor(userShares * pct)))}
                           className="min-h-[34px] rounded-lg bg-[#111216] hover:bg-[#f87171]/20 border border-white/[0.08] font-mono text-[11px] font-bold text-slate-200 transition-all active:scale-95"
                         >
-                          {pct === 1 ? 'Max' : `${pct * 100}%`}
+                          {pct === 1 ? '100% / Max' : `${pct * 100}%`}
                         </button>
                       ))}
                     </div>
@@ -1490,7 +1564,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     <div className="flex justify-between">
                       <span className="text-slate-400">you receive</span>
                       <span className="font-bold text-[#4ade80] tabular-nums">
-                        {formatUsdt(sellQuote.netPayoutUsdt)} USDC
+                        {hasLiveSolPrice
+                          ? `${(sellQuote.netPayoutUsdt / (solUsdPrice as number)).toFixed(4)} SOL (${formatUsdt(sellQuote.netPayoutUsdt)})`
+                          : formatUsdt(sellQuote.netPayoutUsdt)}
                       </span>
                     </div>
                     <div className="flex justify-between">

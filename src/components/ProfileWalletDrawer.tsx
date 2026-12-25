@@ -32,6 +32,7 @@ import {
   shortenAddress,
 } from '../utils/bondingCurve';
 import { exportWalletCredentials } from '../utils/embeddedWallet';
+import { getWarriorGamerTag } from '../utils/warriorIdentity';
 import { EmpireAvatar } from './EmpireAvatar';
 import { WarriorAvatar } from './WarriorAvatar';
 
@@ -296,7 +297,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-display font-bold text-sm text-white truncate">
-                    {wallet.displayName || 'Solana Trader'}
+                    {getWarriorGamerTag(warriorSeed)}
                   </span>
                   <span className="px-2 py-0.5 rounded-md bg-[#4ade80]/15 border border-[#4ade80]/40 font-mono text-[10px] font-bold text-[#4ade80] shrink-0">
                     Devnet
