@@ -9,8 +9,8 @@ import {
   TOTAL_PLOT_SUPPLY,
   WAR_BOOST_DURATION_SECONDS as CONFIG_WAR_BOOST_DURATION_SECONDS,
 } from '../config/constants';
-import { decodeBase58, encodeBase58 } from '../utils/embeddedWallet';
-import { confirmSolanaTransactionOnChain, formatSolanaTxError, type PrivySignAndSendFn } from '../utils/solanaSplitTx';
+import { decodeBase58 } from '../utils/embeddedWallet';
+import { confirmSolanaTransactionOnChain, formatSolanaTxError } from '../utils/solanaSplitTx';
 
 export type PrivySignTransactionFn = (
   txBytes: Uint8Array
@@ -370,7 +370,6 @@ async function sendAnchorTxWithPrivy(params: {
   walletAddress: string;
   embeddedSecretKey?: string;
   privySignTransaction?: PrivySignTransactionFn;
-  privySignAndSend?: PrivySignAndSendFn;
   buildTx: (ctx: {
     payerPubkey: PublicKey;
     blockhash: Blockhash;
@@ -380,7 +379,6 @@ async function sendAnchorTxWithPrivy(params: {
     walletAddress,
     embeddedSecretKey,
     privySignTransaction,
-    privySignAndSend,
     buildTx,
   } = params;
   if (!walletAddress || walletAddress.trim().length < 32) {
@@ -447,30 +445,6 @@ async function sendAnchorTxWithPrivy(params: {
         rpcUrl: devnetRpcUrl,
       });
       return sig;
-    } catch (err) {
-      throw await formatWithLogs(err);
-    }
-  }
-
-  // Secondary compatibility path if caller supplies a Devnet-broadcasting signer wrapper
-  if (privySignAndSend) {
-    try {
-      const unsignedBytes = await tx.serialize({
-        requireAllSignatures: false,
-        verifySignatures: false,
-      });
-      const { signature } = await privySignAndSend(unsignedBytes);
-      const sigBase58 = encodeBase58(signature);
-      if (!sigBase58) {
-        throw new Error('Privy wallet did not return a transaction signature.');
-      }
-      await confirmSolanaTransactionOnChain({
-        signature: sigBase58,
-        blockhash: blockhashInfo.blockhash,
-        lastValidBlockHeight: blockhashInfo.lastValidBlockHeight,
-        rpcUrl: devnetRpcUrl,
-      });
-      return sigBase58;
     } catch (err) {
       throw await formatWithLogs(err);
     }
@@ -585,7 +559,6 @@ export async function createEmpireOnChain(params: {
   adminWallet?: string;
   embeddedSecretKey?: string;
   privySignTransaction?: PrivySignTransactionFn;
-  privySignAndSend?: PrivySignAndSendFn;
 }): Promise<ContractTxResult> {
   ensureBufferPolyfill();
   const [{ PublicKey: PublicKeyClass, Transaction: TransactionClass }, pdaInfo, data] =
@@ -606,7 +579,6 @@ export async function createEmpireOnChain(params: {
     walletAddress: params.walletAddress,
     embeddedSecretKey: params.embeddedSecretKey,
     privySignTransaction: params.privySignTransaction,
-    privySignAndSend: params.privySignAndSend,
     buildTx: ({ payerPubkey, blockhash }) => {
       const tx = new TransactionClass({ feePayer: payerPubkey, recentBlockhash: blockhash });
       tx.add({
@@ -650,7 +622,6 @@ export async function buySharesOnChain(params: {
   walletAddress: string;
   embeddedSecretKey?: string;
   privySignTransaction?: PrivySignTransactionFn;
-  privySignAndSend?: PrivySignAndSendFn;
 }): Promise<ContractTxResult> {
   const safeAmount =
     typeof params.amount === 'bigint'
@@ -682,7 +653,6 @@ export async function buySharesOnChain(params: {
     walletAddress: params.walletAddress,
     embeddedSecretKey: params.embeddedSecretKey,
     privySignTransaction: params.privySignTransaction,
-    privySignAndSend: params.privySignAndSend,
     buildTx: ({ payerPubkey, blockhash }) => {
       const tx = new TransactionClass({ feePayer: payerPubkey, recentBlockhash: blockhash });
       tx.add({
@@ -722,7 +692,6 @@ export async function sellSharesOnChain(params: {
   walletAddress: string;
   embeddedSecretKey?: string;
   privySignTransaction?: PrivySignTransactionFn;
-  privySignAndSend?: PrivySignAndSendFn;
 }): Promise<ContractTxResult> {
   const safeAmount =
     typeof params.amount === 'bigint'
@@ -754,7 +723,6 @@ export async function sellSharesOnChain(params: {
     walletAddress: params.walletAddress,
     embeddedSecretKey: params.embeddedSecretKey,
     privySignTransaction: params.privySignTransaction,
-    privySignAndSend: params.privySignAndSend,
     buildTx: ({ payerPubkey, blockhash }) => {
       const tx = new TransactionClass({ feePayer: payerPubkey, recentBlockhash: blockhash });
       tx.add({
@@ -791,7 +759,6 @@ export async function setWarWinnerOnChain(params: {
   walletAddress: string;
   embeddedSecretKey?: string;
   privySignTransaction?: PrivySignTransactionFn;
-  privySignAndSend?: PrivySignAndSendFn;
 }): Promise<ContractTxResult & { warBoostUntilMs: number }> {
   ensureBufferPolyfill();
   const [{ PublicKey: PublicKeyClass, Transaction: TransactionClass }, pdaInfo, data] =
@@ -805,7 +772,6 @@ export async function setWarWinnerOnChain(params: {
     walletAddress: params.walletAddress,
     embeddedSecretKey: params.embeddedSecretKey,
     privySignTransaction: params.privySignTransaction,
-    privySignAndSend: params.privySignAndSend,
     buildTx: ({ payerPubkey, blockhash }) => {
       const tx = new TransactionClass({ feePayer: payerPubkey, recentBlockhash: blockhash });
       tx.add({

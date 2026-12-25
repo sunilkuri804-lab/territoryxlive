@@ -231,7 +231,9 @@ export default function App() {
         void syncWarToBackend(settled);
         if (settled.winnerId && wallet.connected && wallet.address) {
           const winnerId = settled.winnerId;
-          const signerWallet = privySolanaWallets.find((w) => w.address === wallet.address);
+          const signerWallet =
+            privySolanaWallets.find((w) => w.address === wallet.address) ??
+            privySolanaWallets[0];
           const privySignTx: PrivySignTransactionFn | undefined = signerWallet
             ? (txBytes) =>
                 privySignSolanaTx({
@@ -240,6 +242,7 @@ export default function App() {
                   chain: 'solana:devnet',
                 })
             : undefined;
+          if (!privySignTx) continue;
           void setWarWinnerOnChain({
             empireId: winnerId,
             walletAddress: wallet.address,
