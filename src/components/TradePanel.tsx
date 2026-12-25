@@ -1141,7 +1141,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         ${plot.ticker} / SPL-USDC
                       </div>
                       <div className="text-[10px] text-slate-400 mt-0.5">
-                        Solana Mainnet Bonding Curve · Mint {shortenAddress(SOLANA_USDC_MINT)}
+                        Solana Devnet (Testing Mode) Bonding Curve · Mint {shortenAddress(SOLANA_USDC_MINT)}
                       </div>
                     </div>
                     <span className="px-2 py-1 rounded-md bg-[#4ade80]/15 text-[#4ade80] font-bold text-[11px]">

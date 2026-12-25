@@ -231,6 +231,7 @@ export default function App() {
                 privySignAndSendSolanaTx({
                   transaction: txBytes,
                   wallet: signerWallet,
+                  chain: 'solana:devnet',
                 })
             : undefined;
           void setWarWinnerOnChain({
@@ -954,7 +955,7 @@ export default function App() {
       const result = await privySignAndSendSolanaTx({
         transaction: txBytes,
         wallet: matchedPrivyWallet,
-        chain: 'solana:mainnet',
+        chain: 'solana:devnet',
       });
       return { signature: result.signature };
     };

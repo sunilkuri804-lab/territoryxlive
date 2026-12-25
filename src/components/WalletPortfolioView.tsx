@@ -389,8 +389,8 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
     setActionTone(syncedFromRpc ? 'success' : 'error');
     setActionMsg(
       syncedFromRpc
-        ? `Solana Mainnet synced: ${formatUsdt(balance)} USDC · ${(nextSol ?? 0).toFixed(4)} SOL.`
-        : `Solana RPC temporarily unreachable. Current balance: ${formatUsdt(balance)} USDC.`
+        ? `Solana Devnet synced: ${(nextSol ?? 0).toFixed(4)} SOL · ${formatUsdt(balance)} USDC.`
+        : `Solana Devnet RPC temporarily unreachable. Current balance: ${(nextSol ?? 0).toFixed(4)} SOL.`
     );
   };
 
@@ -585,10 +585,14 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="font-mono text-[11px] text-slate-400">
-              USDC Cash · Solana Mainnet
+              Solana Devnet (Testing Mode)
             </div>
             <div className="mt-0.5 font-display text-4xl font-black text-white tracking-tight tabular-nums">
-              {formatUsdt(usdcBalance)}
+              {solBalance.toFixed(4)}{' '}
+              <span className="text-lg font-extrabold text-[#4ade80]">SOL</span>
+            </div>
+            <div className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
+              USDC Cash: <span className="font-bold text-slate-200">{formatUsdt(usdcBalance)}</span>
             </div>
             <div className="mt-1 flex items-center gap-2 font-mono text-xs tabular-nums">
               <span className="text-slate-400">
@@ -747,7 +751,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         <div className="rounded-2xl bg-[#0d0e12] border border-[#4ade80]/35 p-4 flex flex-col gap-2.5 text-xs">
           <div className="flex items-center justify-between">
             <span className="font-display font-bold text-sm text-[#4ade80]">
-              Deposit Solana Mainnet USDC or SOL
+              Deposit Solana Devnet (Testing Mode) SOL or USDC
             </span>
             <button
               type="button"
@@ -1150,9 +1154,9 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
 
         {swapSuccessSig && (
           <div className="px-3 py-2 rounded-xl bg-[#4ade80]/15 border border-[#4ade80]/40 font-mono text-[11px] text-[#4ade80] flex items-center justify-between gap-2">
-            <span>Swap confirmed on Solana Mainnet!</span>
+            <span>Swap confirmed on Solana Devnet!</span>
             <a
-              href={`https://solscan.io/tx/${swapSuccessSig}`}
+              href={`https://solscan.io/tx/${swapSuccessSig}?cluster=devnet`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-bold text-white hover:underline shrink-0"

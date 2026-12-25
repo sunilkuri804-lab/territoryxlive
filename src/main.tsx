@@ -1,10 +1,13 @@
 import './polyfills';
 import { createRoot } from 'react-dom/client';
 import { PrivyProvider } from '@privy-io/react-auth';
-import { PRIVY_APP_ID } from './config/constants';
+import { createSolanaRpc, createSolanaRpcSubscriptions, devnet } from '@solana/kit';
+import { PRIVY_APP_ID, SOLANA_DEVNET_RPC_URL } from './config/constants';
 import { GlobalClockProvider } from './context/GlobalClockContext';
 import App from './App.tsx';
 import './index.css';
+
+const devnetWsUrl = SOLANA_DEVNET_RPC_URL.replace(/^http/i, 'ws');
 
 createRoot(document.getElementById('root')!).render(
   <PrivyProvider
@@ -28,6 +31,15 @@ createRoot(document.getElementById('root')!).render(
       embeddedWallets: {
         solana: {
           createOnLogin: 'users-without-wallets',
+        },
+      },
+      solana: {
+        rpcs: {
+          'solana:devnet': {
+            rpc: createSolanaRpc(devnet(SOLANA_DEVNET_RPC_URL)),
+            rpcSubscriptions: createSolanaRpcSubscriptions(devnet(devnetWsUrl)),
+            blockExplorerUrl: 'https://solscan.io?cluster=devnet',
+          },
         },
       },
     }}

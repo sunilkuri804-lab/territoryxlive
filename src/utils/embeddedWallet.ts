@@ -213,7 +213,7 @@ export async function createPrivyEmbeddedWalletAsync(params: {
     address: publicKey,
     usdtBalance: 0,
     solBalance: 0,
-    chainLabel: 'Solana Mainnet · Privy',
+    chainLabel: 'Solana Devnet (Testing Mode) · Privy',
     authMethod: params.method,
     displayName: params.displayName || params.email.split('@')[0],
     email: params.email,

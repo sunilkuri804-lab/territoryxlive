@@ -47,7 +47,7 @@ export function formatSolanaTxError(err: unknown): string {
     return 'Transaction rejected in wallet. No changes were saved.';
   }
   if (lower.includes('insufficient funds') || lower.includes('insufficient lamports')) {
-    return `Insufficient SOL or USDC on Solana Mainnet (at least ${MIN_SOL_FOR_GAS} SOL required for gas).`;
+    return `Insufficient SOL or USDC on Solana Devnet (at least ${MIN_SOL_FOR_GAS} SOL required for gas).`;
   }
   if (lower.includes('blockhash') || lower.includes('expired')) {
     return 'Solana transaction expired before confirmation. Please try again.';
@@ -148,7 +148,7 @@ export async function confirmSolanaTransactionOnChain(params: {
 }
 
 /**
- * Verifies live Solana Mainnet SOL gas (>= 0.002 SOL) and USDC balance before signing any trade/withdraw.
+ * Verifies live Solana Devnet SOL gas (>= 0.002 SOL) and USDC balance before signing any trade/withdraw.
  */
 export async function verifyOnChainTradeBalances(params: {
   walletAddress: string;
@@ -217,7 +217,7 @@ async function signBroadcastAndConfirmLegacyTx(params: {
   }
 
   if (!blockhashInfo) {
-    throw new Error('Unable to reach Solana Mainnet RPC for recent blockhash.');
+    throw new Error('Unable to reach Solana Devnet RPC for recent blockhash.');
   }
 
   const tx = await buildTx({ payerPubkey, blockhash: blockhashInfo.blockhash });

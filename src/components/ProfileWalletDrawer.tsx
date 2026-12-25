@@ -152,8 +152,8 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
     setActionTone(syncedFromRpc ? 'success' : 'error');
     setActionMsg(
       syncedFromRpc
-        ? `Solana Mainnet synced: ${formatUsdt(balance)} USDC · ${(solBalance ?? 0).toFixed(4)} SOL.`
-        : `Solana RPC temporarily unreachable. Current balance: ${formatUsdt(balance)} USDC.`
+        ? `Solana Devnet synced: ${(solBalance ?? 0).toFixed(4)} SOL · ${formatUsdt(balance)} USDC.`
+        : `Solana Devnet RPC temporarily unreachable. Current balance: ${(solBalance ?? 0).toFixed(4)} SOL.`
     );
   };
 
@@ -251,7 +251,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                     {wallet.displayName || 'Solana Trader'}
                   </span>
                   <span className="px-2 py-0.5 rounded-md bg-[#4ade80]/15 border border-[#4ade80]/40 font-mono text-[10px] font-bold text-[#4ade80] shrink-0">
-                    Solana
+                    Devnet
                   </span>
                 </div>
 
@@ -299,16 +299,16 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-                  Solana Mainnet Balance (USDC &amp; SOL)
+                  Solana Devnet (Testing Mode) · Balance (SOL &amp; USDC)
                 </div>
                 <div className="mt-1 font-mono text-2xl sm:text-3xl font-extrabold text-white tabular-nums">
-                  {formatUsdt(wallet.usdtBalance)}{' '}
-                  <span className="text-sm font-bold text-[#4ade80]">USDC</span>
+                  {(wallet.solBalance ?? 0).toFixed(4)}{' '}
+                  <span className="text-sm font-bold text-[#4ade80]">SOL</span>
                 </div>
                 <div className="mt-1 font-mono text-xs text-slate-300 tabular-nums">
-                  SOL Balance:{' '}
+                  USDC Balance:{' '}
                   <span className="font-bold text-white">
-                    {(wallet.solBalance ?? 0).toFixed(4)} SOL
+                    {formatUsdt(wallet.usdtBalance)} USDC
                   </span>
                 </div>
               </div>
@@ -316,7 +316,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                 type="button"
                 onClick={handleRefreshLiveBalance}
                 disabled={refreshingBal}
-                title="Sync live Solana Mainnet USDC & SOL balances"
+                title="Sync live Solana Devnet SOL & USDC balances"
                 className="min-h-[34px] px-2.5 rounded-lg bg-[#1c1e26] hover:bg-[#252834] border border-[#2a2c38] text-[11px] font-mono font-bold text-slate-200 flex items-center gap-1.5"
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-[#4ade80] ${refreshingBal ? 'animate-spin' : ''}`} />
@@ -376,11 +376,11 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
             </div>
           </div>
 
-          {/* Deposit USDC or SOL (Real Solana Mainnet Only) */}
+          {/* Deposit SOL or USDC (Solana Devnet Testing Mode) */}
           {activeAction === 'deposit' && (
             <div className="rounded-xl bg-[#15161b] border border-[#4ade80]/35 p-3.5 flex flex-col gap-2.5 text-xs">
               <div className="font-bold text-[#4ade80]">
-                Deposit Solana Mainnet USDC or SOL
+                Deposit Solana Devnet (Testing Mode) SOL or USDC
               </div>
               <div className="rounded-xl bg-[#facc15]/10 border border-[#facc15]/40 px-3 py-2 flex items-start gap-2 text-[11px] font-mono text-[#facc15]">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
