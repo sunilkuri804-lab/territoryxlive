@@ -79,6 +79,7 @@ interface TradePanelProps {
   onSelectEmpire: (plotId: string) => void;
   onClose: () => void;
   wallet: WalletState;
+  solUsdPrice: number | null;
   holding: UserHolding | undefined;
   adminWallet: string;
   onBuy: (
@@ -151,6 +152,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   onSelectEmpire,
   onClose,
   wallet,
+  solUsdPrice,
   holding,
   adminWallet,
   onBuy,
@@ -495,7 +497,13 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   const isGainPositive = gainFromFloorPct >= 0;
   const ageLabel = formatCompactAge(plot.createdAt);
   const viewCount = Math.max(18, liveTrades.length * 14 + poolStats.holders.length * 9 + 24);
-  const hasUsdcBalance = wallet.connected && wallet.usdtBalance > 0.0001;
+  const solBalance = wallet.solBalance ?? 0;
+  const hasLiveSolPrice = Boolean(solUsdPrice && solUsdPrice > 0);
+  const solUsdValue = hasLiveSolPrice ? solBalance * (solUsdPrice as number) : 0;
+  const maxSpendableUsd = hasLiveSolPrice
+    ? Math.max(0, Number(((solBalance - MIN_SOL_FOR_GAS) * (solUsdPrice as number)).toFixed(2)))
+    : 0;
+  const hasSolBalance = wallet.connected && solBalance >= MIN_SOL_FOR_GAS;
 
   const handleToggleStar = () => {
     const empKey = plot.empireId || plot.id;
@@ -553,22 +561,29 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     }
     if (amountToBuy <= 0) {
       setFeedbackTone('error');
-      setFeedbackMsg('Enter a valid USDC amount.');
+      setFeedbackMsg('Enter a valid USD amount.');
       return;
     }
-    if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+    if (solBalance < MIN_SOL_FOR_GAS) {
       setFeedbackTone('error');
       setFeedbackMsg(
-        `At least ${MIN_SOL_FOR_GAS} SOL is required for Solana gas fees (current: ${(
-          wallet.solBalance ?? 0
-        ).toFixed(4)} SOL).`
+        `At least ${MIN_SOL_FOR_GAS} SOL is required for Solana gas fees (current: ${solBalance.toFixed(
+          4
+        )} SOL).`
       );
       return;
     }
-    if (amountToBuy > wallet.usdtBalance) {
-      setFeedbackTone('error');
-      setFeedbackMsg('Insufficient SPL-USDC balance. Deposit USDC or swap SOL in Wallet.');
-      return;
+    if (hasLiveSolPrice) {
+      const requiredSol = amountToBuy / (solUsdPrice as number) + MIN_SOL_FOR_GAS;
+      if (amountToBuy > solUsdValue || solBalance < requiredSol) {
+        setFeedbackTone('error');
+        setFeedbackMsg(
+          `Insufficient SOL balance (${formatUsdt(solUsdValue)} / ${solBalance.toFixed(
+            4
+          )} SOL available; need ~${requiredSol.toFixed(4)} SOL incl. gas).`
+        );
+        return;
+      }
     }
 
     const slope = getEffectiveSlope(baseFloor, BONDING_CURVE_CAP_SHARES);
@@ -600,7 +615,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     setShowQuickBuySheet(false);
     spawnFloatingPop(
       `+${formatShares(received)} $${plot.ticker}`,
-      `-${formatUsdt(amountToBuy)} USDC`,
+      hasLiveSolPrice
+        ? `-${(amountToBuy / (solUsdPrice as number)).toFixed(4)} SOL`
+        : `-${formatUsdt(amountToBuy)}`,
       'buy'
     );
     setFeedbackMsg(`Confirmed & bought ${formatFullShares(received)} $${plot.ticker} shares.`);
@@ -1282,8 +1299,10 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 <div className="flex flex-col gap-3">
                   <div>
                     <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-1">
-                      <label htmlFor="buy-usdt-input">amount (USDC)</label>
-                      <span className="tabular-nums">bal: {formatUsdt(wallet.usdtBalance)}</span>
+                      <label htmlFor="buy-usdt-input">amount (USD · paid in SOL)</label>
+                      <span className="tabular-nums">
+                        bal: {hasLiveSolPrice ? formatUsdt(solUsdValue) : '--'} / {solBalance.toFixed(4)} SOL
+                      </span>
                     </div>
                     <div className="relative">
                       <input
@@ -1296,7 +1315,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         className="w-full h-11 rounded-xl bg-[#111216] border border-white/[0.1] focus:border-[#4ade80] focus:outline-none px-3.5 pr-16 font-mono text-sm font-bold text-white tabular-nums"
                       />
                       <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-[#4ade80]">
-                        USDC
+                        USD
                       </span>
                     </div>
 
@@ -1307,7 +1326,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         { label: '$10', val: 10 },
                         {
                           label: 'Max',
-                          val: Number(Math.max(0, wallet.usdtBalance).toFixed(2)),
+                          val: maxSpendableUsd,
                         },
                       ].map((chip) => (
                         <button
@@ -1613,7 +1632,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
           )}
 
           {/* Optional Quick-Buy Input Row when toggled at $0 balance */}
-          {!hasUsdcBalance && showQuickBuySheet && (
+          {!hasSolBalance && showQuickBuySheet && (
             <div className="flex items-center gap-1.5">
               {[1, 5, 10].map((amt) => (
                 <button
@@ -1640,10 +1659,14 @@ export const TradePanel: React.FC<TradePanelProps> = ({
             </div>
           )}
 
-          {/* Top Info Line: Balance + 0.3% Creator Reward */}
+          {/* Top Info Line: Native SOL Balance + 0.3% Creator Reward */}
           <div className="flex items-center justify-between text-[10px] font-mono px-1">
             <span className="text-slate-400 tabular-nums">
-              Bal: <strong className="text-white">{formatUsdt(wallet.usdtBalance)}</strong> USDC
+              Bal:{' '}
+              <strong className="text-white">
+                {hasLiveSolPrice ? formatUsdt(solUsdValue) : '--'}
+              </strong>{' '}
+              / {solBalance.toFixed(4)} SOL
               {userShares > 0.001 && (
                 <span className="text-[#4ade80] ml-2">
                   · Held {formatShares(userShares)} ${plot.ticker}
@@ -1657,8 +1680,8 @@ export const TradePanel: React.FC<TradePanelProps> = ({
             </span>
           </div>
 
-          {!hasUsdcBalance ? (
-            /* $0 USDC Balance: Full-Width Mint-Green ↓ Deposit Pill + Quick Buy */
+          {!hasSolBalance ? (
+            /* Unfunded SOL Balance: Full-Width Mint-Green ↓ Deposit Pill + Quick Buy */
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1679,7 +1702,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               </button>
             </div>
           ) : (
-            /* Funded USDC Balance: Quick Amounts ($1, $5, $10, Max) + Side-by-Side Buy & Sell */
+            /* Funded Native SOL Balance: Quick Amounts ($1, $5, $10, Max) + Side-by-Side Buy & Sell */
             <div className="flex flex-col gap-2">
               <div className="grid grid-cols-4 gap-1.5">
                 {[
@@ -1688,7 +1711,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   { label: '$10', val: 10 },
                   {
                     label: 'Max',
-                    val: Number(Math.max(0, wallet.usdtBalance).toFixed(2)),
+                    val: maxSpendableUsd,
                   },
                 ].map((chip) => {
                   const selected = Math.abs(buyUsdt - chip.val) < 0.001;

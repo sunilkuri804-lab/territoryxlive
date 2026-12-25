@@ -1340,20 +1340,37 @@ export default function App() {
       return { ok: false, error: 'Log in with Google or Email first.' };
     }
     if (!Number.isFinite(grossUsdt) || grossUsdt <= 0) {
-      return { ok: false, error: 'Enter a valid USDC trade amount.' };
+      return { ok: false, error: 'Enter a valid USD trade amount.' };
     }
-    if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+    const currentSol = wallet.solBalance ?? 0;
+    if (currentSol < MIN_SOL_FOR_GAS) {
       return {
         ok: false,
-        error: `Insufficient SOL for gas fees (${(wallet.solBalance ?? 0).toFixed(
+        error: `Insufficient SOL for gas fees (${currentSol.toFixed(
           4
         )} SOL). Deposit at least ${MIN_SOL_FOR_GAS} SOL on Solana.`,
       };
     }
-    if (grossUsdt > wallet.usdtBalance) {
+    let activeSolUsdPrice = solUsdPrice;
+    if (!activeSolUsdPrice || activeSolUsdPrice <= 0) {
+      activeSolUsdPrice = await fetchLiveSolUsdPrice();
+    }
+    if (!activeSolUsdPrice || activeSolUsdPrice <= 0) {
       return {
         ok: false,
-        error: `Insufficient SPL-USDC balance (${formatUsdt(wallet.usdtBalance)} USDC).`,
+        error: 'Could not fetch live SOL/USD price. Please try again in a moment.',
+      };
+    }
+    const buySolAmount = grossUsdt / activeSolUsdPrice;
+    const requiredSolTotal = buySolAmount + MIN_SOL_FOR_GAS;
+    if (currentSol < requiredSolTotal) {
+      return {
+        ok: false,
+        error: `Insufficient SOL balance (${formatUsdt(
+          currentSol * activeSolUsdPrice
+        )} / ${currentSol.toFixed(4)} SOL available; need ~${requiredSolTotal.toFixed(
+          4
+        )} SOL incl. gas).`,
       };
     }
 
@@ -1391,11 +1408,12 @@ export default function App() {
 
     // 1. Execute and strictly confirm `buy_shares(amount)` on our Devnet Anchor contract
     // using the user's built-in Privy Embedded Wallet (0.3%/0.7% normal or 0.5%/0.5% War Winner).
+    const buyLamports = BigInt(Math.max(1, Math.round(buySolAmount * 1_000_000_000)));
     let signedRes;
     try {
       const contractRes = await buySharesOnChain({
         empireId: buyEmpireKey,
-        amount: Math.max(1, Math.floor(quote.sharesReceived)),
+        amount: buyLamports,
         creatorWallet: resolvedCreatorWallet,
         adminWallet: resolvedAdminWallet,
         walletAddress: wallet.address,
@@ -1439,9 +1457,10 @@ export default function App() {
       ? -grossUsdt + quote.creatorRewardUsdt
       : -grossUsdt;
 
+    const netSolDelta = netWalletDelta / activeSolUsdPrice;
     setWallet((prev) => ({
       ...prev,
-      usdtBalance: Number(Math.max(0, prev.usdtBalance + netWalletDelta).toFixed(4)),
+      solBalance: Number(Math.max(0, (prev.solBalance ?? 0) + netSolDelta).toFixed(6)),
     }));
 
     setPlots((prev) =>
@@ -1686,9 +1705,15 @@ export default function App() {
       (isAdmin && Boolean(resolvedAdminWallet) && resolvedCreatorWallet === resolvedAdminWallet);
     const creatorCredit = isSelfCreator ? quote.creatorRewardUsdt : 0;
 
+    const activeSellSolUsdPrice =
+      solUsdPrice && solUsdPrice > 0 ? solUsdPrice : await fetchLiveSolUsdPrice();
+    const payoutSol =
+      activeSellSolUsdPrice && activeSellSolUsdPrice > 0
+        ? (quote.netPayoutUsdt + creatorCredit) / activeSellSolUsdPrice
+        : 0;
     setWallet((prev) => ({
       ...prev,
-      usdtBalance: Number((prev.usdtBalance + quote.netPayoutUsdt + creatorCredit).toFixed(4)),
+      solBalance: Number(((prev.solBalance ?? 0) + payoutSol).toFixed(6)),
     }));
 
     setPlots((prev) =>
@@ -2159,6 +2184,7 @@ export default function App() {
           }}
           onClose={() => navigateBackOneStep(() => setSelectedPlotId(null))}
           wallet={wallet}
+          solUsdPrice={solUsdPrice}
           holding={holdings[selectedPlot.empireId || selectedPlot.id]}
           adminWallet={adminWallet}
           onBuy={handleBuy}
