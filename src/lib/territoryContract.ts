@@ -51,7 +51,6 @@ export interface ContractTxResult {
 }
 
 const pdaCache = new Map<string, EmpirePoolPdaInfo>();
-let cachedConfigPda: { pda: string; bump: number } | null = null;
 const discriminatorCache = new Map<string, Uint8Array>();
 
 // 5-second stale-while-revalidate RPC cache + in-flight deduplication
@@ -182,23 +181,6 @@ export async function deriveEmpirePoolPda(
   };
   pdaCache.set(key, info);
   return info;
-}
-
-/**
- * Derives the global `platform_config` PDA using exact seed `["config"]`
- * against Program ID `Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
- */
-export async function derivePlatformConfigPda(): Promise<{ pda: string; bump: number }> {
-  if (cachedConfigPda) return cachedConfigPda;
-  ensureBufferPolyfill();
-  const { PublicKey: PublicKeyClass } = await import('@solana/web3.js');
-  const programPubkey = new PublicKeyClass(PROGRAM_ID);
-  const [pdaPubkey, bump] = await PublicKeyClass.findProgramAddress(
-    [Buffer.from('config', 'utf8')],
-    programPubkey
-  );
-  cachedConfigPda = { pda: pdaPubkey.toBase58(), bump };
-  return cachedConfigPda;
 }
 
 /** Checks if an account address exists (non-null) on Solana Devnet. */
@@ -545,89 +527,13 @@ function resolveAdminPubkeyOrThrow(
 }
 
 /**
- * 0) `initialize()`
- * Initializes the global `platform_config` PDA (`seeds: ["config"]`) on Solana Devnet
- * using the Admin wallet (`4rdqPB3nJjpVGhFr3iyrtypXTKcMjShQfptb9Do4hoF1`).
- */
-export async function initializePlatformConfigOnChain(params: {
-  walletAddress: string;
-  adminWallet?: string;
-  embeddedSecretKey?: string;
-  privySignAndSend?: PrivySignAndSendFn;
-}): Promise<{ txSignature: string; configPda: string }> {
-  ensureBufferPolyfill();
-  const [{ PublicKey: PublicKeyClass, Transaction: TransactionClass }, configPdaInfo, data] =
-    await Promise.all([
-      import('@solana/web3.js'),
-      derivePlatformConfigPda(),
-      buildAnchorInstructionData('initialize'),
-    ]);
-
-  const adminPubkey = resolveAdminPubkeyOrThrow(
-    PublicKeyClass,
-    params.adminWallet || OFFICIAL_ADMIN_WALLET,
-    params.walletAddress
-  );
-
-  const txSignature = await sendAnchorTxWithPrivy({
-    walletAddress: params.walletAddress,
-    embeddedSecretKey: params.embeddedSecretKey,
-    privySignAndSend: params.privySignAndSend,
-    buildTx: ({ payerPubkey, blockhash }) => {
-      const tx = new TransactionClass({ feePayer: payerPubkey, recentBlockhash: blockhash });
-      tx.add({
-        programId: new PublicKeyClass(PROGRAM_ID),
-        keys: [
-          { pubkey: new PublicKeyClass(configPdaInfo.pda), isSigner: false, isWritable: true },
-          { pubkey: payerPubkey, isSigner: true, isWritable: true },
-          { pubkey: adminPubkey, isSigner: false, isWritable: false },
-          { pubkey: new PublicKeyClass(SYSTEM_PROGRAM_ID), isSigner: false, isWritable: false },
-        ],
-        data,
-      });
-      return tx;
-    },
-  });
-
-  await waitForAccountOnDevnet(configPdaInfo.pda);
-  return { txSignature, configPda: configPdaInfo.pda };
-}
-
-/**
- * Checks if the global `platform_config` PDA (`seeds: ["config"]`) is initialized on Devnet.
- * If missing, sends the `initialize` instruction first and waits for confirmation.
- */
-export async function ensurePlatformConfigInitializedOnChain(params: {
-  walletAddress: string;
-  adminWallet?: string;
-  embeddedSecretKey?: string;
-  privySignAndSend?: PrivySignAndSendFn;
-}): Promise<{ configPda: string; initializedNow: boolean; initTxSignature?: string }> {
-  const configPdaInfo = await derivePlatformConfigPda();
-  const exists = await checkAccountExistsOnDevnet(configPdaInfo.pda);
-  if (exists) {
-    return { configPda: configPdaInfo.pda, initializedNow: false };
-  }
-
-  const initRes = await initializePlatformConfigOnChain({
-    walletAddress: params.walletAddress,
-    adminWallet: params.adminWallet || OFFICIAL_ADMIN_WALLET,
-    embeddedSecretKey: params.embeddedSecretKey,
-    privySignAndSend: params.privySignAndSend,
-  });
-  return {
-    configPda: initRes.configPda,
-    initializedNow: true,
-    initTxSignature: initRes.txSignature,
-  };
-}
-
-/**
  * 1) `create_empire(empire_id)`
- * Initializes the on-chain `EmpirePool` PDA (`["empire", empire_id.to_le_bytes()]`)
- * with 1,000,000,000 total shares (NO SPL token created):
- *   - 2% (20,000,000 shares) allocated to Admin's built-in Privy Solana wallet
- *   - 98% (980,000,000 shares) locked in the bonding curve pool
+ * Discriminator: sha256("global:create_empire")[0..8] + empire_id (u64 LE)
+ * Accounts:
+ *   1. empire_pool (writable, PDA ["empire", empire_id.to_le_bytes()])
+ *   2. creator (signer, writable)
+ *   3. admin (readonly, 4rdqPB3nJjpVGhFr3iyrtypXTKcMjShQfptb9Do4hoF1)
+ *   4. system_program (readonly, 11111111111111111111111111111111)
  */
 export async function createEmpireOnChain(params: {
   empireId: string | number | bigint;
@@ -636,26 +542,13 @@ export async function createEmpireOnChain(params: {
   embeddedSecretKey?: string;
   privySignAndSend?: PrivySignAndSendFn;
 }): Promise<ContractTxResult> {
-  // 1) Ensure global `platform_config` PDA (seeds: ["config"]) exists before creating an Empire
-  await ensurePlatformConfigInitializedOnChain({
-    walletAddress: params.walletAddress,
-    adminWallet: params.adminWallet || OFFICIAL_ADMIN_WALLET,
-    embeddedSecretKey: params.embeddedSecretKey,
-    privySignAndSend: params.privySignAndSend,
-  });
-
   ensureBufferPolyfill();
-  const [
-    { PublicKey: PublicKeyClass, Transaction: TransactionClass },
-    pdaInfo,
-    configPdaInfo,
-    data,
-  ] = await Promise.all([
-    import('@solana/web3.js'),
-    deriveEmpirePoolPda(params.empireId),
-    derivePlatformConfigPda(),
-    buildAnchorInstructionData('create_empire', empireIdToLeBytes(deriveEmpireIdU64(params.empireId))),
-  ]);
+  const [{ PublicKey: PublicKeyClass, Transaction: TransactionClass }, pdaInfo, data] =
+    await Promise.all([
+      import('@solana/web3.js'),
+      deriveEmpirePoolPda(params.empireId),
+      buildAnchorInstructionData('create_empire', empireIdToLeBytes(deriveEmpireIdU64(params.empireId))),
+    ]);
 
   const adminPubkey = resolveAdminPubkeyOrThrow(
     PublicKeyClass,
@@ -663,7 +556,7 @@ export async function createEmpireOnChain(params: {
     params.walletAddress
   );
 
-  // 2) Send `create_empire` as its own standalone confirmed transaction
+  // Send `create_empire` directly as its own confirmed transaction (no `initialize` / config PDA)
   const txSignature = await sendAnchorTxWithPrivy({
     walletAddress: params.walletAddress,
     embeddedSecretKey: params.embeddedSecretKey,
@@ -674,9 +567,8 @@ export async function createEmpireOnChain(params: {
         programId: new PublicKeyClass(PROGRAM_ID),
         keys: [
           { pubkey: new PublicKeyClass(pdaInfo.pda), isSigner: false, isWritable: true },
-          { pubkey: new PublicKeyClass(configPdaInfo.pda), isSigner: false, isWritable: false },
           { pubkey: payerPubkey, isSigner: true, isWritable: true },
-          { pubkey: adminPubkey, isSigner: false, isWritable: true },
+          { pubkey: adminPubkey, isSigner: false, isWritable: false },
           { pubkey: new PublicKeyClass(SYSTEM_PROGRAM_ID), isSigner: false, isWritable: false },
         ],
         data,
@@ -685,7 +577,7 @@ export async function createEmpireOnChain(params: {
     },
   });
 
-  // 3) Guarantee the new EmpirePool PDA is visible on Devnet before any subsequent `buy_shares`
+  // Wait until the new EmpirePool PDA is visible on Devnet before any subsequent `buy_shares`
   await waitForAccountOnDevnet(pdaInfo.pda);
   invalidateEmpirePoolCache(pdaInfo.empireIdU64);
   return {
@@ -868,7 +760,7 @@ export async function setWarWinnerOnChain(params: {
         programId: new PublicKeyClass(PROGRAM_ID),
         keys: [
           { pubkey: new PublicKeyClass(pdaInfo.pda), isSigner: false, isWritable: true },
-          { pubkey: payerPubkey, isSigner: true, isWritable: true },
+          { pubkey: payerPubkey, isSigner: true, isWritable: false },
         ],
         data,
       });

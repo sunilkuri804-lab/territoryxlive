@@ -1048,8 +1048,8 @@ export default function App() {
     let confirmedCreatePda: string | undefined;
     let onChainCreated = false;
 
-    // 1. Ensure `platform_config` PDA exists, then execute `create_empire(empire_id)` as its own
-    // confirmed transaction on Solana Devnet before sending any initial `buy_shares` transaction.
+    // 1. Execute `create_empire(empire_id)` as its own confirmed transaction on Solana Devnet
+    // before sending any initial `buy_shares` transaction.
     const resolvedAdminWallet =
       adminWallet || (isAdmin ? creatorAddress : '') || OFFICIAL_ADMIN_WALLET;
     try {
@@ -1660,11 +1660,22 @@ export default function App() {
     const resolvedAdminWallet = adminWallet || (isAdmin ? wallet.address : '');
     const resolvedCreatorWallet =
       plot.creatorWallet || plot.ownerWallet || resolvedAdminWallet;
+    const activeSellSolUsdPrice =
+      solUsdPrice && solUsdPrice > 0 ? solUsdPrice : await fetchLiveSolUsdPrice();
+    if (!activeSellSolUsdPrice || activeSellSolUsdPrice <= 0) {
+      return {
+        ok: false,
+        error: 'Could not fetch live SOL/USD price. Please try again in a moment.',
+      };
+    }
+    const sellLamports = BigInt(
+      Math.max(1, Math.round((quote.grossPayoutUsdt / activeSellSolUsdPrice) * 1_000_000_000))
+    );
     let signedRes;
     try {
       const contractRes = await sellSharesOnChain({
         empireId: holdingKey,
-        amount: Math.max(1, Math.floor(sharesToSell)),
+        amount: sellLamports,
         creatorWallet: resolvedCreatorWallet,
         adminWallet: resolvedAdminWallet,
         walletAddress: wallet.address,
@@ -1707,12 +1718,8 @@ export default function App() {
       (isAdmin && Boolean(resolvedAdminWallet) && resolvedCreatorWallet === resolvedAdminWallet);
     const creatorCredit = isSelfCreator ? quote.creatorRewardUsdt : 0;
 
-    const activeSellSolUsdPrice =
-      solUsdPrice && solUsdPrice > 0 ? solUsdPrice : await fetchLiveSolUsdPrice();
     const payoutSol =
-      activeSellSolUsdPrice && activeSellSolUsdPrice > 0
-        ? (quote.netPayoutUsdt + creatorCredit) / activeSellSolUsdPrice
-        : 0;
+      (quote.netPayoutUsdt + creatorCredit) / activeSellSolUsdPrice;
     setWallet((prev) => ({
       ...prev,
       solBalance: Number(((prev.solBalance ?? 0) + payoutSol).toFixed(6)),

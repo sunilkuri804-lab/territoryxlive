@@ -37,21 +37,42 @@ function ensureBufferPolyfill(): void {
 }
 
 export function formatSolanaTxError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err ?? '');
-  const lower = msg.toLowerCase();
-  if (lower.includes('user rejected') || lower.includes('rejected') || lower.includes('cancelled') || lower.includes('canceled')) {
+  const errObj = err as {
+    message?: string;
+    logs?: string[];
+    transactionLogs?: string[];
+    cause?: { message?: string; logs?: string[] };
+  } | null;
+
+  const baseMsg =
+    err instanceof Error
+      ? err.message
+      : typeof errObj?.message === 'string'
+        ? errObj.message
+        : String(err ?? '');
+
+  const logs = Array.isArray(errObj?.logs)
+    ? errObj.logs
+    : Array.isArray(errObj?.transactionLogs)
+      ? errObj.transactionLogs
+      : Array.isArray(errObj?.cause?.logs)
+        ? errObj.cause.logs
+        : [];
+
+  const anchorErrorLog = logs.find((line) =>
+    /error|anchorerror|custom program error|panicked|failed/i.test(line)
+  );
+  const causeMsg =
+    errObj?.cause?.message && errObj.cause.message !== baseMsg
+      ? ` (${errObj.cause.message})`
+      : '';
+  const combined = `${baseMsg}${causeMsg}${anchorErrorLog ? ` | ${anchorErrorLog}` : ''}`.trim();
+  const lower = combined.toLowerCase();
+
+  if (lower.includes('user rejected') || lower.includes('cancelled') || lower.includes('canceled')) {
     return 'Transaction rejected in wallet. No changes were saved.';
   }
-  if (lower.includes('insufficient funds') || lower.includes('insufficient lamports')) {
-    return `Insufficient SOL or USDC on Solana Devnet (at least ${MIN_SOL_FOR_GAS} SOL required for gas).`;
-  }
-  if (lower.includes('7050004') || lower.includes('program_account_not_found')) {
-    return 'Solana error #7050004: Program account not found on Solana Devnet. Confirm your contract Program ID is deployed on Devnet.';
-  }
-  if (lower.includes('blockhash') || lower.includes('expired')) {
-    return 'Solana transaction expired before confirmation. Please try again.';
-  }
-  return msg || 'Solana transaction failed before confirmation. No changes were saved.';
+  return combined || 'Solana transaction failed before confirmation. No changes were saved.';
 }
 
 /**
