@@ -32,6 +32,7 @@ interface MintModalProps {
   isOpen: boolean;
   onClose: () => void;
   wallet: WalletState;
+  solUsdPrice: number | null;
   adminWallet: string;
   targetPlot?: { coord: string; row: number; col: number } | null;
   onCreateCoin: (params: {
@@ -78,6 +79,7 @@ export const MintModal: React.FC<MintModalProps> = ({
   isOpen,
   onClose,
   wallet,
+  solUsdPrice,
   adminWallet: _adminWallet,
   targetPlot,
   onCreateCoin,
@@ -103,7 +105,22 @@ export const MintModal: React.FC<MintModalProps> = ({
 
   if (!isOpen) return null;
 
+  const solBalance = wallet.solBalance ?? 0;
+  const hasLiveSolPrice = Boolean(solUsdPrice && solUsdPrice > 0);
+  const solUsdValue = hasLiveSolPrice ? solBalance * (solUsdPrice as number) : 0;
   const parsedInitialBuy = Math.max(0, parseFloat(initialBuyStr) || 0);
+  const requiredSolForBuy =
+    hasLiveSolPrice && parsedInitialBuy > 0
+      ? parsedInitialBuy / (solUsdPrice as number)
+      : 0;
+  const requiredSolTotal =
+    parsedInitialBuy > 0 ? requiredSolForBuy + MIN_SOL_FOR_GAS : 0;
+  const hasInsufficientSol =
+    parsedInitialBuy > 0 &&
+    (solBalance < MIN_SOL_FOR_GAS ||
+      (hasLiveSolPrice &&
+        (parsedInitialBuy > solUsdValue || solBalance < requiredSolTotal)));
+
   const previewQuote = calculateBuyQuote(
     parsedInitialBuy,
     0,
@@ -150,17 +167,19 @@ export const MintModal: React.FC<MintModalProps> = ({
       return;
     }
     if (parsedInitialBuy > 0) {
-      if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+      if (solBalance < MIN_SOL_FOR_GAS) {
         setError(
-          `At least ${MIN_SOL_FOR_GAS} SOL is required for Solana gas fees (current: ${(
-            wallet.solBalance ?? 0
-          ).toFixed(4)} SOL).`
+          `At least ${MIN_SOL_FOR_GAS} SOL is required for Solana gas fees (current: ${solBalance.toFixed(
+            4
+          )} SOL).`
         );
         return;
       }
-      if (parsedInitialBuy > wallet.usdtBalance) {
+      if (hasLiveSolPrice && (parsedInitialBuy > solUsdValue || solBalance < requiredSolTotal)) {
         setError(
-          `Insufficient SPL-USDC balance (${formatUsdt(wallet.usdtBalance)}). Deposit USDC, swap SOL in Wallet, or set initial buy to $0.`
+          `Insufficient SOL balance (${formatUsdt(solUsdValue)} / ${solBalance.toFixed(
+            4
+          )} SOL available; need ~${requiredSolTotal.toFixed(4)} SOL incl. gas).`
         );
         return;
       }
@@ -413,14 +432,14 @@ export const MintModal: React.FC<MintModalProps> = ({
               )}
             </div>
 
-            {/* Optional Initial Buy (Automatic Bonding Curve) */}
+            {/* Optional Initial Buy (Paid directly in Native SOL) */}
             <div className="rounded-xl bg-[#000000] border border-white/[0.08] p-3.5 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label
-                  htmlFor="initial-buy-usdt"
+                  htmlFor="initial-buy-usd"
                   className="text-xs font-semibold text-white"
                 >
-                  How much USDC do you want to buy initially?
+                  Initial buy amount (paid in Native SOL)
                 </label>
                 <span className="font-mono text-[10px] text-slate-400 shrink-0">
                   Optional
@@ -429,7 +448,7 @@ export const MintModal: React.FC<MintModalProps> = ({
 
               <div className="relative">
                 <input
-                  id="initial-buy-usdt"
+                  id="initial-buy-usd"
                   type="number"
                   min="0"
                   step="any"
@@ -439,34 +458,49 @@ export const MintModal: React.FC<MintModalProps> = ({
                   className="w-full h-11 rounded-xl bg-[#1c1e26] border border-[#2a2c38] focus:border-[#4ade80] focus:outline-none px-3.5 pr-16 font-mono text-sm font-bold text-white tabular-nums"
                 />
                 <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-[#4ade80]">
-                  USDC
+                  USD
                 </span>
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5">
-                {[0, 5, 20, 50].map((amt) => {
+              {parsedInitialBuy > 0 && hasLiveSolPrice && (
+                <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
+                  <span>1 SOL ≈ {formatUsdt(solUsdPrice as number)}</span>
+                  <span className="text-sky-300 font-bold tabular-nums">
+                    ≈ {requiredSolForBuy.toFixed(4)} SOL
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-5 gap-1.5">
+                {[0, 1, 5, 10, 20].map((amt) => {
                   const isActive = parsedInitialBuy === amt;
                   return (
                     <button
                       key={amt}
                       type="button"
                       onClick={() => setInitialBuyStr(String(amt))}
-                      className={`min-h-[34px] rounded-lg font-mono text-xs font-bold border transition-all active:scale-95 ${
+                      className={`min-h-[34px] rounded-lg font-mono text-[11px] font-bold border transition-all active:scale-95 ${
                         isActive
                           ? 'bg-[#4ade80] border-[#4ade80] text-[#15161b]'
                           : 'bg-[#1c1e26] hover:bg-[#252834] border-[#2a2c38] text-slate-200'
                       }`}
                     >
-                      {amt === 0 ? '$0 (Free)' : `$${amt}`}
+                      {amt === 0 ? 'Free' : `$${amt}`}
                     </button>
                   );
                 })}
               </div>
 
-              <div className="pt-1 border-t border-[#2a2c38] flex items-center justify-between font-mono text-[11px]">
-                <span className="text-slate-400">
-                  Wallet: <strong className="text-white">{formatUsdt(wallet.usdtBalance)}</strong>
-                  {wallet.connected && parsedInitialBuy > wallet.usdtBalance && (
+              <div className="pt-1 border-t border-[#2a2c38] flex items-center justify-between gap-2 font-mono text-[11px]">
+                <span className="text-slate-400 truncate">
+                  Wallet:{' '}
+                  <strong className="text-white tabular-nums">
+                    {hasLiveSolPrice ? formatUsdt(solUsdValue) : '--'}
+                  </strong>{' '}
+                  <span className="text-slate-300 tabular-nums">
+                    ({solBalance.toFixed(4)} SOL)
+                  </span>
+                  {wallet.connected && hasInsufficientSol && (
                     <button
                       type="button"
                       onClick={() => {
@@ -479,7 +513,7 @@ export const MintModal: React.FC<MintModalProps> = ({
                     </button>
                   )}
                 </span>
-                <span className="text-[#4ade80] font-bold tabular-nums">
+                <span className="text-[#4ade80] font-bold tabular-nums shrink-0">
                   {parsedInitialBuy > 0
                     ? `Est. +${formatShares(previewQuote.sharesReceived)} $${previewTicker}`
                     : '0 shares bought'}
@@ -529,7 +563,7 @@ export const MintModal: React.FC<MintModalProps> = ({
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Launch Cost</span>
-                <span className="text-[#4ade80] font-bold">$0.00 USDC (Free)</span>
+                <span className="text-[#4ade80] font-bold">$0.00 (Devnet gas only)</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Creator Reward</span>
@@ -569,7 +603,9 @@ export const MintModal: React.FC<MintModalProps> = ({
               ) : (
                 <span>
                   {parsedInitialBuy > 0
-                    ? `Launch Empire & Buy ${formatUsdt(parsedInitialBuy)}`
+                    ? `Launch & Buy ${formatUsdt(parsedInitialBuy)}${
+                        hasLiveSolPrice ? ` (~${requiredSolForBuy.toFixed(4)} SOL)` : ''
+                      }`
                     : 'Launch Empire ($0 Free)'}
                 </span>
               )}

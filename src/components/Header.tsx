@@ -15,6 +15,7 @@ import { WarriorAvatar } from './WarriorAvatar';
 
 interface HeaderProps {
   wallet: WalletState;
+  solUsdPrice: number | null;
   isAdmin: boolean;
   activities: ActivityEvent[];
   plots: Plot[];
@@ -38,6 +39,7 @@ function formatShortTimeAgo(ts: number): string {
 
 export const Header: React.FC<HeaderProps> = ({
   wallet,
+  solUsdPrice,
   isAdmin,
   activities,
   plots,
@@ -50,6 +52,10 @@ export const Header: React.FC<HeaderProps> = ({
   const [notifOpen, setNotifOpen] = useState(false);
   const [lastSeenCount, setLastSeenCount] = useState(0);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const solBalance = wallet.solBalance ?? 0;
+  const solUsdValue =
+    solUsdPrice && solUsdPrice > 0 ? solBalance * solUsdPrice : 0;
 
   const warriorSeed = wallet.address || wallet.email || wallet.displayName || 'territoryx-warrior';
 
@@ -98,10 +104,10 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <div className="flex items-baseline gap-1.5">
               <span className="font-display text-xl sm:text-2xl font-black tracking-tight text-white tabular-nums group-hover:text-[#4ade80] transition-colors">
-                {wallet.connected ? formatUsdt(wallet.usdtBalance) : '$0.00'}
+                {wallet.connected ? formatUsdt(solUsdValue) : '$0.00'}
               </span>
-              <span className="font-mono text-[10px] font-bold text-[#4ade80]">
-                USDC
+              <span className="font-mono text-[10px] font-bold text-[#4ade80] tabular-nums">
+                {wallet.connected ? `${solBalance.toFixed(4)} SOL` : 'SOL'}
               </span>
             </div>
             <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-500 truncate">

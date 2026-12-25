@@ -45,6 +45,7 @@ import {
   saveWalletSession,
 } from './utils/embeddedWallet';
 import { fetchSolanaMainnetBalances } from './utils/solanaBalance';
+import { fetchLiveSolUsdPrice, useSolUsdPrice } from './utils/solPrice';
 import {
   executeJupiterSwap,
   JupiterQuoteResponse,
@@ -156,6 +157,7 @@ export default function App() {
   } = usePrivy();
   const { wallets: privySolanaWallets } = usePrivySolanaWallets();
   const { signAndSendTransaction: privySignAndSendSolanaTx } = usePrivySolanaSignAndSend();
+  const solUsdPrice = useSolUsdPrice();
 
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
   const [arenaSubTab, setArenaSubTab] = useState<SocialSubTab>('arena');
@@ -975,17 +977,39 @@ export default function App() {
     }
 
     const initialBuy = Math.max(0, Number(params.initialBuyUsdt) || 0);
+    let initialBuySol = 0;
+    let activeSolUsdPrice = solUsdPrice;
+
     if (initialBuy > 0) {
-      if ((wallet.solBalance ?? 0) < MIN_SOL_FOR_GAS) {
+      const currentSol = wallet.solBalance ?? 0;
+      if (currentSol < MIN_SOL_FOR_GAS) {
         return {
           ok: false,
-          error: `At least ${MIN_SOL_FOR_GAS} SOL is required for Solana gas fees (current: ${(
-            wallet.solBalance ?? 0
-          ).toFixed(4)} SOL).`,
+          error: `At least ${MIN_SOL_FOR_GAS} SOL is required for Solana gas fees (current: ${currentSol.toFixed(
+            4
+          )} SOL).`,
         };
       }
-      if (initialBuy > wallet.usdtBalance) {
-        return { ok: false, error: 'Insufficient SPL-USDC balance for initial buy.' };
+      if (!activeSolUsdPrice || activeSolUsdPrice <= 0) {
+        activeSolUsdPrice = await fetchLiveSolUsdPrice();
+      }
+      if (!activeSolUsdPrice || activeSolUsdPrice <= 0) {
+        return {
+          ok: false,
+          error: 'Could not fetch live SOL/USD price. Please try again in a moment.',
+        };
+      }
+      initialBuySol = initialBuy / activeSolUsdPrice;
+      const requiredSolTotal = initialBuySol + MIN_SOL_FOR_GAS;
+      if (currentSol < requiredSolTotal) {
+        return {
+          ok: false,
+          error: `Insufficient SOL balance (${formatUsdt(
+            currentSol * activeSolUsdPrice
+          )} / ${currentSol.toFixed(4)} SOL available; need ~${requiredSolTotal.toFixed(
+            4
+          )} SOL incl. gas).`,
+        };
       }
     }
 
@@ -1057,11 +1081,13 @@ export default function App() {
       initialAdminFee = quote.adminTaxUsdt;
       creatorTokensBought = quote.sharesReceived;
 
-      // 2. Call `buy_shares(amount)` on the deployed Anchor contract via built-in Privy wallet
+      // 2. Convert USD initial buy to Native SOL lamports and call `buy_shares(amount)`
+      // on the deployed Anchor contract via the user's built-in Privy wallet.
+      const buyLamports = BigInt(Math.max(1, Math.round(initialBuySol * 1_000_000_000)));
       try {
         const buyRes = await buySharesOnChain({
           empireId: coinId,
-          amount: Math.max(1, Math.floor(quote.sharesReceived)),
+          amount: buyLamports,
           creatorWallet: creatorAddress,
           adminWallet: resolvedAdminWallet,
           walletAddress: creatorAddress,
@@ -1073,11 +1099,15 @@ export default function App() {
         return { ok: false, error: formatSolanaTxError(err) };
       }
 
-      // Update local USDC balance only after on-chain confirmation succeeded
+      // Deduct Native SOL spent only after on-chain confirmation succeeded
+      const creatorRewardSol =
+        activeSolUsdPrice && activeSolUsdPrice > 0
+          ? initialCreatorReward / activeSolUsdPrice
+          : 0;
       setWallet((prev) => ({
         ...prev,
-        usdtBalance: Number(
-          Math.max(0, prev.usdtBalance - initialBuy + initialCreatorReward).toFixed(4)
+        solBalance: Number(
+          Math.max(0, (prev.solBalance ?? 0) - initialBuySol + creatorRewardSol).toFixed(6)
         ),
       }));
     }
@@ -1270,7 +1300,7 @@ export default function App() {
       void refreshWalletBalanceFromRpc();
       spawnArcadePopup(
         `+${formatShares(creatorTokensBought)} $${params.ticker}`,
-        `Launched · -${formatUsdt(initialBuy)} USDC`,
+        `Launched · -${initialBuySol.toFixed(4)} SOL (${formatUsdt(initialBuy)})`,
         'buy'
       );
     } else {
@@ -2146,6 +2176,7 @@ export default function App() {
         <div className="pb-28">
           <Header
             wallet={wallet}
+            solUsdPrice={solUsdPrice}
             isAdmin={isAdmin}
             activities={activities}
             plots={plots}
@@ -2313,6 +2344,7 @@ export default function App() {
           })
         }
         wallet={wallet}
+        solUsdPrice={solUsdPrice}
         adminWallet={adminWallet}
         targetPlot={targetFieldPlot}
         onCreateCoin={handleCreateCoin}
