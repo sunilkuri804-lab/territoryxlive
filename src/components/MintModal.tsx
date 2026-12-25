@@ -558,8 +558,8 @@ export const MintModal: React.FC<MintModalProps> = ({
                 <span className="text-white font-bold">1,000,000,000 ${previewTicker}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400">Pool Model</span>
-                <span className="text-[#4ade80] font-bold">980M Locked Pool Shares (No SPL Token)</span>
+                <span className="text-slate-400">Bonding Curve</span>
+                <span className="text-[#4ade80] font-bold">98% Curve · 0.3% Creator Rewards</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Launch Cost</span>

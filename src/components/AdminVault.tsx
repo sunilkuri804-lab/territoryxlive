@@ -258,7 +258,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
             <Crown className="w-4 h-4 text-[#facc15]" />
             <div>
               <h2 className="text-sm font-bold text-white">
-                Admin 2% Empire Share Allocations (20,000,000 / Empire)
+                Admin / Platform Allocation (2%) (20,000,000 / Empire)
               </h2>
               <p className="text-[11px] text-slate-400">
                 Strictly visible only to {ADMIN_EMAIL} ({shortWallet}).

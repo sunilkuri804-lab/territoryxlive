@@ -33,6 +33,7 @@ import {
   WalletState,
 } from '../types/territory';
 import {
+  formatCompactUsdt,
   formatSharePrice,
   formatShares,
   formatUsdt,
@@ -55,6 +56,7 @@ interface WalletPortfolioViewProps {
   isAdmin: boolean;
   initialAction?: 'none' | 'deposit' | 'receive';
   wallet: WalletState;
+  solUsdPrice?: number | null;
   plots: Plot[];
   holdings: Record<string, UserHolding>;
   activities: ActivityEvent[];
@@ -69,6 +71,10 @@ interface WalletPortfolioViewProps {
   onWithdrawUsdt: (
     toAddress: string,
     amount: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
+  onWithdrawSol?: (
+    toAddress: string,
+    amountSol: number
   ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onExecuteSwap: (params: {
     direction: SwapDirection;
@@ -90,6 +96,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   isAdmin,
   initialAction = 'none',
   wallet,
+  solUsdPrice = null,
   plots,
   holdings,
   activities,
@@ -97,6 +104,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   onDisconnect,
   onRefreshBalance,
   onWithdrawUsdt,
+  onWithdrawSol,
   onExecuteSwap,
   onTradeEmpire,
   onOpenMintModal,
@@ -117,6 +125,10 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [actionTone, setActionTone] = useState<'success' | 'error'>('success');
   const [actionTxSig, setActionTxSig] = useState<string | null>(null);
+  const [showClaimRewards, setShowClaimRewards] = useState(false);
+  const [rewardTo, setRewardTo] = useState('');
+  const [rewardAmtSol, setRewardAmtSol] = useState('');
+  const [claimingRewards, setClaimingRewards] = useState(false);
   const chartSvgRef = useRef<SVGSVGElement | null>(null);
 
   // Jupiter SOL <-> USDC Swap State
@@ -1398,25 +1410,132 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
       {/* Tab Content: Rewards */}
       {activeSubTab === 'rewards' && (
         <div className="flex flex-col gap-3">
-          <div className="rounded-2xl bg-[#0d0e12] border border-[#facc15]/35 p-4 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#facc15] font-bold">
-                <Coins className="w-3.5 h-3.5 shrink-0" />
-                <span>0.3% Creator Rewards Earned</span>
+          {(() => {
+            const hasLiveSolPrice = Boolean(solUsdPrice && solUsdPrice > 0);
+            const totalRewardsSol = hasLiveSolPrice
+              ? totalCreatorRewardsEarned / (solUsdPrice as number)
+              : 0;
+            const maxWithdrawRewardSol = Math.max(0, (wallet.solBalance ?? 0) - MIN_SOL_FOR_GAS);
+            return (
+              <div className="rounded-2xl bg-[#0d0e12] border border-[#facc15]/35 p-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#facc15] font-bold">
+                      <Coins className="w-3.5 h-3.5 shrink-0" />
+                      <span>0.3% Creator Rewards Earned</span>
+                    </div>
+                    <div className="mt-1 font-display text-2xl font-black text-[#4ade80] tabular-nums">
+                      {formatUsdt(totalCreatorRewardsEarned, 4)}{' '}
+                      <span className="font-mono text-sm font-semibold text-slate-300">
+                        ({totalRewardsSol.toFixed(4)} SOL)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onWithdrawSol && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowClaimRewards((prev) => !prev);
+                          if (!rewardAmtSol) {
+                            const defaultAmt = Math.min(totalRewardsSol, maxWithdrawRewardSol);
+                            if (defaultAmt > 0) setRewardAmtSol(defaultAmt.toFixed(4));
+                          }
+                        }}
+                        className="min-h-[38px] px-3.5 rounded-full bg-[#facc15] hover:brightness-110 text-black font-display font-extrabold text-xs flex items-center gap-1"
+                      >
+                        {showClaimRewards ? 'Close' : 'Claim / Withdraw Rewards'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onOpenMintModal}
+                      className="min-h-[38px] px-3.5 rounded-full bg-[#4ade80] text-black font-display font-extrabold text-xs flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5 stroke-[2.8]" />
+                      <span>Create</span>
+                    </button>
+                  </div>
+                </div>
+
+                {showClaimRewards && onWithdrawSol && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (claimingRewards) return;
+                      setActionMsg(null);
+                      setActionTxSig(null);
+                      const to = rewardTo.trim();
+                      const amt = parseFloat(rewardAmtSol);
+                      if (to.length < 32) {
+                        setActionTone('error');
+                        setActionMsg('Enter a valid destination Solana wallet address.');
+                        return;
+                      }
+                      if (!Number.isFinite(amt) || amt <= 0) {
+                        setActionTone('error');
+                        setActionMsg('Enter a valid SOL amount.');
+                        return;
+                      }
+                      setClaimingRewards(true);
+                      const res = await onWithdrawSol(to, amt);
+                      setClaimingRewards(false);
+                      if (!res.ok) {
+                        setActionTone('error');
+                        setActionMsg(res.error || 'Reward withdrawal failed.');
+                        return;
+                      }
+                      setRewardAmtSol('');
+                      setActionTone('success');
+                      setActionTxSig(res.txSignature ?? null);
+                      setActionMsg(`Sent ${amt.toFixed(4)} SOL rewards to ${shortenAddress(to)}.`);
+                    }}
+                    className="rounded-xl bg-black border border-white/[0.08] p-3 flex flex-col gap-2 font-mono text-xs"
+                  >
+                    <input
+                      type="text"
+                      value={rewardTo}
+                      onChange={(e) => setRewardTo(e.target.value)}
+                      placeholder="Destination Solana wallet address"
+                      className="w-full h-9 rounded-lg bg-[#111216] border border-white/[0.12] px-2.5 text-white placeholder:text-slate-500 focus:border-[#4ade80] focus:outline-none"
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min="0.0001"
+                        step="any"
+                        value={rewardAmtSol}
+                        onChange={(e) => setRewardAmtSol(e.target.value)}
+                        placeholder="Amount (SOL)"
+                        className="flex-1 h-9 rounded-lg bg-[#111216] border border-white/[0.12] px-2.5 text-white placeholder:text-slate-500 focus:border-[#4ade80] focus:outline-none tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRewardAmtSol(maxWithdrawRewardSol.toFixed(4))}
+                        className="h-9 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 font-bold"
+                      >
+                        Max
+                      </button>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={claimingRewards}
+                      className="h-9 rounded-lg bg-[#4ade80] hover:brightness-110 text-black font-extrabold flex items-center justify-center gap-1.5"
+                    >
+                      {claimingRewards ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Sending SOL...</span>
+                        </>
+                      ) : (
+                        <span>Withdraw SOL Rewards</span>
+                      )}
+                    </button>
+                  </form>
+                )}
               </div>
-              <div className="mt-1 font-display text-2xl font-black text-[#4ade80] tabular-nums">
-                {formatUsdt(totalCreatorRewardsEarned, 4)} USDC
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenMintModal}
-              className="min-h-[38px] px-3.5 rounded-full bg-[#4ade80] text-black font-display font-extrabold text-xs flex items-center gap-1 shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5 stroke-[2.8]" />
-              <span>Create</span>
-            </button>
-          </div>
+            );
+          })()}
 
           {createdEmpires.map((plot) => (
             <div
@@ -1445,10 +1564,10 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
               </div>
               <div className="text-right shrink-0">
                 <div className="font-mono text-xs font-extrabold text-[#4ade80] tabular-nums">
-                  +{formatUsdt(plot.creatorRewardsEarned ?? 0, 4)} USDC
+                  +{formatUsdt(plot.creatorRewardsEarned ?? 0, 4)}
                 </div>
                 <div className="font-mono text-[10px] text-slate-500">
-                  Pool {formatUsdt(plot.liquidityPoolUsdt)}
+                  MC {formatCompactUsdt(plot.currentPrice * (plot.totalSupply || TOTAL_PLOT_SUPPLY))}
                 </div>
               </div>
             </div>

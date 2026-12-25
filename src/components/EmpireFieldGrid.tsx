@@ -166,7 +166,7 @@ export const EmpireFieldGrid: React.FC<EmpireFieldGridProps> = ({
                   MC {formatCompactUsdt(inspectedPlot.currentPrice * (inspectedPlot.totalSupply || TOTAL_PLOT_SUPPLY))}
                 </span>
                 <span className="text-slate-400 tabular-nums">
-                  Pool {formatUsdt(inspectedPlot.liquidityPoolUsdt)}
+                  Curve {Math.min(100, Math.max(0, ((inspectedPlot.circulatingCurveShares || 0) / 980_000_000) * 100)).toFixed(1)}%
                 </span>
               </div>
             </div>

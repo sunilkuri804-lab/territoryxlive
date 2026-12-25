@@ -83,12 +83,12 @@ export const TrophyLeaderboardView: React.FC<TrophyLeaderboardViewProps> = ({
         });
       }
 
-      let poolSum = 0;
+      let mcSum = 0;
       const rows = Array.from(unique.values()).map((plot) => {
         const key = plot.empireId || plot.id;
-        poolSum += plot.liquidityPoolUsdt || 0;
         const totalSupply = plot.totalSupply || TOTAL_PLOT_SUPPLY;
         const marketCap = plot.currentPrice * totalSupply;
+        mcSum += marketCap;
         const gainPct = computeWindowGainPct(plot, windowStart);
         const periodStats = tradesByEmpire.get(key) ??
           tradesByEmpire.get(plot.ticker) ?? { count: 0, volume: 0 };
@@ -114,7 +114,7 @@ export const TrophyLeaderboardView: React.FC<TrophyLeaderboardViewProps> = ({
       });
 
       return {
-        totalArenaPoolUsdt: poolSum,
+        totalArenaPoolUsdt: mcSum,
         periodVolumeUsdt: totalVol,
         periodTradesCount: totalTrades,
         rankedStandings: rows.map((item, idx) => ({ ...item, rank: idx + 1 })),
@@ -207,13 +207,13 @@ export const TrophyLeaderboardView: React.FC<TrophyLeaderboardViewProps> = ({
         </div>
       </div>
 
-      {/* 2. Bold Green Total Arena Pool Counter */}
+      {/* 2. Bold Green Total Market Cap Counter */}
       <div className="rounded-3xl bg-[#090a0e] border border-white/[0.08] px-4 py-4 flex flex-col items-center text-center gap-1">
         <span className="font-mono text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-          Total Arena Pool
+          Total Market Cap
         </span>
         <div className="font-display text-3xl sm:text-4xl font-black text-[#4ade80] tabular-nums tracking-tight">
-          {formatUsdt(totalArenaPoolUsdt)} USDC
+          {formatUsdt(totalArenaPoolUsdt)}
         </div>
         <div className="font-mono text-[11px] text-slate-400 tabular-nums">
           {range} Volume {formatUsdt(periodVolumeUsdt)} · {periodTradesCount} trades ·{' '}

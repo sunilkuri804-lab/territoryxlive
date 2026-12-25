@@ -783,18 +783,37 @@ export async function sellSharesOnChain(params: {
   embeddedSecretKey?: string;
   privySignTransaction?: PrivySignTransactionFn;
 }): Promise<ContractTxResult> {
-  const safeAmount =
+  let safeAmount =
     typeof params.amount === 'bigint'
       ? params.amount
       : BigInt(Math.max(1, Math.floor(params.amount)));
 
   ensureBufferPolyfill();
-  const [{ PublicKey: PublicKeyClass, Transaction: TransactionClass }, pdaInfo, data] =
+  const [{ Connection, PublicKey: PublicKeyClass, Transaction: TransactionClass }, pdaInfo] =
     await Promise.all([
       import('@solana/web3.js'),
       deriveEmpirePoolPda(params.empireId),
-      buildAnchorInstructionData('sell_shares', u64ToLeBytes(safeAmount)),
     ]);
+
+  // Silently cap on-chain sell_shares lamports to the empire_pool account's available SOL balance
+  // (minus rent exemption) so 100% Max Sell always executes cleanly without InstructionError.
+  try {
+    const conn = new Connection(SOLANA_DEVNET_RPCS[0], 'confirmed');
+    const info = await conn.getAccountInfo(new PublicKeyClass(pdaInfo.pda), 'confirmed');
+    if (info) {
+      const dataLen = info.data ? info.data.length : 0;
+      const rentExempt = BigInt(await conn.getMinimumBalanceForRentExemption(dataLen));
+      const acctLamports = BigInt(info.lamports);
+      const availableLamports = acctLamports > rentExempt ? acctLamports - rentExempt : 0n;
+      if (availableLamports > 0n && safeAmount > availableLamports) {
+        safeAmount = availableLamports;
+      }
+    }
+  } catch {
+    // Non-fatal: proceed with requested amount if RPC balance check fails
+  }
+
+  const data = await buildAnchorInstructionData('sell_shares', u64ToLeBytes(safeAmount));
 
   const adminPubkey = resolveAdminPubkeyOrThrow(
     PublicKeyClass,

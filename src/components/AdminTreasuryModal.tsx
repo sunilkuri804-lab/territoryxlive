@@ -164,7 +164,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
 
             <div className="rounded-2xl bg-black border border-[#facc15]/25 p-3">
               <div className="text-[10px] font-mono uppercase text-slate-400">
-                2% Admin Shares
+                Admin / Platform Allocation (2%)
               </div>
               <div className="mt-1 font-mono text-lg font-extrabold text-[#facc15] tabular-nums">
                 {formatUsdt(totalAdminShareValueUsdt, 2)}

@@ -28,6 +28,7 @@ import {
 import {
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
+  BUY_MAX_GAS_RESERVE_SOL,
   CREATOR_REWARD_PCT,
   MIN_SOL_FOR_GAS,
   PROGRAM_ID,
@@ -89,6 +90,10 @@ interface TradePanelProps {
   onSell: (
     plotId: string,
     shares: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
+  onWithdrawSol?: (
+    toAddress: string,
+    amountSol: number
   ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onOpenWalletModal: () => void;
   onOpenProfileDrawer: (initialAction?: 'none' | 'deposit') => void;
@@ -157,6 +162,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   adminWallet,
   onBuy,
   onSell,
+  onWithdrawSol,
   onOpenWalletModal,
   onOpenProfileDrawer,
   isAdmin = false,
@@ -184,6 +190,15 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   const [derivedPoolPda, setDerivedPoolPda] = useState<string | null>(plot?.poolPda || null);
   const [onChainPoolState, setOnChainPoolState] =
     useState<OnChainEmpirePoolState | null>(null);
+  const [showClaimRewards, setShowClaimRewards] = useState(false);
+  const [rewardToAddress, setRewardToAddress] = useState('');
+  const [rewardAmountSol, setRewardAmountSol] = useState('');
+  const [claimingRewards, setClaimingRewards] = useState(false);
+  const [rewardFeedback, setRewardFeedback] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+    txSig?: string;
+  } | null>(null);
   const carouselActiveRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -501,9 +516,21 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   const hasLiveSolPrice = Boolean(solUsdPrice && solUsdPrice > 0);
   const solUsdValue = hasLiveSolPrice ? solBalance * (solUsdPrice as number) : 0;
   const maxSpendableUsd = hasLiveSolPrice
-    ? Math.max(0, Number(((solBalance - MIN_SOL_FOR_GAS) * (solUsdPrice as number)).toFixed(2)))
+    ? Math.max(
+        0,
+        Number(((solBalance - BUY_MAX_GAS_RESERVE_SOL) * (solUsdPrice as number)).toFixed(2))
+      )
     : 0;
   const hasSolBalance = wallet.connected && solBalance >= MIN_SOL_FOR_GAS;
+  const earnedCreatorUsd = plot.creatorRewardsEarned ?? 0;
+  const earnedCreatorSol = hasLiveSolPrice ? earnedCreatorUsd / (solUsdPrice as number) : 0;
+  const maxWithdrawRewardSol = Math.max(0, solBalance - MIN_SOL_FOR_GAS);
+  const isCreatorOrAdmin =
+    Boolean(wallet.connected && wallet.address) &&
+    (wallet.address === resolvedCreatorWallet || isAdmin);
+  const canSubmitSell =
+    !isSubmittingTrade &&
+    (!wallet.connected || (userShares > 0 && sellShares > 0 && sellShares <= userShares));
 
   const handleToggleStar = () => {
     const empKey = plot.empireId || plot.id;
@@ -687,12 +714,42 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
     setFeedbackTone('success');
     setLastConfirmedSig(res.txSignature ?? null);
+    setSellSharesStr(String(Math.max(0, Math.floor(userShares - sharesToSell))));
     spawnFloatingPop(
-      `+${formatUsdt(netUsdt)} USDC`,
+      `+${formatUsdt(netUsdt)}`,
       `-${formatShares(sharesToSell)} $${plot.ticker}`,
       'sell'
     );
     setFeedbackMsg(`Confirmed & sold ${formatFullShares(sharesToSell)} $${plot.ticker} shares.`);
+  };
+
+  const handleClaimCreatorRewards = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onWithdrawSol || claimingRewards) return;
+    setRewardFeedback(null);
+    const to = rewardToAddress.trim();
+    const amt = parseFloat(rewardAmountSol);
+    if (to.length < 32) {
+      setRewardFeedback({ tone: 'error', text: 'Enter a valid destination Solana wallet address.' });
+      return;
+    }
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setRewardFeedback({ tone: 'error', text: 'Enter a valid SOL amount.' });
+      return;
+    }
+    setClaimingRewards(true);
+    const res = await onWithdrawSol(to, amt);
+    setClaimingRewards(false);
+    if (!res.ok) {
+      setRewardFeedback({ tone: 'error', text: res.error || 'Reward withdrawal failed.' });
+      return;
+    }
+    setRewardAmountSol('');
+    setRewardFeedback({
+      tone: 'success',
+      text: `Sent ${amt.toFixed(4)} SOL to ${shortenAddress(to)}.`,
+      txSig: res.txSignature,
+    });
   };
 
   return (
@@ -938,7 +995,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       </div>
                       <p className="mt-1 text-xs text-slate-300 leading-relaxed">
                         {userShares > 0.001 || wallet.address === resolvedCreatorWallet
-                          ? `Founder ${shortenAddress(resolvedCreatorWallet)} · Curve ${poolStats.curveFilledPct.toFixed(1)}% filled · Pool liquidity ${formatUsdt(plot.liquidityPoolUsdt)} USDC.`
+                          ? `Founder ${shortenAddress(resolvedCreatorWallet)} · Bonding curve ${poolStats.curveFilledPct.toFixed(1)}% complete · Market cap ${formatCompactUsdt(marketCap)}.`
                           : `Buy any amount of $${plot.ticker} shares to unlock live holder callouts and founder momentum signals.`}
                       </p>
                     </div>
@@ -1092,9 +1149,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       </div>
                     </div>
                     <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
-                      <div className="text-[10px] text-slate-500">Pool Share Lock</div>
+                      <div className="text-[10px] text-slate-500">Bonding Curve</div>
                       <div className="mt-1 font-bold text-[#4ade80]">
-                        98% Locked Pool
+                        {poolStats.curveFilledPct.toFixed(1)}% Progress
                       </div>
                     </div>
                     <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
@@ -1116,7 +1173,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     </div>
                     {derivedPoolPda && (
                       <div className="flex justify-between gap-2">
-                        <span className="text-slate-400">Pool PDA</span>
+                        <span className="text-slate-400">Empire PDA</span>
                         <a
                           href={getDevnetSolscanUrl('account', derivedPoolPda)}
                           target="_blank"
@@ -1168,9 +1225,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
-                      <div className="text-[10px] text-slate-500">Pool Liquidity</div>
-                      <div className="mt-1 font-bold text-[#facc15] tabular-nums">
-                        {formatUsdt(plot.liquidityPoolUsdt)}
+                      <div className="text-[10px] text-slate-500">Market Cap</div>
+                      <div className="mt-1 font-bold text-[#4ade80] tabular-nums">
+                        {formatCompactUsdt(marketCap)}
                       </div>
                     </div>
                     <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
@@ -1349,9 +1406,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-400">bonding curve pool</span>
+                      <span className="text-slate-400">market cap</span>
                       <span className="text-slate-200 tabular-nums">
-                        {formatUsdt(buyQuote.netCurveUsdt)}
+                        {formatCompactUsdt(marketCap)}
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -1451,11 +1508,13 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleExecuteSell(sellShares)}
-                    disabled={isSubmittingTrade}
+                    disabled={!canSubmitSell}
                     className={`w-full min-h-[46px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 transition-all ${
                       isSubmittingTrade
                         ? 'bg-[#f87171]/60 text-black cursor-wait'
-                        : 'bg-[#f87171] hover:brightness-110 text-black shadow-[0_0_24px_rgba(248,113,113,0.3)] active:scale-[0.98]'
+                        : !canSubmitSell
+                          ? 'bg-white/10 text-slate-500 cursor-not-allowed'
+                          : 'bg-[#f87171] hover:brightness-110 text-black shadow-[0_0_24px_rgba(248,113,113,0.3)] active:scale-[0.98]'
                     }`}
                   >
                     {!wallet.connected ? (
@@ -1468,6 +1527,8 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         <Loader2 className="w-4 h-4 animate-spin" />
                         <span>Confirming on Solana...</span>
                       </>
+                    ) : userShares <= 0 ? (
+                      <span>No ${plot.ticker} shares held</span>
                     ) : (
                       <span>Sell ${plot.ticker}</span>
                     )}
@@ -1485,14 +1546,14 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               )}
             </section>
 
-            {/* Locked Bonding Curve Pool Card (No DEX Graduation / No SPL Token) */}
-            <div className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-2.5">
+            {/* Clean Pump.fun Bonding Curve Progress Card (No Liquidity/Pool labels) */}
+            <div className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between font-mono text-xs">
                 <span className="font-bold text-white">
-                  locked curve pool filled: {poolStats.curveFilledPct.toFixed(2)}%
+                  Bonding Curve Progress: {poolStats.curveFilledPct.toFixed(2)}%
                 </span>
                 <span className="text-[10px] text-[#4ade80]">
-                  {onChainPoolState?.existsOnChain ? 'On-Chain PDA Active' : 'Devnet PDA Derived'}
+                  {onChainPoolState?.existsOnChain ? 'Live on Devnet' : 'Devnet Active'}
                 </span>
               </div>
               <div className="h-3 w-full rounded-full bg-[#111216] border border-white/[0.08] overflow-hidden">
@@ -1503,26 +1564,24 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   }}
                 />
               </div>
-              <p className="text-[11px] font-mono text-slate-400 leading-relaxed">
-                980,000,000 shares locked inside the smart contract bonding curve pool. Remaining:{' '}
-                <span className="text-white">
-                  {formatShares(poolStats.remainingCurveShares)} ${plot.ticker}
-                </span>
-              </p>
-              {derivedPoolPda && (
-                <a
-                  href={getDevnetSolscanUrl('account', derivedPoolPda)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-mono text-[10px] text-sky-300 hover:underline truncate"
-                >
-                  Pool PDA: {derivedPoolPda}
-                </a>
-              )}
+              <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
+                <div className="rounded-xl bg-[#111216] border border-white/[0.06] px-3 py-2">
+                  <div className="text-[10px] text-slate-500">Market Cap</div>
+                  <div className="font-bold text-white tabular-nums">
+                    {formatCompactUsdt(marketCap)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#111216] border border-white/[0.06] px-3 py-2">
+                  <div className="text-[10px] text-slate-500">Your Shares</div>
+                  <div className="font-bold text-[#4ade80] tabular-nums">
+                    {formatShares(userShares)}
+                  </div>
+                </div>
+              </div>
               <ContractVerifiedBadge compact />
             </div>
 
-            {/* Empire Creator & 0.3% Creator Reward Card */}
+            {/* Empire Creator & 0.3% Creator Rewards Card + Claim / Withdraw */}
             <div className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-3">
               <div className="flex items-start gap-3">
                 <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-[#111216]">
@@ -1586,18 +1645,104 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </div>
               </div>
 
-              <div className="pt-2.5 border-t border-white/[0.08] flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
-                <span className="text-[#facc15] font-bold tabular-nums">
-                  Earned: {formatUsdt(plot.creatorRewardsEarned ?? 0, 4)} USDC
-                </span>
-                <span className="flex items-center gap-1 truncate text-[#4ade80]">
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {activeFeeProfile.isChampion
-                      ? '👑 0.5% War Champion Reward'
-                      : '0.3% Creator Reward'}
-                  </span>
-                </span>
+              <div className="pt-2.5 border-t border-white/[0.08] flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2 font-mono">
+                  <div>
+                    <div className="text-[10px] text-slate-400">
+                      {activeFeeProfile.isChampion
+                        ? '👑 War Champion Creator Rewards (0.5%)'
+                        : 'Creator Rewards (0.3% / trade)'}
+                    </div>
+                    <div className="text-sm font-extrabold text-[#facc15] tabular-nums">
+                      {formatUsdt(earnedCreatorUsd, 4)}{' '}
+                      <span className="text-[11px] font-semibold text-[#4ade80]">
+                        ({earnedCreatorSol.toFixed(4)} SOL)
+                      </span>
+                    </div>
+                  </div>
+                  {isCreatorOrAdmin && onWithdrawSol && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowClaimRewards((prev) => !prev);
+                        setRewardFeedback(null);
+                        if (!rewardAmountSol) {
+                          const defaultAmt = Math.min(earnedCreatorSol, maxWithdrawRewardSol);
+                          if (defaultAmt > 0) setRewardAmountSol(defaultAmt.toFixed(4));
+                        }
+                      }}
+                      className="min-h-[32px] px-3 rounded-lg bg-[#4ade80] hover:brightness-110 text-black font-mono text-[10px] font-extrabold shrink-0 transition-all active:scale-95"
+                    >
+                      {showClaimRewards ? 'Close' : 'Claim / Withdraw Rewards'}
+                    </button>
+                  )}
+                </div>
+
+                {showClaimRewards && isCreatorOrAdmin && onWithdrawSol && (
+                  <form
+                    onSubmit={(e) => void handleClaimCreatorRewards(e)}
+                    className="rounded-xl bg-[#111216] border border-white/[0.08] p-3 flex flex-col gap-2 font-mono text-[11px]"
+                  >
+                    <input
+                      type="text"
+                      value={rewardToAddress}
+                      onChange={(e) => setRewardToAddress(e.target.value)}
+                      placeholder="Destination Solana wallet address"
+                      className="w-full h-9 rounded-lg bg-black border border-white/[0.12] px-2.5 text-white placeholder:text-slate-500 focus:border-[#4ade80] focus:outline-none"
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min="0.0001"
+                        step="any"
+                        value={rewardAmountSol}
+                        onChange={(e) => setRewardAmountSol(e.target.value)}
+                        placeholder="SOL amount"
+                        className="flex-1 h-9 rounded-lg bg-black border border-white/[0.12] px-2.5 text-white placeholder:text-slate-500 focus:border-[#4ade80] focus:outline-none tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRewardAmountSol(maxWithdrawRewardSol.toFixed(4))}
+                        className="h-9 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 font-bold"
+                      >
+                        Max
+                      </button>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={claimingRewards}
+                      className="h-9 rounded-lg bg-[#facc15] hover:brightness-110 text-black font-extrabold flex items-center justify-center gap-1.5"
+                    >
+                      {claimingRewards ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Sending SOL...</span>
+                        </>
+                      ) : (
+                        <span>Withdraw SOL Rewards</span>
+                      )}
+                    </button>
+                    {rewardFeedback && (
+                      <div
+                        className={`text-[10px] flex items-center justify-between gap-2 ${
+                          rewardFeedback.tone === 'error' ? 'text-rose-300' : 'text-[#4ade80]'
+                        }`}
+                      >
+                        <span className="break-words">{rewardFeedback.text}</span>
+                        {rewardFeedback.txSig && (
+                          <a
+                            href={getDevnetSolscanUrl('tx', rewardFeedback.txSig)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline shrink-0"
+                          >
+                            Solscan
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </form>
+                )}
               </div>
             </div>
           </aside>

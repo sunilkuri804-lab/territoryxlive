@@ -25,6 +25,7 @@ import {
 } from '../config/constants';
 import { CreatorRewardEntry, Plot, UserHolding, WalletState } from '../types/territory';
 import {
+  formatCompactUsdt,
   formatSharePrice,
   formatShares,
   formatUsdt,
@@ -41,6 +42,7 @@ interface ProfileWalletDrawerProps {
   initialAction?: 'none' | 'deposit' | 'withdraw' | 'export';
   onClose: () => void;
   wallet: WalletState;
+  solUsdPrice?: number | null;
   plots: Plot[];
   holdings: Record<string, UserHolding>;
   creatorRewardLedger: CreatorRewardEntry[];
@@ -49,6 +51,10 @@ interface ProfileWalletDrawerProps {
   onWithdrawUsdt: (
     toAddress: string,
     amount: number
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
+  onWithdrawSol?: (
+    toAddress: string,
+    amountSol: number
   ) => Promise<{ ok: boolean; txSignature?: string; error?: string }>;
   onTradeEmpire: (plot: Plot, tab: 'buy' | 'sell') => void;
   onOpenMintModal: () => void;
@@ -61,12 +67,14 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
   initialAction = 'none',
   onClose,
   wallet,
+  solUsdPrice = null,
   plots,
   holdings,
   creatorRewardLedger,
   onDisconnect,
   onRefreshBalance,
   onWithdrawUsdt,
+  onWithdrawSol,
   onTradeEmpire,
   onOpenMintModal,
 }) => {
@@ -87,6 +95,10 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [actionTone, setActionTone] = useState<'success' | 'error'>('success');
   const [actionTxSig, setActionTxSig] = useState<string | null>(null);
+  const [showClaimRewards, setShowClaimRewards] = useState(false);
+  const [rewardTo, setRewardTo] = useState('');
+  const [rewardAmtSol, setRewardAmtSol] = useState('');
+  const [claimingRewards, setClaimingRewards] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -131,6 +143,42 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
     (sum, emp) => sum + (emp.creatorRewardsEarned ?? 0),
     0
   );
+  const hasLiveSolPrice = Boolean(solUsdPrice && solUsdPrice > 0);
+  const totalCreatorRewardsSol = hasLiveSolPrice
+    ? totalCreatorRewardsEarned / (solUsdPrice as number)
+    : 0;
+  const maxWithdrawRewardSol = Math.max(0, (wallet.solBalance ?? 0) - MIN_SOL_FOR_GAS);
+
+  const handleClaimRewardsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onWithdrawSol || claimingRewards) return;
+    setActionMsg(null);
+    setActionTxSig(null);
+    const to = rewardTo.trim();
+    const amt = parseFloat(rewardAmtSol);
+    if (to.length < 32) {
+      setActionTone('error');
+      setActionMsg('Enter a valid destination Solana wallet address.');
+      return;
+    }
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setActionTone('error');
+      setActionMsg('Enter a valid SOL amount.');
+      return;
+    }
+    setClaimingRewards(true);
+    const res = await onWithdrawSol(to, amt);
+    setClaimingRewards(false);
+    if (!res.ok) {
+      setActionTone('error');
+      setActionMsg(res.error || 'Reward withdrawal failed.');
+      return;
+    }
+    setRewardAmtSol('');
+    setActionTone('success');
+    setActionTxSig(res.txSignature ?? null);
+    setActionMsg(`Sent ${amt.toFixed(4)} SOL rewards to ${shortenAddress(to)}.`);
+  };
 
   const handleCopyAddress = async () => {
     if (!wallet.address) return;
@@ -683,19 +731,88 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
 
           {walletTab === 'created' && (
             <div className="flex flex-col gap-3 pb-1">
-              <div className="rounded-xl bg-[#15161b] border border-[#facc15]/35 p-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#facc15] font-bold">
-                    <Coins className="w-3.5 h-3.5 shrink-0" />
-                    <span>Creator Rewards Earned (0.3% / Trade)</span>
+              <div className="rounded-xl bg-[#15161b] border border-[#facc15]/35 p-3.5 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#facc15] font-bold">
+                      <Coins className="w-3.5 h-3.5 shrink-0" />
+                      <span>Creator Rewards (0.3% / Trade)</span>
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-extrabold text-[#4ade80] tabular-nums">
+                      {formatUsdt(totalCreatorRewardsEarned, 4)}{' '}
+                      <span className="text-xs font-semibold text-slate-300">
+                        ({totalCreatorRewardsSol.toFixed(4)} SOL)
+                      </span>
+                    </div>
                   </div>
-                  <div className="mt-1 font-mono text-lg font-extrabold text-[#4ade80] tabular-nums">
-                    {formatUsdt(totalCreatorRewardsEarned, 4)} USDC
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <span className="px-2 py-0.5 rounded-lg bg-[#4ade80]/15 border border-[#4ade80]/35 font-mono text-[10px] font-bold text-[#4ade80]">
+                      {myCreatorRewards.length} payout{myCreatorRewards.length === 1 ? '' : 's'}
+                    </span>
+                    {onWithdrawSol && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowClaimRewards((prev) => !prev);
+                          if (!rewardAmtSol) {
+                            const defaultAmt = Math.min(totalCreatorRewardsSol, maxWithdrawRewardSol);
+                            if (defaultAmt > 0) setRewardAmtSol(defaultAmt.toFixed(4));
+                          }
+                        }}
+                        className="min-h-[30px] px-2.5 rounded-lg bg-[#facc15] hover:brightness-110 text-black font-mono text-[10px] font-extrabold transition-all active:scale-95"
+                      >
+                        {showClaimRewards ? 'Close' : 'Claim / Withdraw Rewards'}
+                      </button>
+                    )}
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-lg bg-[#4ade80]/15 border border-[#4ade80]/35 font-mono text-[10px] font-bold text-[#4ade80] shrink-0">
-                  {myCreatorRewards.length} payout{myCreatorRewards.length === 1 ? '' : 's'}
-                </span>
+
+                {showClaimRewards && onWithdrawSol && (
+                  <form
+                    onSubmit={(e) => void handleClaimRewardsSubmit(e)}
+                    className="rounded-xl bg-black border border-white/[0.08] p-3 flex flex-col gap-2 font-mono text-xs"
+                  >
+                    <input
+                      type="text"
+                      value={rewardTo}
+                      onChange={(e) => setRewardTo(e.target.value)}
+                      placeholder="Destination Solana wallet address"
+                      className="w-full h-9 rounded-lg bg-[#111216] border border-white/[0.12] px-2.5 text-white placeholder:text-slate-500 focus:border-[#4ade80] focus:outline-none"
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min="0.0001"
+                        step="any"
+                        value={rewardAmtSol}
+                        onChange={(e) => setRewardAmtSol(e.target.value)}
+                        placeholder="Amount (SOL)"
+                        className="flex-1 h-9 rounded-lg bg-[#111216] border border-white/[0.12] px-2.5 text-white placeholder:text-slate-500 focus:border-[#4ade80] focus:outline-none tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRewardAmtSol(maxWithdrawRewardSol.toFixed(4))}
+                        className="h-9 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 font-bold"
+                      >
+                        Max
+                      </button>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={claimingRewards}
+                      className="h-9 rounded-lg bg-[#4ade80] hover:brightness-110 text-black font-extrabold flex items-center justify-center gap-1.5"
+                    >
+                      {claimingRewards ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Sending SOL...</span>
+                        </>
+                      ) : (
+                        <span>Withdraw SOL Rewards</span>
+                      )}
+                    </button>
+                  </form>
+                )}
               </div>
 
               {createdEmpires.length === 0 ? (
@@ -753,7 +870,7 @@ export const ProfileWalletDrawer: React.FC<ProfileWalletDrawerProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between font-mono text-[11px] text-slate-300 px-1">
-                      <span>Curve Pool: {formatUsdt(plot.liquidityPoolUsdt)} USDC</span>
+                      <span>MC: {formatCompactUsdt(plot.currentPrice * (plot.totalSupply || TOTAL_PLOT_SUPPLY))}</span>
                       <button
                         type="button"
                         onClick={() => {

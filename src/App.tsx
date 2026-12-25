@@ -1224,46 +1224,81 @@ export default function App() {
     setPlots((prev) => [newCoin, ...prev]);
 
     const savedEmpireOk = await upsertEmpireInSupabase(newCoin);
-    if (savedEmpireOk) {
-      await ensureAdmin2PercentHoldingInSupabase(coinId, false, resolvedAdminWallet);
-      if (isAdmin && resolvedAdminWallet) {
+    const platformAdminWallet = OFFICIAL_ADMIN_WALLET;
+    const isCreatorPlatformAdmin = creatorAddress === platformAdminWallet;
+
+    // 1. Always credit the 20,000,000 (20M / 2%) Admin / Platform Allocation strictly to
+    //    4rdqPB3nJjpVGhFr3iyrtypXTKcMjShQfptb9Do4hoF1 — NEVER to regular Empire creators.
+    if (isCreatorPlatformAdmin) {
+      const adminTotalShares = ADMIN_ALLOCATED_SHARES + creatorTokensBought;
+      const adminCreatorHolding: UserHolding = {
+        plotId: coinId,
+        shares: adminTotalShares,
+        avgEntryPrice:
+          adminTotalShares > 0 ? initialBuy / adminTotalShares : BASE_FLOOR_PRICE_USDT,
+        totalInvestedUsdt: initialBuy,
+      };
+      setHoldings((prev) => ({
+        ...prev,
+        [coinId]: adminCreatorHolding,
+      }));
+      if (savedEmpireOk) {
+        await upsertUserHoldingInSupabase({
+          empireId: coinId,
+          walletAddress: platformAdminWallet,
+          userEmail: ADMIN_EMAIL,
+          shares: adminCreatorHolding.shares,
+          avgEntryPrice: adminCreatorHolding.avgEntryPrice,
+          totalInvestedUsdt: adminCreatorHolding.totalInvestedUsdt,
+        });
+      }
+      if (isAdmin) {
         setAdminHoldings((prev) => [
           {
-            id: `${resolvedAdminWallet}:${coinId}`,
+            id: `${platformAdminWallet}:${coinId}`,
             empireId: coinId,
-            walletAddress: resolvedAdminWallet,
+            walletAddress: platformAdminWallet,
             userEmail: ADMIN_EMAIL,
-            shares: ADMIN_ALLOCATED_SHARES,
-            avgEntryPrice: BASE_FLOOR_PRICE_USDT,
-            totalInvestedUsdt: 0,
+            shares: adminCreatorHolding.shares,
+            avgEntryPrice: adminCreatorHolding.avgEntryPrice,
+            totalInvestedUsdt: initialBuy,
             updatedAt: now,
           },
           ...prev.filter((h) => h.empireId !== coinId),
         ]);
       }
+    } else {
+      // Regular creator: ONLY receives whatever initial shares they personally bought with SOL
+      if (initialBuy > 0 && creatorTokensBought > 0) {
+        const boughtHolding: UserHolding = {
+          plotId: coinId,
+          shares: creatorTokensBought,
+          avgEntryPrice: initialPrice,
+          totalInvestedUsdt: initialBuy,
+        };
+        setHoldings((prev) => ({
+          ...prev,
+          [coinId]: boughtHolding,
+        }));
+        if (savedEmpireOk) {
+          await upsertUserHoldingInSupabase({
+            empireId: coinId,
+            walletAddress: creatorAddress,
+            userEmail: wallet.email,
+            shares: boughtHolding.shares,
+            avgEntryPrice: boughtHolding.avgEntryPrice,
+            totalInvestedUsdt: boughtHolding.totalInvestedUsdt,
+          });
+        }
+      }
+
+      // Credit 20,000,000 (2%) platform shares directly to Platform Admin wallet in Supabase
+      if (savedEmpireOk) {
+        await ensureAdmin2PercentHoldingInSupabase(coinId, false, platformAdminWallet);
+      }
     }
 
     if (initialBuy > 0 && creatorTokensBought > 0 && confirmedSplitTxSignature) {
-      const nextHolding: UserHolding = {
-        plotId: coinId,
-        shares: creatorTokensBought,
-        avgEntryPrice: initialPrice,
-        totalInvestedUsdt: initialBuy,
-      };
-      setHoldings((prev) => ({
-        ...prev,
-        [coinId]: nextHolding,
-      }));
-      if (savedEmpireOk) {
-        await upsertUserHoldingInSupabase({
-          empireId: coinId,
-          walletAddress: creatorAddress,
-          userEmail: wallet.email,
-          shares: nextHolding.shares,
-          avgEntryPrice: nextHolding.avgEntryPrice,
-          totalInvestedUsdt: nextHolding.totalInvestedUsdt,
-        });
-      }
 
       setTotalTxTaxesUsdt((prev) => Number((prev + initialAdminFee).toFixed(4)));
       setGlobalVolumeUsdt((prev) => Number((prev + initialBuy).toFixed(2)));
@@ -1664,6 +1699,9 @@ export default function App() {
     const holdingKey = plot.empireId || plot.id;
     const existing = holdings[holdingKey];
     const userOwnedShares = existing?.shares ?? 0;
+    if (userOwnedShares <= 0) {
+      return { ok: false, error: 'You do not hold any shares of this Empire to sell.' };
+    }
     if (sharesToSell <= 0 || sharesToSell > userOwnedShares) {
       return { ok: false, error: 'Insufficient share balance to sell.' };
     }
@@ -1788,20 +1826,19 @@ export default function App() {
       setRecentTradeFlash((curr) => (curr?.nonce === now ? null : curr));
     }, 900);
 
-    let updatedHolding: UserHolding | null = null;
-    if (existing) {
-      const remShares = Math.max(0, existing.shares - sharesToSell);
-      const ratioLeft = existing.shares > 0 ? remShares / existing.shares : 0;
-      updatedHolding = {
-        ...existing,
-        shares: remShares,
-        totalInvestedUsdt: existing.totalInvestedUsdt * ratioLeft,
-      };
-      setHoldings((prev) => ({
-        ...prev,
-        [holdingKey]: updatedHolding!,
-      }));
-    }
+    const currentOwnedBeforeSell = holdings[holdingKey]?.shares ?? 0;
+    const remShares = Math.max(0, currentOwnedBeforeSell - sharesToSell);
+    const ratioLeft = currentOwnedBeforeSell > 0 ? remShares / currentOwnedBeforeSell : 0;
+    const updatedHolding: UserHolding = {
+      plotId: plot.id,
+      shares: remShares,
+      avgEntryPrice: existing?.avgEntryPrice ?? plot.currentPrice,
+      totalInvestedUsdt: Math.max(0, (existing?.totalInvestedUsdt ?? 0) * ratioLeft),
+    };
+    setHoldings((prev) => ({
+      ...prev,
+      [holdingKey]: updatedHolding,
+    }));
 
     setTotalTxTaxesUsdt((prev) => Number((prev + quote.adminTaxUsdt).toFixed(4)));
     setGlobalVolumeUsdt((prev) => Number((prev + quote.grossPayoutUsdt).toFixed(2)));
@@ -1869,18 +1906,16 @@ export default function App() {
       ...prev.slice(0, 59),
     ]);
 
-    // 2. Persist confirmed sell & holding update to Supabase
+    // 2. Persist confirmed sell & strict deducted holding update to Supabase
     await Promise.all([
-      updatedHolding
-        ? upsertUserHoldingInSupabase({
-            empireId: holdingKey,
-            walletAddress: wallet.address!,
-            userEmail: wallet.email,
-            shares: updatedHolding.shares,
-            avgEntryPrice: updatedHolding.avgEntryPrice,
-            totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
-          })
-        : Promise.resolve(true),
+      upsertUserHoldingInSupabase({
+        empireId: holdingKey,
+        walletAddress: wallet.address!,
+        userEmail: wallet.email,
+        shares: updatedHolding.shares,
+        avgEntryPrice: updatedHolding.avgEntryPrice,
+        totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
+      }),
       recordCreatorRewardInSupabase(
         rewardEntry,
         newCreatorRewardsTotal,
@@ -2237,6 +2272,7 @@ export default function App() {
           adminWallet={adminWallet}
           onBuy={handleBuy}
           onSell={handleSell}
+          onWithdrawSol={handleWithdrawSol}
           onOpenWalletModal={() => setIsLoginModalOpen(true)}
           onOpenProfileDrawer={(initialAction = 'none') => {
             setProfileInitialAction(initialAction);
@@ -2324,6 +2360,7 @@ export default function App() {
               <WalletPortfolioView
                 isAdmin={isAdmin}
                 wallet={wallet}
+                solUsdPrice={solUsdPrice}
                 plots={plots}
                 holdings={holdings}
                 activities={activities}
@@ -2331,6 +2368,7 @@ export default function App() {
                 onDisconnect={handleDisconnectWallet}
                 onRefreshBalance={refreshWalletBalanceFromRpc}
                 onWithdrawUsdt={handleWithdrawUsdt}
+                onWithdrawSol={handleWithdrawSol}
                 onExecuteSwap={handleExecuteSwap}
                 onTradeEmpire={(plot, tab) => {
                   setActiveTab('map');
@@ -2462,12 +2500,14 @@ export default function App() {
           })
         }
         wallet={wallet}
+        solUsdPrice={solUsdPrice}
         plots={plots}
         holdings={holdings}
         creatorRewardLedger={creatorRewardLedger}
         onDisconnect={handleDisconnectWallet}
         onRefreshBalance={refreshWalletBalanceFromRpc}
         onWithdrawUsdt={handleWithdrawUsdt}
+        onWithdrawSol={handleWithdrawSol}
         onTradeEmpire={(plot, tab) => {
           setActiveTab('map');
           handleSelectPlot(plot, tab);
