@@ -7,6 +7,7 @@ import {
   Crown,
   Database,
   Inbox,
+  Loader2,
   Swords,
   Trophy,
   X,
@@ -31,7 +32,9 @@ interface WarChallengeHubProps {
   pendingInboxCount: number;
   onAcceptWar: (warId: string) => void;
   onDeclineWar: (warId: string) => void;
-  onSettleWar?: (warId: string) => void;
+  onSettleWar?: (
+    warId: string
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }> | void;
   onOpenChallengePicker: () => void;
   onOpenEmpireById: (empireId: string) => void;
 }
@@ -42,6 +45,7 @@ interface WarRowProps {
   mode: WarHubTab;
   isAdmin: boolean;
   canRespond: boolean;
+  isSettling?: boolean;
   onAccept: (warId: string) => void;
   onDecline: (warId: string) => void;
   onSettle?: (warId: string) => void;
@@ -49,7 +53,18 @@ interface WarRowProps {
 }
 
 const WarBattleRow = memo<WarRowProps>(
-  ({ war, now, mode, isAdmin, canRespond, onAccept, onDecline, onSettle, onOpenEmpire }) => {
+  ({
+    war,
+    now,
+    mode,
+    isAdmin,
+    canRespond,
+    isSettling = false,
+    onAccept,
+    onDecline,
+    onSettle,
+    onOpenEmpire,
+  }) => {
     const totalVol = war.challengerVolume + war.defenderVolume;
     const challengerPct =
       totalVol > 0 ? Math.min(100, Math.max(0, (war.challengerVolume / totalVol) * 100)) : 50;
@@ -252,11 +267,16 @@ const WarBattleRow = memo<WarRowProps>(
             </span>
             <button
               type="button"
+              disabled={isSettling}
               onClick={() => onSettle?.(war.id)}
-              className="min-h-[32px] px-3 rounded-lg bg-[#facc15] hover:brightness-110 text-black font-extrabold text-[11px] inline-flex items-center gap-1 transition-all active:scale-95"
+              className="min-h-[32px] px-3 rounded-lg bg-[#facc15] hover:brightness-110 disabled:opacity-60 text-black font-extrabold text-[11px] inline-flex items-center gap-1 transition-all active:scale-95"
             >
-              <Crown className="w-3 h-3" />
-              <span>Settle Winner On-Chain</span>
+              {isSettling ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Crown className="w-3 h-3" />
+              )}
+              <span>{isSettling ? 'Settling...' : 'Settle Winner On-Chain'}</span>
             </button>
           </div>
         )}
@@ -323,6 +343,38 @@ export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
   });
   const [showSchema, setShowSchema] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
+  const [settlingWarId, setSettlingWarId] = useState<string | null>(null);
+  const [settleFeedback, setSettleFeedback] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const handleTriggerSettle = async (warId: string) => {
+    if (!onSettleWar || settlingWarId) return;
+    setSettleFeedback(null);
+    setSettlingWarId(warId);
+    try {
+      const res = await onSettleWar(warId);
+      if (res && !res.ok) {
+        setSettleFeedback({
+          tone: 'error',
+          text: res.error || 'On-chain war settlement failed.',
+        });
+      } else {
+        setSettleFeedback({
+          tone: 'success',
+          text: 'War settled on-chain! 0.5% Victory Reward credited and 12h Fee Boost activated.',
+        });
+      }
+    } catch (err) {
+      setSettleFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'On-chain war settlement failed.',
+      });
+    } finally {
+      setSettlingWarId(null);
+    }
+  };
 
   useEffect(() => {
     setPage(1);
@@ -462,6 +514,18 @@ export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
         })}
       </div>
 
+      {settleFeedback && (
+        <div
+          className={`px-3.5 py-2 rounded-xl border font-mono text-[11px] ${
+            settleFeedback.tone === 'error'
+              ? 'bg-[#f87171]/15 border-[#f87171]/40 text-rose-200'
+              : 'bg-[#4ade80]/10 border-[#4ade80]/35 text-[#4ade80]'
+          }`}
+        >
+          {settleFeedback.text}
+        </div>
+      )}
+
       {/* Paginated 20-Item Grid */}
       {pageData.items.length === 0 ? (
         <div className="rounded-2xl bg-[#090a0e] border border-white/[0.08] p-8 text-center flex flex-col items-center gap-3">
@@ -509,9 +573,10 @@ export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
                 mode={hubTab}
                 isAdmin={isAdmin}
                 canRespond={canRespond}
+                isSettling={settlingWarId === war.id}
                 onAccept={onAcceptWar}
                 onDecline={onDeclineWar}
-                onSettle={onSettleWar}
+                onSettle={(id) => void handleTriggerSettle(id)}
                 onOpenEmpire={onOpenEmpireById}
               />
             );

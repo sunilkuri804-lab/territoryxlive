@@ -231,6 +231,11 @@ export default function App() {
     [wallet.connected, wallet.email, wallet.address]
   );
 
+  const warsRef = React.useRef<EmpireWar[]>(wars);
+  useEffect(() => {
+    warsRef.current = wars;
+  }, [wars]);
+
   // Guarded Admin settlement: executes `set_war_winner()` on Devnet, credits 0.5% of total
   // 12h war trading volume to the winning Empire creator, and persists the 12h fee boost in Supabase.
   const handleSettleWarOnChain = useCallback(
@@ -238,10 +243,11 @@ export default function App() {
       if (!isAdmin || !wallet.connected || !wallet.address) {
         return { ok: false, error: 'Only the Platform Admin can settle 1v1 wars on-chain.' };
       }
+      const adminActorWallet = wallet.address;
       if (settlingWarIdsRef.current.has(warId)) {
         return { ok: false, error: 'Settlement already in progress for this war.' };
       }
-      const target = wars.find((w) => w.id === warId);
+      const target = warsRef.current.find((w) => w.id === warId);
       if (!target) {
         return { ok: false, error: 'War not found.' };
       }
@@ -330,10 +336,70 @@ export default function App() {
         await syncWarToBackend(settledWar);
 
         if (winnerId) {
+          const winnerPlot = plotsRef.current.find((p) => (p.empireId || p.id) === winnerId);
           const winnerName =
+            winnerId === target.challengerId ? target.challengerName : target.defenderName;
+          const winnerTicker =
             winnerId === target.challengerId ? target.challengerTicker : target.defenderTicker;
+          const winnerCreatorWallet =
+            winnerPlot?.creatorWallet ||
+            winnerPlot?.ownerWallet ||
+            (winnerId === target.challengerId
+              ? target.challengerCreatorWallet
+              : target.defenderCreatorWallet) ||
+            OFFICIAL_ADMIN_WALLET;
+
+          if (rewardUsdt > 0) {
+            const victoryRewardEntry: CreatorRewardEntry = {
+              id: `cr-war-${warId}`,
+              timestamp: now,
+              empireId: winnerId,
+              empireName: winnerName,
+              ticker: winnerTicker,
+              coord: winnerPlot?.coord || 'WAR',
+              tradeType: 'BUY',
+              tradeUsdtAmount: totalWarVol,
+              rewardUsdt,
+              adminFeeUsdt: 0,
+              poolUsdt: 0,
+              creatorWallet: winnerCreatorWallet,
+              traderWallet: adminActorWallet,
+              txSignature: txSignature || '',
+              onChainSubmitted: Boolean(txSignature),
+            };
+            setCreatorRewardLedger((prev) =>
+              prev.some((r) => r.id === victoryRewardEntry.id)
+                ? prev
+                : [victoryRewardEntry, ...prev.slice(0, 99)]
+            );
+          }
+
+          setActivities((prev) => [
+            {
+              id: `act-war-win-${warId}`,
+              type: 'MINT',
+              timestamp: now,
+              empireId: winnerId,
+              coord: winnerPlot?.coord || 'WAR',
+              empireName: winnerName,
+              ticker: winnerTicker,
+              color: winnerPlot?.color || '#facc15',
+              usdtAmount: rewardUsdt,
+              creatorRewardUsdt: rewardUsdt,
+              creatorWallet: winnerCreatorWallet,
+              actorWallet: adminActorWallet,
+              txSignature: txSignature || '',
+              onChainSubmitted: Boolean(txSignature),
+              summary: `🏆 ${winnerName} ($${winnerTicker}) won 12H War · +${formatUsdt(
+                rewardUsdt,
+                4
+              )} (0.5%) + 12h Fee Boost`,
+            },
+            ...prev.slice(0, 59),
+          ]);
+
           spawnArcadePopup(
-            `🏆 $${winnerName} WON`,
+            `🏆 $${winnerTicker} WON`,
             `+${formatUsdt(rewardUsdt, 4)} (0.5%) · 12h Fee Boost`,
             'mint'
           );
@@ -350,7 +416,6 @@ export default function App() {
       wallet.connected,
       wallet.address,
       wallet.embeddedSecretKey,
-      wars,
       privySolanaWallets,
       privySignSolanaTx,
       spawnArcadePopup,
@@ -858,18 +923,13 @@ export default function App() {
           if (prev.some((a) => a.id === activity.id)) return prev;
           return [activity, ...prev.slice(0, 99)];
         });
-        let isNewReward = false;
         setCreatorRewardLedger((prev) => {
           if (prev.some((r) => r.id === reward.id)) return prev;
-          isNewReward = true;
           return [reward, ...prev.slice(0, 99)];
         });
         if (reward.adminFeeUsdt > 0) {
           setAdminLedger((prev) => {
             if (prev.some((l) => l.id === `led-${reward.id}`)) return prev;
-            if (isNewReward) {
-              setTotalTxTaxesUsdt((t) => Number((t + reward.adminFeeUsdt).toFixed(6)));
-            }
             return [
               {
                 id: `led-${reward.id}`,
@@ -884,6 +944,12 @@ export default function App() {
               },
               ...prev,
             ];
+          });
+          // Re-fetch authoritative sum from Supabase so Realtime never drops or double-counts fees
+          void fetchTotalAdminFeesFromSupabase().then((remoteTotal) => {
+            if (active && remoteTotal !== null) {
+              setTotalTxTaxesUsdt(remoteTotal);
+            }
           });
         }
 
@@ -1477,6 +1543,10 @@ export default function App() {
         avgEntryPrice: initialPrice,
         totalInvestedUsdt: initialBuy,
       };
+      holdingsRef.current = {
+        ...holdingsRef.current,
+        [coinId]: boughtHolding,
+      };
       setHoldings((prev) => ({
         ...prev,
         [coinId]: boughtHolding,
@@ -1906,8 +1976,9 @@ export default function App() {
       (quote.newPrice * (plot.totalSupply || TOTAL_PLOT_SUPPLY)).toFixed(2)
     );
     const { updated: updatedWarsAfterBuy, touched: touchedBuyWars } =
-      applyTradeVolumeToWars(wars, buyKey, grossUsdt, now, buyUpdatedMc);
+      applyTradeVolumeToWars(warsRef.current, buyKey, grossUsdt, now, buyUpdatedMc);
     if (touchedBuyWars.length > 0) {
+      warsRef.current = updatedWarsAfterBuy;
       setWars(updatedWarsAfterBuy);
       saveLocalWars(updatedWarsAfterBuy);
       for (const w of touchedBuyWars) {
@@ -2189,8 +2260,9 @@ export default function App() {
       (quote.newPrice * (plot.totalSupply || TOTAL_PLOT_SUPPLY)).toFixed(2)
     );
     const { updated: updatedWarsAfterSell, touched: touchedSellWars } =
-      applyTradeVolumeToWars(wars, holdingKey, quote.grossPayoutUsdt, now, sellUpdatedMc);
+      applyTradeVolumeToWars(warsRef.current, holdingKey, quote.grossPayoutUsdt, now, sellUpdatedMc);
     if (touchedSellWars.length > 0) {
+      warsRef.current = updatedWarsAfterSell;
       setWars(updatedWarsAfterSell);
       saveLocalWars(updatedWarsAfterSell);
       for (const w of touchedSellWars) {

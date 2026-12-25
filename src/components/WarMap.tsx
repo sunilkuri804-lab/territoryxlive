@@ -40,7 +40,9 @@ interface WarMapProps {
   onOpenChallengePicker: () => void;
   onAcceptWar: (warId: string) => void;
   onDeclineWar: (warId: string) => void;
-  onSettleWar?: (warId: string) => void;
+  onSettleWar?: (
+    warId: string
+  ) => Promise<{ ok: boolean; txSignature?: string; error?: string }> | void;
   onOpenEmpireById: (empireId: string) => void;
 }
 
@@ -580,9 +582,9 @@ export const WarMap: React.FC<WarMapProps> = ({
                         {plot.empireName}
                       </h3>
                       {isChampion && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#facc15]/20 text-[#facc15] font-mono text-[10px] font-extrabold leading-none shrink-0">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#facc15]/20 border border-[#facc15]/40 text-[#facc15] font-mono text-[9.5px] font-extrabold leading-none shrink-0">
                           <Crown className="w-2.5 h-2.5 fill-[#facc15]" />
-                          <span>🏆 +0.5% (12h)</span>
+                          <span>🏆 War Champion: +0.5% Fee Boost (12h)</span>
                         </span>
                       )}
                       {isInActiveWar && (
