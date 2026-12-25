@@ -575,7 +575,7 @@ async function sendAnchorTxWithPrivy(params: {
   }
 
   throw new Error(
-    `No built-in Privy wallet signer available. Ensure at least ${MIN_SOL_FOR_GAS} Devnet SOL for gas.`
+    `Privy embedded Solana wallet signer is still initializing. Please wait a second and try again, or log out and sign back in with Google/Email (ensure at least ${MIN_SOL_FOR_GAS} Devnet SOL for gas).`
   );
 }
 
@@ -694,8 +694,7 @@ export async function createEmpireOnChain(params: {
  * Sends an on-chain buy instruction via Privy Embedded Solana Wallet directly to
  * `Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
  * Fee split enforced by contract:
- *   - Normal:     0.3% Creator + 0.7% Admin (in-app Privy wallet)
- *   - War Winner: 0.5% War Winner (12H) + 0.5% Admin (in-app Privy wallet)
+ *   - Standard: 0.3% Creator + 0.7% Admin (in-app Privy wallet)
  */
 export async function buySharesOnChain(params: {
   empireId: string | number | bigint;
@@ -852,7 +851,8 @@ export async function sellSharesOnChain(params: {
 /**
  * 4) `set_war_winner()`
  * Calls the on-chain instruction on `Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa`
- * to activate the 12-hour (43,200 seconds) 0.5% fee boost for the winning Empire of a 1v1 War.
+ * to record the winning Empire of a 12-hour 1v1 War on Devnet.
+ * (Standard trade fees remain fixed at 1.0%: 0.7% Admin + 0.3% Creator.)
  */
 export async function setWarWinnerOnChain(params: {
   empireId: string | number | bigint;

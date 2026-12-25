@@ -176,7 +176,7 @@ export function saveLocalWars(wars: EmpireWar[]): void {
 
 /**
  * Pure settlement step: transitions any active war whose `endsAt <= now` into `ended`.
- * Only a strict volume leader becomes the 12H 👑 War Champion (0.5% fee).
+ * Winning Empire's creator earns 0.5% of the winning Empire's share trading volume (Buy + Sell) during that 12H war.
  */
 export function settleExpiredWarsInList(
   wars: EmpireWar[],
@@ -198,9 +198,14 @@ export function settleExpiredWarsInList(
       if (cGrowth > dGrowth) winnerId = war.challengerId;
       else if (dGrowth > cGrowth) winnerId = war.defenderId;
     }
-    const totalWarVolume = Math.max(0, war.challengerVolume + war.defenderVolume);
+    const winnerEmpireVolume =
+      winnerId === war.challengerId
+        ? Math.max(0, war.challengerVolume)
+        : winnerId === war.defenderId
+          ? Math.max(0, war.defenderVolume)
+          : 0;
     const winnerRewardUsdt = winnerId
-      ? Number((totalWarVolume * 0.005).toFixed(6))
+      ? Number((winnerEmpireVolume * 0.005).toFixed(6))
       : 0;
     const settled: EmpireWar = {
       ...war,

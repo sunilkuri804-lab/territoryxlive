@@ -306,7 +306,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
                 <span>Admin Wallet (Hidden from users)</span>
               </span>
               <span className="px-2 py-0.5 rounded bg-[#facc15]/15 text-[#facc15] font-mono text-[10px] font-bold shrink-0">
-                0.7% / 0.5%
+                0.7% Fee
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
@@ -325,8 +325,8 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
               </button>
             </div>
             <p className="text-[10px] font-mono text-slate-400 leading-relaxed">
-              Receives <strong className="text-white">0.7%</strong> normal platform fee and{' '}
-              <strong className="text-[#facc15]">0.5%</strong> while a 12H War Winner boost is active.
+              Receives <strong className="text-white">0.7%</strong> platform fee on every trade (with{' '}
+              <strong className="text-[#4ade80]">0.3%</strong> going to the Empire creator · 1.0% total).
             </p>
           </div>
 

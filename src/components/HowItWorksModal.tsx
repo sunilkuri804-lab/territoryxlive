@@ -72,7 +72,7 @@ export const HowItWorksModal: React.FC<HowItWorksModalProps> = ({
               <span className="text-[#4ade80] font-bold">step 2:</span> buy &amp; sell shares directly on-chain with your built-in Privy wallet (0.3% Creator Reward on every trade).
             </li>
             <li className="rounded-2xl bg-[#000000] border border-white/[0.08] p-3">
-              <span className="text-[#facc15] font-bold">step 3:</span> challenge rival Empires to a <span className="text-[#facc15]">12H 1v1 War</span> — the winning Empire activates a 0.5% Creator Reward boost for the next 12 hours.
+              <span className="text-[#facc15] font-bold">step 3:</span> challenge rival Empires to a <span className="text-[#facc15]">12H 1v1 War</span> — the winning Empire&apos;s creator earns 0.5% of the winning Empire&apos;s 12-hour share trading volume (Buy + Sell).
             </li>
           </ol>
 

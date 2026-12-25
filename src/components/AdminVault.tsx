@@ -260,7 +260,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ContractVerifiedBadge />
         <span className="font-mono text-[11px] text-slate-400">
-          Platform Fee Split: <strong className="text-white">0.7% Admin / 0.3% Creator</strong> (0.5%/0.5% War Winner)
+          Platform Fee Split: <strong className="text-white">0.7% Admin / 0.3% Creator</strong> (1.0% Total · War Winner earns 0.5% of winning Empire&apos;s 12H vol)
         </span>
       </div>
 
@@ -282,7 +282,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
             {totalAdminFeesSol !== null ? `${totalAdminFeesSol.toFixed(4)} SOL` : formatUsdt(totalTxTaxesUsdt, 4)}
           </div>
           <div className="mt-1 font-mono text-[11px] text-slate-400 tabular-nums">
-            {formatUsdt(totalTxTaxesUsdt, 4)} USD · 0.5% War Winner boost
+            {formatUsdt(totalTxTaxesUsdt, 4)} USD · 0.7% of all trades
           </div>
         </div>
 

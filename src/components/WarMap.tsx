@@ -584,7 +584,7 @@ export const WarMap: React.FC<WarMapProps> = ({
                       {isChampion && (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#facc15]/20 border border-[#facc15]/40 text-[#facc15] font-mono text-[9.5px] font-extrabold leading-none shrink-0">
                           <Crown className="w-2.5 h-2.5 fill-[#facc15]" />
-                          <span>🏆 War Champion: +0.5% Fee Boost (12h)</span>
+                          <span>🏆 War Champion</span>
                         </span>
                       )}
                       {isInActiveWar && (
@@ -662,7 +662,7 @@ export const WarMap: React.FC<WarMapProps> = ({
                   <div className="flex items-center gap-2 min-w-0 flex-wrap">
                     <ContractVerifiedBadge compact />
                     <span className="font-mono text-[10px] text-slate-500">
-                      {isChampion ? '👑 0.5% War Winner' : '0.3% Creator Reward'}
+                      0.3% Creator Reward
                     </span>
                   </div>
                   <button
@@ -685,7 +685,7 @@ export const WarMap: React.FC<WarMapProps> = ({
 
       {/* Quiet footer note */}
       <div className="text-center font-mono text-[11px] text-slate-600 pt-1">
-        0.3% Creator Reward (0.5% War Winner boost) · Verified Smart Contract: Ew2J...FiDa (Devnet Verified)
+        1% Trade Fee (0.7% Admin / 0.3% Creator) · War Winner earns 0.5% of winning Empire&apos;s 12H vol · Ew2J...FiDa (Devnet Verified)
       </div>
     </section>
   );

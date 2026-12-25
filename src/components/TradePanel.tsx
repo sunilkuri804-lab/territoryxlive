@@ -968,7 +968,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#facc15]/15 border border-[#facc15]/45 font-mono text-[11px] font-bold text-[#facc15]">
               <Crown className="w-3.5 h-3.5 fill-[#facc15] shrink-0" />
               <span>
-                🏆 War Champion: +0.5% Fee Boost (12h) ·{' '}
+                🏆 War Champion (Won 12H War) ·{' '}
                 {formatWarCountdown(activeFeeProfile.championUntil, clockNow)}
               </span>
             </div>
@@ -1347,11 +1347,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">Creator Reward</span>
-                      <span className="text-[#facc15]">
-                        {activeFeeProfile.isChampion
-                          ? '👑 0.5% War Winner Reward (12H)'
-                          : '0.3% Creator Reward'}
-                      </span>
+                      <span className="text-[#facc15]">0.3% Creator Reward</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">Asset Type</span>
@@ -1538,9 +1534,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">
-                        {activeFeeProfile.isChampion
-                          ? `👑 Champion ${activeCreatorPctLabel} Fee`
-                          : `${activeCreatorPctLabel} Creator Reward`}
+                        {activeCreatorPctLabel} Creator Reward
                       </span>
                       <span className="text-[#4ade80] tabular-nums">
                         {formatUsdt(buyQuote.creatorRewardUsdt, 4)}
@@ -1626,9 +1620,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-400">
-                        {activeFeeProfile.isChampion
-                          ? `👑 Champion ${activeCreatorPctLabel} Fee`
-                          : `${activeCreatorPctLabel} Creator Reward`}
+                        {activeCreatorPctLabel} Creator Reward
                       </span>
                       <span className="text-[#facc15] tabular-nums">
                         {formatUsdt(sellQuote.creatorRewardUsdt, 4)}
@@ -1780,9 +1772,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 <div className="flex items-center justify-between gap-2 font-mono">
                   <div>
                     <div className="text-[10px] text-slate-400">
-                      {activeFeeProfile.isChampion
-                        ? '👑 War Champion Creator Rewards (0.5%)'
-                        : 'Creator Rewards (0.3% / trade)'}
+                      Creator Rewards (0.3% / trade)
                     </div>
                     <div className="text-sm font-extrabold text-[#facc15] tabular-nums">
                       {formatUsdt(earnedCreatorUsd, 4)}{' '}
@@ -1949,11 +1939,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </span>
               )}
             </span>
-            <span className="text-[#facc15] font-semibold">
-              {activeFeeProfile.isChampion
-                ? '👑 0.5% War Champion Fee'
-                : '0.3% Creator Reward'}
-            </span>
+            <span className="text-[#facc15] font-semibold">0.3% Creator Reward</span>
           </div>
 
           {!hasSolBalance ? (

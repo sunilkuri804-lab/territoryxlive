@@ -83,10 +83,15 @@ const WarBattleRow = memo<WarRowProps>(
       war.defenderStartMc && war.defenderStartMc > 0 && war.defenderCurrentMc
         ? ((war.defenderCurrentMc - war.defenderStartMc) / war.defenderStartMc) * 100
         : null;
+    const winnerEmpireVol = war.winnerId
+      ? war.winnerId === war.challengerId
+        ? war.challengerVolume
+        : war.defenderVolume
+      : Math.max(war.challengerVolume, war.defenderVolume);
     const winnerRewardPreview =
       war.winnerRewardUsdt !== undefined
         ? war.winnerRewardUsdt
-        : Number((totalVol * 0.005).toFixed(4));
+        : Number((winnerEmpireVol * 0.005).toFixed(4));
     const canAdminSettle =
       isAdmin &&
       Boolean(onSettle) &&
@@ -130,7 +135,7 @@ const WarBattleRow = memo<WarRowProps>(
             {mode === 'champions' && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#facc15]/20 text-[#facc15] font-extrabold">
                 <Crown className="w-3 h-3 fill-[#facc15]" />
-                <span>War Champion · 0.5% Fee</span>
+                <span>War Champion</span>
               </span>
             )}
             {mode === 'history' && (
@@ -363,7 +368,7 @@ export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
       } else {
         setSettleFeedback({
           tone: 'success',
-          text: 'War settled on-chain! 0.5% Victory Reward credited and 12h Fee Boost activated.',
+          text: 'War settled on-chain! 0.5% Victory Reward credited from the winning Empire’s 12H volume.',
         });
       }
     } catch (err) {
@@ -422,11 +427,11 @@ export const WarChallengeHub: React.FC<WarChallengeHubProps> = ({
               1v1 Empire Wars (12H Battles)
             </h2>
             <span className="px-2 py-0.5 rounded bg-[#facc15]/15 border border-[#facc15]/35 font-mono text-[10px] font-bold text-[#facc15]">
-              Winner: 0.5% Fee (12H)
+              Winner: 0.5% of 12H Vol
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-0.5">
-            Winner earns 0.5% of the 12H war volume + a 12-hour War Champion fee boost (0.5% per trade).
+            Winning Empire&apos;s creator earns 0.5% of their Empire&apos;s share trading volume (Buy + Sell) during the 12H war. Standard trade fees stay 1% (0.7% Admin / 0.3% Creator).
           </p>
         </div>
 

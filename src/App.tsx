@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { usePrivy } from '@privy-io/react-auth';
 import {
+  useCreateWallet as usePrivyCreateSolanaWallet,
   useSignTransaction as usePrivySolanaSignTransaction,
   useWallets as usePrivySolanaWallets,
 } from '@privy-io/react-auth/solana';
@@ -118,7 +119,10 @@ import {
   SOLANA_DEVNET_RPCS,
 } from './lib/territoryContract';
 import { EmpireWar } from './types/war';
-import { resolveEmpireFeeProfile } from './utils/warFeeRules';
+import {
+  getWinnerEmpireWarVolume,
+  resolveEmpireFeeProfile,
+} from './utils/warFeeRules';
 import {
   activateWar,
   applyTradeVolumeToWars,
@@ -169,9 +173,87 @@ export default function App() {
     user: privyUser,
     logout: privyLogout,
   } = usePrivy();
-  const { wallets: privySolanaWallets } = usePrivySolanaWallets();
+  const {
+    ready: privySolanaWalletsReady,
+    wallets: privySolanaWallets,
+  } = usePrivySolanaWallets();
+  const { createWallet: createPrivySolanaWallet } = usePrivyCreateSolanaWallet();
   const { signTransaction: privySignSolanaTx } = usePrivySolanaSignTransaction();
+  const privySolanaWalletsRef = React.useRef(privySolanaWallets);
+  const creatingSolanaWalletRef = React.useRef(false);
+  useEffect(() => {
+    privySolanaWalletsRef.current = privySolanaWallets;
+  }, [privySolanaWallets]);
   const solUsdPrice = useSolUsdPrice();
+
+  const getPrivySolanaSignTx = useCallback((): PrivySignTransactionFn | undefined => {
+    const activeSolanaWallet =
+      privySolanaWalletsRef.current.find((w) => w.address === wallet.address) ??
+      privySolanaWalletsRef.current[0];
+    if (!activeSolanaWallet) return undefined;
+    return async (unsignedBytes: Uint8Array) => {
+      const { signedTransaction } = await privySignSolanaTx({
+        transaction: new Uint8Array(unsignedBytes),
+        wallet: activeSolanaWallet,
+        chain: 'solana:devnet',
+      });
+      return { signedTransaction };
+    };
+  }, [wallet.address, privySignSolanaTx]);
+
+  // Resolves (and if missing, waits briefly / provisions) the user's connected Privy embedded Solana wallet
+  // so Anchor instructions always receive a valid `signTransaction` handler matching the fee payer address.
+  const ensurePrivySolanaSignTx = useCallback(async (): Promise<{
+    walletAddress?: string;
+    signTx?: PrivySignTransactionFn;
+  }> => {
+    const pickWallet = () =>
+      privySolanaWalletsRef.current.find((w) => w.address === wallet.address) ??
+      privySolanaWalletsRef.current[0];
+
+    let targetSolanaWallet = pickWallet();
+
+    if (!targetSolanaWallet && privyAuthenticated) {
+      // Wait briefly in case useWallets() is still hydrating
+      for (let i = 0; i < 6 && !targetSolanaWallet; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        targetSolanaWallet = pickWallet();
+      }
+    }
+
+    if (!targetSolanaWallet && privyAuthenticated && !creatingSolanaWalletRef.current) {
+      creatingSolanaWalletRef.current = true;
+      try {
+        await createPrivySolanaWallet();
+        for (let i = 0; i < 8 && !targetSolanaWallet; i++) {
+          await new Promise((r) => setTimeout(r, 200));
+          targetSolanaWallet = pickWallet();
+        }
+      } catch {
+        // Ignore if wallet already exists or creation unavailable
+      } finally {
+        creatingSolanaWalletRef.current = false;
+      }
+    }
+
+    if (!targetSolanaWallet) {
+      return {};
+    }
+
+    const signTx: PrivySignTransactionFn = async (unsignedBytes: Uint8Array) => {
+      const { signedTransaction } = await privySignSolanaTx({
+        transaction: new Uint8Array(unsignedBytes),
+        wallet: targetSolanaWallet!,
+        chain: 'solana:devnet',
+      });
+      return { signedTransaction };
+    };
+
+    return {
+      walletAddress: targetSolanaWallet.address,
+      signTx,
+    };
+  }, [wallet.address, privyAuthenticated, createPrivySolanaWallet, privySignSolanaTx]);
 
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
   const [arenaSubTab, setArenaSubTab] = useState<SocialSubTab>('arena');
@@ -236,8 +318,8 @@ export default function App() {
     warsRef.current = wars;
   }, [wars]);
 
-  // Guarded Admin settlement: executes `set_war_winner()` on Devnet, credits 0.5% of total
-  // 12h war trading volume to the winning Empire creator, and persists the 12h fee boost in Supabase.
+  // Guarded Admin settlement: executes `set_war_winner()` on Devnet and credits 0.5% of the
+  // winning Empire's own 12h war trading volume (Buy + Sell) to the winning creator. Standard fees stay 1%.
   const handleSettleWarOnChain = useCallback(
     async (warId: string): Promise<{ ok: boolean; txSignature?: string; error?: string }> => {
       if (!isAdmin || !wallet.connected || !wallet.address) {
@@ -270,8 +352,8 @@ export default function App() {
         }
       }
 
-      const totalWarVol = Math.max(0, target.challengerVolume + target.defenderVolume);
-      const rewardUsdt = winnerId ? Number((totalWarVol * 0.005).toFixed(6)) : 0;
+      const winnerWarVol = getWinnerEmpireWarVolume(target, winnerId);
+      const rewardUsdt = winnerId ? Number((winnerWarVol * 0.005).toFixed(6)) : 0;
 
       settlingWarIdsRef.current.add(warId);
       try {
@@ -279,21 +361,12 @@ export default function App() {
         let boostUntilMs = now + 12 * 60 * 60 * 1000;
 
         if (winnerId) {
-          const activeSolanaWallet =
-            privySolanaWallets.find((w) => w.address === wallet.address) ??
-            privySolanaWallets[0];
-          const privySignTx: PrivySignTransactionFn | undefined = activeSolanaWallet
-            ? (unsignedBytes) =>
-                privySignSolanaTx({
-                  transaction: new Uint8Array(unsignedBytes),
-                  wallet: activeSolanaWallet,
-                  chain: 'solana:devnet',
-                })
-            : undefined;
+          const { walletAddress: signerAddress, signTx: privySignTx } =
+            await ensurePrivySolanaSignTx();
 
           const res = await setWarWinnerOnChain({
             empireId: winnerId,
-            walletAddress: wallet.address,
+            walletAddress: signerAddress || adminActorWallet,
             embeddedSecretKey: wallet.embeddedSecretKey,
             privySignTransaction: privySignTx,
           });
@@ -358,7 +431,7 @@ export default function App() {
               ticker: winnerTicker,
               coord: winnerPlot?.coord || 'WAR',
               tradeType: 'BUY',
-              tradeUsdtAmount: totalWarVol,
+              tradeUsdtAmount: winnerWarVol,
               rewardUsdt,
               adminFeeUsdt: 0,
               poolUsdt: 0,
@@ -393,14 +466,14 @@ export default function App() {
               summary: `🏆 ${winnerName} ($${winnerTicker}) won 12H War · +${formatUsdt(
                 rewardUsdt,
                 4
-              )} (0.5%) + 12h Fee Boost`,
+              )} (0.5% of winning Empire's 12H vol)`,
             },
             ...prev.slice(0, 59),
           ]);
 
           spawnArcadePopup(
             `🏆 $${winnerTicker} WON`,
-            `+${formatUsdt(rewardUsdt, 4)} (0.5%) · 12h Fee Boost`,
+            `+${formatUsdt(rewardUsdt, 4)} (0.5% of 12H vol)`,
             'mint'
           );
         }
@@ -416,8 +489,7 @@ export default function App() {
       wallet.connected,
       wallet.address,
       wallet.embeddedSecretKey,
-      privySolanaWallets,
-      privySignSolanaTx,
+      ensurePrivySolanaSignTx,
       spawnArcadePopup,
     ]
   );
@@ -612,7 +684,7 @@ export default function App() {
 
   // Hydrate authenticated @privy-io/react-auth user & Solana embedded wallet
   useEffect(() => {
-    if (!privyReady || !privyAuthenticated || !privyUser) return;
+    if (!privyReady || !privyAuthenticated || !privyUser || !privySolanaWalletsReady) return;
     let active = true;
 
     const hydratePrivyUser = async () => {
@@ -634,8 +706,23 @@ export default function App() {
           'address' in acct
       ) as { address?: string } | undefined;
 
-      const privySolAddress =
+      let privySolAddress =
         privySolanaWallets[0]?.address || linkedSolanaAccount?.address;
+
+      // Auto-provision a real Privy embedded Solana wallet if the user does not have one yet
+      if (!privySolAddress && !creatingSolanaWalletRef.current) {
+        creatingSolanaWalletRef.current = true;
+        try {
+          const created = await createPrivySolanaWallet();
+          privySolAddress = created?.wallet?.address || privySolAddress;
+        } catch {
+          // Wallet may already exist or provisioning is blocked; fall through cleanly
+        } finally {
+          creatingSolanaWalletRef.current = false;
+        }
+      }
+
+      if (!active) return;
 
       const embedded = await createPrivyEmbeddedWalletAsync({
         method,
@@ -670,7 +757,14 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [privyReady, privyAuthenticated, privyUser, privySolanaWallets]);
+  }, [
+    privyReady,
+    privyAuthenticated,
+    privyUser,
+    privySolanaWalletsReady,
+    privySolanaWallets,
+    createPrivySolanaWallet,
+  ]);
 
   // Restore 24h persistent Supabase Auth session (Google OAuth redirect or OTP fallback)
   useEffect(() => {
@@ -1225,21 +1319,6 @@ export default function App() {
     }
   };
 
-  const getPrivySolanaSignTx = useCallback((): PrivySignTransactionFn | undefined => {
-    const activeSolanaWallet =
-      privySolanaWallets.find((w) => w.address === wallet.address) ??
-      privySolanaWallets[0];
-    if (!activeSolanaWallet) return undefined;
-    return async (unsignedBytes: Uint8Array) => {
-      const { signedTransaction } = await privySignSolanaTx({
-        transaction: new Uint8Array(unsignedBytes),
-        wallet: activeSolanaWallet,
-        chain: 'solana:devnet',
-      });
-      return { signedTransaction };
-    };
-  }, [privySolanaWallets, wallet.address, privySignSolanaTx]);
-
   // Signs via Privy `signTransaction` (chain: 'solana:devnet') and broadcasts directly to Devnet RPC
   const getPrivySolanaSigner = useCallback((): PrivySignAndSendFn | undefined => {
     const signTx = getPrivySolanaSignTx();
@@ -1364,13 +1443,16 @@ export default function App() {
     // before sending any initial `buy_shares` transaction.
     const resolvedAdminWallet =
       adminWallet || (isAdmin ? creatorAddress : '') || OFFICIAL_ADMIN_WALLET;
+    const { walletAddress: privyCreateWalletAddr, signTx: privyCreateSignTx } =
+      await ensurePrivySolanaSignTx();
+    const activeCreatorSignerAddr = privyCreateWalletAddr || creatorAddress;
     try {
       const createdRes = await createEmpireOnChain({
         empireId: coinId,
-        walletAddress: creatorAddress,
+        walletAddress: activeCreatorSignerAddr,
         adminWallet: resolvedAdminWallet,
         embeddedSecretKey: wallet.embeddedSecretKey,
-        privySignTransaction: getPrivySolanaSignTx(),
+        privySignTransaction: privyCreateSignTx,
       });
       confirmedCreatePda = createdRes.poolPda;
       onChainCreated = true;
@@ -1462,11 +1544,11 @@ export default function App() {
         const buyRes = await buySharesOnChain({
           empireId: coinId,
           amount: buyLamports,
-          creatorWallet: creatorAddress,
+          creatorWallet: activeCreatorSignerAddr,
           adminWallet: resolvedAdminWallet,
-          walletAddress: creatorAddress,
+          walletAddress: activeCreatorSignerAddr,
           embeddedSecretKey: wallet.embeddedSecretKey,
-          privySignTransaction: getPrivySolanaSignTx(),
+          privySignTransaction: privyCreateSignTx,
         });
         confirmedSplitTxSignature = buyRes.txSignature;
       } catch (err) {
@@ -1780,8 +1862,10 @@ export default function App() {
       plot.creatorWallet || plot.ownerWallet || resolvedAdminWallet;
 
     // 1. Execute and strictly confirm `buy_shares(amount)` on our Devnet Anchor contract
-    // using the user's built-in Privy Embedded Wallet (0.3%/0.7% normal or 0.5%/0.5% War Winner).
+    // using the user's built-in Privy Embedded Wallet (strict 1.0% fee: 0.3% Creator / 0.7% Admin).
     const buyLamports = BigInt(Math.max(1, Math.round(buySolAmount * 1_000_000_000)));
+    const { walletAddress: privyBuyWalletAddr, signTx: privyBuySignTx } =
+      await ensurePrivySolanaSignTx();
     let signedRes;
     try {
       const contractRes = await buySharesOnChain({
@@ -1789,9 +1873,9 @@ export default function App() {
         amount: buyLamports,
         creatorWallet: resolvedCreatorWallet,
         adminWallet: resolvedAdminWallet,
-        walletAddress: wallet.address,
+        walletAddress: privyBuyWalletAddr || wallet.address,
         embeddedSecretKey: wallet.embeddedSecretKey,
-        privySignTransaction: getPrivySolanaSignTx(),
+        privySignTransaction: privyBuySignTx,
       });
       signedRes = { txSignature: contractRes.txSignature };
     } catch (err) {
@@ -2069,6 +2153,8 @@ export default function App() {
     const sellLamports = BigInt(
       Math.max(1, Math.round((quote.grossPayoutUsdt / activeSellSolUsdPrice) * 1_000_000_000))
     );
+    const { walletAddress: privySellWalletAddr, signTx: privySellSignTx } =
+      await ensurePrivySolanaSignTx();
     let signedRes;
     try {
       const contractRes = await sellSharesOnChain({
@@ -2076,9 +2162,9 @@ export default function App() {
         amount: sellLamports,
         creatorWallet: resolvedCreatorWallet,
         adminWallet: resolvedAdminWallet,
-        walletAddress: wallet.address,
+        walletAddress: privySellWalletAddr || wallet.address,
         embeddedSecretKey: wallet.embeddedSecretKey,
-        privySignTransaction: getPrivySolanaSignTx(),
+        privySignTransaction: privySellSignTx,
       });
       signedRes = { txSignature: contractRes.txSignature };
     } catch (err) {

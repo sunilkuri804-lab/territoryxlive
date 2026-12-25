@@ -43,7 +43,7 @@ export interface Plot {
   iconId?: string;
   ownerWallet: string;
   creatorWallet: string; // Permanently stored Solana address
-  creatorRewardsEarned: number; // Cumulative 0.3% (or 0.5% War Winner) Creator Rewards earned
+  creatorRewardsEarned: number; // Cumulative 0.3% Creator Rewards + 1v1 War victory rewards earned
   totalSupply: number; // Fixed 1,000,000,000 shares (NO SPL token created)
   adminFreeShares: number; // 20,000,000 (2% allocated to ADMIN_WALLET; hidden from normal users)
   circulatingCurveShares: number; // shares bought along bonding curve (out of 980M pool)
@@ -62,7 +62,7 @@ export interface Plot {
   // Live Anchor Smart Contract fields (Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa)
   poolPda?: string;
   empireIdU64?: string;
-  warBoostUntil?: number; // unix ms when 12H 0.5% fee boost expires
+  warBoostUntil?: number; // unix ms when 12H War Champion badge expires
   onChainCreated?: boolean;
 }
 
@@ -98,8 +98,8 @@ export interface CreatorRewardEntry {
   coord: string;
   tradeType: 'BUY' | 'SELL';
   tradeUsdtAmount: number;
-  rewardUsdt: number; // 0.3% normal / 0.5% War Winner
-  adminFeeUsdt: number; // 0.7% normal / 0.5% War Winner
+  rewardUsdt: number; // 0.3% trade fee (or 0.5% of winning Empire's 12H war volume)
+  adminFeeUsdt: number; // 0.7% Admin Fee
   poolUsdt: number; // 99.0% Pool
   creatorWallet: string;
   traderWallet: string;
@@ -111,7 +111,7 @@ export interface AdminLedgerEntry {
   id: string;
   source: 'TX_TAX';
   timestamp: number;
-  usdtAmount: number; // 0.7% Admin Fee (0.5% during War Winner boost)
+  usdtAmount: number; // 0.7% Admin Fee
   plotCoord: string;
   empireName: string;
   fromWallet: string;

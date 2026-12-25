@@ -1,17 +1,27 @@
 import { ADMIN_FEE_PCT, CREATOR_REWARD_PCT, TOTAL_TRADE_FEE_PCT } from '../config/constants';
 import { EmpireWar, EmpireWarFeeProfile } from '../types/war';
 
-export const CHAMPION_CREATOR_FEE_PCT = 0.005; // 0.5% to War Champion for 12H
-export const CHAMPION_ADMIN_FEE_PCT = 0.005; // 0.5% to ADMIN_FEE_WALLET when Champion trades
-export const WAR_VICTORY_VOLUME_REWARD_PCT = 0.005; // 0.5% of total 12h war trading volume
+export const CHAMPION_CREATOR_FEE_PCT = CREATOR_REWARD_PCT; // Standard 0.3% Creator (no extra post-win fee)
+export const CHAMPION_ADMIN_FEE_PCT = ADMIN_FEE_PCT; // Standard 0.7% Admin (1.0% total always)
+export const WAR_VICTORY_VOLUME_REWARD_PCT = 0.005; // 0.5% of the winning Empire's 12h war share trading volume (Buy + Sell)
 
 /**
- * Computes the effective fee split for an Empire at timestamp `now`:
- * - Active 👑 War Champion (`(status === 'ended' || status === 'settled') && winnerId === empireId && championUntil > now`,
- *   OR persisted `empireWarBoostUntil > now` from Supabase `empires.war_boost_until`):
- *     0.5% Creator / 0.5% Admin (1.0% total)
- * - Everyone else (loser, tied, non-war, or expired crown):
- *     0.3% Creator / 0.7% Admin (1.0% total)
+ * Returns the winning Empire's own share trading volume (Buy + Sell) during a 12-hour war window.
+ */
+export function getWinnerEmpireWarVolume(
+  war: Pick<EmpireWar, 'challengerId' | 'defenderId' | 'challengerVolume' | 'defenderVolume'>,
+  winnerId?: string | null
+): number {
+  if (!winnerId) return 0;
+  if (winnerId === war.challengerId) return Math.max(0, Number(war.challengerVolume || 0));
+  if (winnerId === war.defenderId) return Math.max(0, Number(war.defenderVolume || 0));
+  return 0;
+}
+
+/**
+ * Standard trading fees are ALWAYS strictly 1.0% total (0.7% Admin + 0.3% Creator).
+ * Winning a 12H War grants a cosmetic Champion badge and a one-time victory reward of
+ * 0.5% of the winning Empire's share trading volume during that 12H war — NO post-win fee boost.
  */
 export function resolveEmpireFeeProfile(
   empireId: string,
@@ -21,7 +31,7 @@ export function resolveEmpireFeeProfile(
 ): EmpireWarFeeProfile {
   let latestChampionUntil =
     empireWarBoostUntil && empireWarBoostUntil > now ? empireWarBoostUntil : 0;
-  let championWarId: string | null = latestChampionUntil > now ? 'onchain-boost' : null;
+  let championWarId: string | null = latestChampionUntil > now ? 'onchain-champion' : null;
 
   for (const war of wars) {
     if (
@@ -36,24 +46,13 @@ export function resolveEmpireFeeProfile(
     }
   }
 
-  if (championWarId && latestChampionUntil > now) {
-    return {
-      isChampion: true,
-      creatorFeePct: CHAMPION_CREATOR_FEE_PCT,
-      adminFeePct: CHAMPION_ADMIN_FEE_PCT,
-      totalFeePct: TOTAL_TRADE_FEE_PCT,
-      championUntil: latestChampionUntil,
-      championWarId,
-    };
-  }
-
   return {
-    isChampion: false,
+    isChampion: Boolean(championWarId && latestChampionUntil > now),
     creatorFeePct: CREATOR_REWARD_PCT,
     adminFeePct: ADMIN_FEE_PCT,
     totalFeePct: TOTAL_TRADE_FEE_PCT,
-    championUntil: null,
-    championWarId: null,
+    championUntil: latestChampionUntil > now ? latestChampionUntil : null,
+    championWarId: latestChampionUntil > now ? championWarId : null,
   };
 }
 

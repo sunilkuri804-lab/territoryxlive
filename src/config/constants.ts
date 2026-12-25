@@ -118,15 +118,17 @@ export const ADMIN_INITIAL_SHARES = 20_000_000;
 export const BONDING_CURVE_CAP_SHARES = 980_000_000;
 export const MINT_FEE_USDT = 0;
 
-// Trade Fee Split (1.0% total):
-//   - Normal:     0.3% Creator + 0.7% Admin
-//   - War Winner: 0.5% War Winner (12H / 43,200s) + 0.5% Admin
+// Trade Fee Split (1.0% total, strictly fixed on every Buy & Sell):
+//   - Creator: 0.3%
+//   - Admin:   0.7%
+// 1v1 Empire War Winner Rule (one-time victory reward when 12H war ends):
+//   - Winning Empire creator receives 0.5% of the winning Empire's share trading volume (Buy + Sell) during that 12H war window.
 export const TOTAL_TRADE_FEE_PCT = 0.01;
 export const ADMIN_FEE_PCT = 0.007;
 export const CREATOR_REWARD_PCT = 0.003;
-export const WAR_WINNER_CREATOR_FEE_PCT = 0.005;
-export const WAR_WINNER_ADMIN_FEE_PCT = 0.005;
-export const WAR_BOOST_DURATION_SECONDS = 43_200; // 12 hours
+export const WAR_WINNER_CREATOR_FEE_PCT = CREATOR_REWARD_PCT;
+export const WAR_WINNER_ADMIN_FEE_PCT = ADMIN_FEE_PCT;
+export const WAR_BOOST_DURATION_SECONDS = 43_200; // 12 hours (war duration / badge window)
 export const POOL_NET_PCT = 0.99;
 export const TX_TAX_PCT = ADMIN_FEE_PCT;
 export const REFERRAL_COMMISSION_PCT = 0.0;
