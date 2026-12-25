@@ -574,7 +574,7 @@ export const MintModal: React.FC<MintModalProps> = ({
             </div>
 
             {error && (
-              <div className="px-3 py-2 rounded-xl bg-[#f87171]/15 border border-[#f87171]/35 text-xs text-rose-200">
+              <div className="px-3 py-2 rounded-xl bg-[#f87171]/15 border border-[#f87171]/35 text-[11px] font-mono text-rose-200 whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
                 {error}
               </div>
             )}

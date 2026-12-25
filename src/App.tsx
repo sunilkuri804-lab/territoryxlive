@@ -231,14 +231,14 @@ export default function App() {
         void syncWarToBackend(settled);
         if (settled.winnerId && wallet.connected && wallet.address) {
           const winnerId = settled.winnerId;
-          const signerWallet =
+          const activeSolanaWallet =
             privySolanaWallets.find((w) => w.address === wallet.address) ??
             privySolanaWallets[0];
-          const privySignTx: PrivySignTransactionFn | undefined = signerWallet
-            ? (txBytes) =>
+          const privySignTx: PrivySignTransactionFn | undefined = activeSolanaWallet
+            ? (unsignedBytes) =>
                 privySignSolanaTx({
-                  transaction: txBytes,
-                  wallet: signerWallet,
+                  transaction: new Uint8Array(unsignedBytes),
+                  wallet: activeSolanaWallet,
                   chain: 'solana:devnet',
                 })
             : undefined;
@@ -956,14 +956,14 @@ export default function App() {
   };
 
   const getPrivySolanaSignTx = useCallback((): PrivySignTransactionFn | undefined => {
-    const matchedPrivyWallet =
+    const activeSolanaWallet =
       privySolanaWallets.find((w) => w.address === wallet.address) ??
       privySolanaWallets[0];
-    if (!matchedPrivyWallet) return undefined;
-    return async (txBytes: Uint8Array) => {
+    if (!activeSolanaWallet) return undefined;
+    return async (unsignedBytes: Uint8Array) => {
       const { signedTransaction } = await privySignSolanaTx({
-        transaction: txBytes,
-        wallet: matchedPrivyWallet,
+        transaction: new Uint8Array(unsignedBytes),
+        wallet: activeSolanaWallet,
         chain: 'solana:devnet',
       });
       return { signedTransaction };

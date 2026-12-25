@@ -407,31 +407,114 @@ async function sendAnchorTxWithPrivy(params: {
   tx.feePayer = payerPubkey;
   tx.recentBlockhash = blockhashInfo.blockhash;
 
-  const formatWithLogs = async (err: unknown): Promise<Error> => {
-    if (err instanceof SendTransactionError) {
-      let logs: string[] = [];
-      try {
-        const fetched = await err.getLogs(connection);
-        if (Array.isArray(fetched)) logs = fetched;
-      } catch {
-        logs = Array.isArray(err.logs) ? err.logs : [];
-      }
-      const base = err.message || 'Solana transaction failed.';
-      return new Error(
-        logs.length > 0 ? `${base}\nLogs:\n${logs.join('\n')}` : base
+  const safeStringify = (value: unknown): string => {
+    const seen = new WeakSet<object>();
+    try {
+      return JSON.stringify(
+        value,
+        (_key, v: unknown) => {
+          if (typeof v === 'bigint') return v.toString();
+          if (v && typeof v === 'object') {
+            if (seen.has(v as object)) return '[Circular]';
+            seen.add(v as object);
+            if (v instanceof Error) {
+              const out: Record<string, unknown> = {};
+              for (const prop of Object.getOwnPropertyNames(v)) {
+                out[prop] = (v as unknown as Record<string, unknown>)[prop];
+              }
+              return out;
+            }
+          }
+          return v;
+        }
       );
+    } catch {
+      return String(value);
     }
-    return new Error(formatSolanaTxError(err));
   };
 
-  // Primary path: Sign with Privy's `signTransaction` (chain: 'solana:devnet'),
+  const formatWithLogs = async (err: unknown): Promise<Error> => {
+    const errRecord = (err && typeof err === 'object' ? err : {}) as Record<string, unknown>;
+    let fetchedLogs: string[] = [];
+    if (err instanceof SendTransactionError) {
+      try {
+        const res = await err.getLogs(connection);
+        if (Array.isArray(res)) fetchedLogs = res;
+      } catch {
+        fetchedLogs = Array.isArray(err.logs) ? err.logs : [];
+      }
+    } else if (Array.isArray(errRecord.logs)) {
+      fetchedLogs = errRecord.logs.map((l) => String(l));
+    } else if (
+      errRecord.context &&
+      typeof errRecord.context === 'object' &&
+      Array.isArray((errRecord.context as Record<string, unknown>).logs)
+    ) {
+      fetchedLogs = ((errRecord.context as Record<string, unknown>).logs as unknown[]).map((l) =>
+        String(l)
+      );
+    }
+
+    const base =
+      err instanceof Error
+        ? err.message
+        : typeof errRecord.message === 'string'
+          ? errRecord.message
+          : formatSolanaTxError(err);
+
+    const cause = errRecord.cause;
+    const context = errRecord.context;
+    const rawSerialized = safeStringify(err);
+    const parts: string[] = [base || 'Solana transaction failed.'];
+    if (fetchedLogs.length > 0) {
+      parts.push(`Logs:\n${fetchedLogs.join('\n')}`);
+    } else {
+      parts.push('Logs: []');
+    }
+    if (context !== undefined) {
+      parts.push(`Context: ${safeStringify(context)}`);
+    }
+    if (cause !== undefined) {
+      parts.push(`Cause: ${safeStringify(cause)}`);
+    }
+    if (rawSerialized && rawSerialized !== '{}' && rawSerialized !== '""') {
+      parts.push(`Details: ${rawSerialized}`);
+    }
+    return new Error(parts.join('\n'));
+  };
+
+  // Run Devnet simulation directly against https://api.devnet.solana.com before signing
+  // so any Anchor account or instruction error logs are captured right away.
+  const runPreflightSimulation = async () => {
+    try {
+      const sim = await connection.simulateTransaction(tx);
+      if (sim.value?.err) {
+        const simLogs = Array.isArray(sim.value.logs) ? sim.value.logs : [];
+        const parts = [
+          `Solana Devnet simulation failed: ${safeStringify(sim.value.err)}`,
+          simLogs.length > 0 ? `Logs:\n${simLogs.join('\n')}` : 'Logs: []',
+          `Simulation: ${safeStringify(sim.value)}`,
+        ];
+        throw new Error(parts.join('\n'));
+      }
+    } catch (simErr) {
+      if (simErr instanceof Error && simErr.message.startsWith('Solana Devnet simulation failed:')) {
+        throw simErr;
+      }
+      throw await formatWithLogs(simErr);
+    }
+  };
+
+  // Primary path: Simulate on Devnet, sign with Privy's `signTransaction` (chain: 'solana:devnet'),
   // then broadcast directly to https://api.devnet.solana.com via sendRawTransaction.
   if (privySignTransaction) {
     try {
-      const unsignedBytes = await tx.serialize({
+      await runPreflightSimulation();
+      const serialized = await tx.serialize({
         requireAllSignatures: false,
         verifySignatures: false,
       });
+      const unsignedBytes = new Uint8Array(serialized);
       const { signedTransaction } = await privySignTransaction(unsignedBytes);
       const sig = await connection.sendRawTransaction(signedTransaction, {
         skipPreflight: false,
@@ -446,6 +529,9 @@ async function sendAnchorTxWithPrivy(params: {
       });
       return sig;
     } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Solana Devnet simulation failed:')) {
+        throw err;
+      }
       throw await formatWithLogs(err);
     }
   }
@@ -467,6 +553,7 @@ async function sendAnchorTxWithPrivy(params: {
     const rawBytes = await tx.serialize();
 
     try {
+      await runPreflightSimulation();
       const sig = await connection.sendRawTransaction(rawBytes, {
         skipPreflight: false,
         preflightCommitment: 'confirmed',
@@ -480,6 +567,9 @@ async function sendAnchorTxWithPrivy(params: {
       });
       return sig;
     } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Solana Devnet simulation failed:')) {
+        throw err;
+      }
       throw await formatWithLogs(err);
     }
   }
