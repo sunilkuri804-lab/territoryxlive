@@ -59,7 +59,7 @@ export interface Plot {
   createdAt?: number;
   lastTradedAt?: number;
   lastTradeSide?: 'buy' | 'sell';
-  // Live Anchor Smart Contract fields (Ew2JdYNXXiyFfXnhLByF5W1icYrdrCcS8jWXbwahFiDa)
+  // Live Anchor Smart Contract fields (Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa)
   poolPda?: string;
   empireIdU64?: string;
   warBoostUntil?: number; // unix ms when 12H 0.5% fee boost expires

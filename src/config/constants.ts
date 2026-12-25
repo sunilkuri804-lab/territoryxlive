@@ -63,18 +63,13 @@ export function setActiveAdminWallet(address: string): void {
 }
 
 // Live Deployed Custom Anchor Smart Contract on Solana Devnet
-export const PROGRAM_ID = 'Ew2JdYNXXiyFfXnhLByF5W1icYrdrCcS8jWXbwahFiDa';
+export const PROGRAM_ID = 'Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa';
 export const TERRITORY_PROGRAM_SHORT = 'Ew2J...FiDa';
 export const PROGRAM_SHORT = TERRITORY_PROGRAM_SHORT;
 export const SOLANA_NETWORK = 'devnet' as const;
-export const SOLANA_DEVNET_RPC_URL =
-  import.meta.env.VITE_SOLANA_DEVNET_RPC || 'https://api.devnet.solana.com';
-
-// Primary RPC endpoint (Solana Devnet for live smart contract calls)
-export const SOLANA_RPC_URL =
-  import.meta.env.VITE_SOLANA_DEVNET_RPC ||
-  import.meta.env.VITE_SOLANA_RPC ||
-  'https://api.devnet.solana.com';
+// Hardcoded Solana Devnet RPC so no environment variable can redirect transactions to Mainnet
+export const SOLANA_DEVNET_RPC_URL = 'https://api.devnet.solana.com';
+export const SOLANA_RPC_URL = 'https://api.devnet.solana.com';
 
 // Solana Two-Currency Configuration (USDC & SOL)
 export const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';

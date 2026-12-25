@@ -5,8 +5,6 @@ import {
   BONDING_CURVE_CAP_SHARES,
   getAdminWallet,
   MIN_SOL_FOR_GAS,
-  PROGRAM_ID as CONFIG_PROGRAM_ID,
-  SOLANA_DEVNET_RPC_URL,
   TERRITORY_PROGRAM_SHORT as CONFIG_PROGRAM_SHORT,
   TOTAL_PLOT_SUPPLY,
   WAR_BOOST_DURATION_SECONDS as CONFIG_WAR_BOOST_DURATION_SECONDS,
@@ -14,7 +12,7 @@ import {
 import { decodeBase58, encodeBase58 } from '../utils/embeddedWallet';
 import { confirmSolanaTransactionOnChain, formatSolanaTxError, type PrivySignAndSendFn } from '../utils/solanaSplitTx';
 
-export const PROGRAM_ID = CONFIG_PROGRAM_ID; // 'Ew2JdYNXXiyFfXnhLByF5W1icYrdrCcS8jWXbwahFiDa'
+export const PROGRAM_ID = 'Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa';
 export const PROGRAM_SHORT = CONFIG_PROGRAM_SHORT; // 'Ew2J...FiDa'
 export const SYSTEM_PROGRAM_ID = '11111111111111111111111111111111';
 export const OFFICIAL_ADMIN_WALLET = '4rdqPB3nJjpVGhFr3iyrtypXTKcMjShQfptb9Do4hoF1';
@@ -24,10 +22,7 @@ export const ADMIN_SHARE_COUNT = CONFIG_ADMIN_INITIAL_SHARES; // 20,000,000 (2%)
 export const CURVE_POOL_SHARE_COUNT = BONDING_CURVE_CAP_SHARES; // 980,000,000 (98%)
 export const WAR_BOOST_DURATION_SECONDS = CONFIG_WAR_BOOST_DURATION_SECONDS; // 43,200 (12H)
 
-export const SOLANA_DEVNET_RPCS = [
-  SOLANA_DEVNET_RPC_URL,
-  'https://api.devnet.solana.com',
-].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
+export const SOLANA_DEVNET_RPCS = ['https://api.devnet.solana.com'];
 
 export interface EmpirePoolPdaInfo {
   pda: string;
@@ -158,7 +153,7 @@ async function buildAnchorInstructionData(
 /**
  * Derives an Empire's locked pool PDA using the exact seed:
  *   ["empire", empire_id.to_le_bytes()]
- * against Program ID `Ew2JdYNXXiyFfXnhLByF5W1icYrdrCcS8jWXbwahFiDa`.
+ * against Program ID `Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
  */
 export async function deriveEmpirePoolPda(
   empireId: string | number | bigint
@@ -191,7 +186,7 @@ export async function deriveEmpirePoolPda(
 
 /**
  * Derives the global `platform_config` PDA using exact seed `["config"]`
- * against Program ID `Ew2JdYNXXiyFfXnhLByF5W1icYrdrCcS8jWXbwahFiDa`.
+ * against Program ID `Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
  */
 export async function derivePlatformConfigPda(): Promise<{ pda: string; bump: number }> {
   if (cachedConfigPda) return cachedConfigPda;
@@ -704,7 +699,7 @@ export async function createEmpireOnChain(params: {
 /**
  * 2) `buy_shares(amount)`
  * Sends an on-chain buy instruction via Privy Embedded Solana Wallet directly to
- * `Ew2JdYNXXiyFfXnhLByF5W1icYrdrCcS8jWXbwahFiDa`.
+ * `Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
  * Fee split enforced by contract:
  *   - Normal:     0.3% Creator + 0.7% Admin (in-app Privy wallet)
  *   - War Winner: 0.5% War Winner (12H) + 0.5% Admin (in-app Privy wallet)
@@ -777,7 +772,7 @@ export async function buySharesOnChain(params: {
 /**
  * 3) `sell_shares(amount)`
  * Sends an on-chain sell instruction via Privy Embedded Solana Wallet directly to
- * `Ew2JdYNXXiyFfXnhLByF5W1icYrdrCcS8jWXbwahFiDa`.
+ * `Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa`.
  */
 export async function sellSharesOnChain(params: {
   empireId: string | number | bigint;
@@ -846,7 +841,7 @@ export async function sellSharesOnChain(params: {
 
 /**
  * 4) `set_war_winner()`
- * Calls the on-chain instruction on `Ew2JdYNXXiyFfXnhLByF5W1icYrdrCcS8jWXbwahFiDa`
+ * Calls the on-chain instruction on `Ew2JdYNXXiyFfXnhL8yF5W1icYrdrCcS8jWXbwahFiDa`
  * to activate the 12-hour (43,200 seconds) 0.5% fee boost for the winning Empire of a 1v1 War.
  */
 export async function setWarWinnerOnChain(params: {

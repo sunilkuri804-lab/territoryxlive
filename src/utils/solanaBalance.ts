@@ -1,15 +1,9 @@
 import {
-  SOLANA_DEVNET_RPC_URL,
-  SOLANA_RPC_URL,
   SOLANA_USDC_DECIMALS,
   SOLANA_USDC_MINT,
 } from '../config/constants';
 
-const FALLBACK_RPCS = [
-  SOLANA_DEVNET_RPC_URL,
-  'https://api.devnet.solana.com',
-  SOLANA_RPC_URL,
-].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
+const FALLBACK_RPCS = ['https://api.devnet.solana.com'];
 
 interface JsonRpcParsedTokenAccount {
   account?: {
