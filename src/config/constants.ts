@@ -5,8 +5,8 @@ export const PRIVY_APP_ID =
   import.meta.env.VITE_PRIVY_APP_ID || 'cmxpppzdn00il0gl7dp9vqpf7';
 
 // Strict Admin-Only Access Control Identity
-// The official ADMIN_WALLET is dynamically set to the built-in in-app Privy Solana wallet
-// generated when sunilkuri804@gmail.com logs in (never a hardcoded external address).
+// ONLY this single Solana wallet address can see the Admin Crown or access the Admin Dashboard.
+export const OFFICIAL_ADMIN_WALLET = 'Ux5pVkJVC5LV6Xqk48j7F8Siu8kJ3ymbT7hto9PDJAs';
 export const ADMIN_EMAIL = 'sunilkuri804@gmail.com';
 export const ADMIN_WALLET_STORAGE_KEY = 'territory_admin_wallet';
 
@@ -31,36 +31,35 @@ function readCachedAdminWallet(): string {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const saved = (window.localStorage.getItem(ADMIN_WALLET_STORAGE_KEY) || '').trim();
-      if (isLegacyPurgedWallet(saved)) {
-        window.localStorage.removeItem(ADMIN_WALLET_STORAGE_KEY);
-        return '';
+      if (saved !== OFFICIAL_ADMIN_WALLET) {
+        window.localStorage.setItem(ADMIN_WALLET_STORAGE_KEY, OFFICIAL_ADMIN_WALLET);
       }
-      return saved;
     }
   } catch {
     // ignore storage errors
   }
-  return '';
+  return OFFICIAL_ADMIN_WALLET;
 }
 
 let activeAdminWallet = readCachedAdminWallet();
 
 export function getAdminWallet(): string {
-  return activeAdminWallet;
+  return OFFICIAL_ADMIN_WALLET;
 }
 
 export function setActiveAdminWallet(address: string): void {
   const normalized = (address ?? '').trim();
-  if (!normalized || normalized.length < 32 || isLegacyPurgedWallet(normalized)) return;
-  activeAdminWallet = normalized;
+  if (normalized !== OFFICIAL_ADMIN_WALLET) return;
+  activeAdminWallet = OFFICIAL_ADMIN_WALLET;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(ADMIN_WALLET_STORAGE_KEY, normalized);
+      window.localStorage.setItem(ADMIN_WALLET_STORAGE_KEY, OFFICIAL_ADMIN_WALLET);
     }
   } catch {
     // ignore storage errors
   }
 }
+void activeAdminWallet;
 
 // Live Deployed Custom Anchor Smart Contract on Solana Devnet
 export const PROGRAM_ID = 'Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa';
@@ -96,16 +95,10 @@ export function isSafeImageUrl(url?: string | null): boolean {
 }
 
 export function isAdminIdentity(
-  email?: string | null,
+  _email?: string | null,
   walletAddress?: string | null
 ): boolean {
-  const normalizedEmail = (email ?? '').trim().toLowerCase();
-  if (normalizedEmail === ADMIN_EMAIL.toLowerCase()) {
-    return true;
-  }
-  const normalizedWallet = (walletAddress ?? '').trim();
-  const currentAdmin = getAdminWallet();
-  return Boolean(normalizedWallet && currentAdmin && normalizedWallet === currentAdmin);
+  return (walletAddress ?? '').trim() === OFFICIAL_ADMIN_WALLET;
 }
 
 // Deployed Anchor Smart Contract Rules (NO SPL Token, NO DEX Graduation)

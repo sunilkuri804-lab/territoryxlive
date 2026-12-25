@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   ADMIN_EMAIL,
+  OFFICIAL_ADMIN_WALLET,
   ADMIN_INITIAL_SHARES,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
@@ -86,9 +87,9 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
   const [copied, setCopied] = useState(false);
   const [payoutPhantom, setPayoutPhantom] = useState<string>(() => {
     try {
-      return localStorage.getItem(PAYOUT_KEY) || adminWallet || '';
+      return localStorage.getItem(PAYOUT_KEY) || '';
     } catch {
-      return adminWallet || '';
+      return '';
     }
   });
   const [feeWithdrawing, setFeeWithdrawing] = useState(false);
@@ -96,7 +97,7 @@ export const AdminVault: React.FC<AdminVaultProps> = ({
   const [feeSuccessSig, setFeeSuccessSig] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
-  const displayWallet = adminWallet || '';
+  const displayWallet = OFFICIAL_ADMIN_WALLET || adminWallet || '';
   const shortWallet = displayWallet ? shortenAddress(displayWallet) : 'In-App Wallet';
   const availableToWithdrawUsdt = Math.max(
     0,

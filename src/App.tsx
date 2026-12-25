@@ -237,7 +237,7 @@ export default function App() {
   }, [getSortedEmbeddedSolanaAccounts]);
 
   // Wallet selection priority (for both `useWallets()` and `signTransaction`):
-  // 1) ALWAYS OFFICIAL_ADMIN_WALLET (4rdqPB3nJjpVGhFr3iyrtypXTKcMjShQfptb9Do4hoF1) if present
+  // 1) ALWAYS OFFICIAL_ADMIN_WALLET (Ux5pVkJVC5LV6Xqk48j7F8Siu8kJ3ymbT7hto9PDJAs) if present
   // 2) First Privy embedded Solana wallet sorted by `walletIndex` ascending (`walletIndex === 0`)
   // 3) Remaining embedded wallets in ascending `walletIndex` order
   // 4) Cached preferred wallet / `wallets[0]`
@@ -1015,6 +1015,9 @@ export default function App() {
         const isPlatformAdminWallet = wallet.address === OFFICIAL_ADMIN_WALLET;
         const normalized: Record<string, UserHolding> = {};
         for (const [eid, h] of Object.entries(remoteHoldings)) {
+          if (!isPlatformAdminWallet && h.totalInvestedUsdt <= 0) {
+            continue;
+          }
           const tradeableShares = isPlatformAdminWallet
             ? Math.max(0, h.shares - ADMIN_ALLOCATED_SHARES)
             : h.shares;
@@ -1247,12 +1250,14 @@ export default function App() {
         if (!active) return;
         if (wallet.address && incoming.walletAddress === wallet.address) {
           const isPlatformAdminWallet = wallet.address === OFFICIAL_ADMIN_WALLET;
+          const isStaleNonAdminGrant =
+            !isPlatformAdminWallet && incoming.totalInvestedUsdt <= 0;
           const tradeableShares = isPlatformAdminWallet
             ? Math.max(0, incoming.shares - ADMIN_ALLOCATED_SHARES)
             : incoming.shares;
           setHoldings((prev) => {
             const next = { ...prev };
-            if (tradeableShares <= 0.0001) {
+            if (isStaleNonAdminGrant || tradeableShares <= 0.0001) {
               delete next[incoming.empireId];
             } else {
               next[incoming.empireId] = {
@@ -1586,8 +1591,7 @@ export default function App() {
 
     // 1. Execute `create_empire(empire_id)` as its own confirmed transaction on Solana Devnet
     // before sending any initial `buy_shares` transaction.
-    const resolvedAdminWallet =
-      adminWallet || (isAdmin ? creatorAddress : '') || OFFICIAL_ADMIN_WALLET;
+    const resolvedAdminWallet = OFFICIAL_ADMIN_WALLET;
     const { walletAddress: privyCreateWalletAddr, signTx: privyCreateSignTx } =
       await ensurePrivySolanaSignTx();
     const activeCreatorSignerAddr = privyCreateWalletAddr || creatorAddress;
@@ -2002,7 +2006,7 @@ export default function App() {
       return { ok: false, error: 'No bonding curve shares available for this amount.' };
     }
 
-    const resolvedAdminWallet = adminWallet || OFFICIAL_ADMIN_WALLET;
+    const resolvedAdminWallet = OFFICIAL_ADMIN_WALLET;
     const resolvedCreatorWallet =
       plot.creatorWallet || plot.ownerWallet || resolvedAdminWallet;
 
@@ -2284,7 +2288,7 @@ export default function App() {
 
     // 1. Execute and strictly confirm `sell_shares(amount)` on our Devnet Anchor contract
     // using the user's built-in Privy Embedded Wallet.
-    const resolvedAdminWallet = adminWallet || OFFICIAL_ADMIN_WALLET;
+    const resolvedAdminWallet = OFFICIAL_ADMIN_WALLET;
     const resolvedCreatorWallet =
       plot.creatorWallet || plot.ownerWallet || resolvedAdminWallet;
     const activeSellSolUsdPrice =
@@ -2599,12 +2603,44 @@ export default function App() {
     }
 
     try {
+      const { walletAddress: privyWithdrawAddr, signTx: privyWithdrawSignTx } =
+        await ensurePrivySolanaSignTx();
+      const privySignAndSend: PrivySignAndSendFn | undefined = privyWithdrawSignTx
+        ? async (txBytes: Uint8Array) => {
+            const { signedTransaction } = await privyWithdrawSignTx(txBytes);
+            const { Connection, SendTransactionError } = await import('@solana/web3.js');
+            const connection = new Connection(SOLANA_DEVNET_RPCS[0], 'confirmed');
+            try {
+              const sig = await connection.sendRawTransaction(signedTransaction, {
+                skipPreflight: false,
+                preflightCommitment: 'confirmed',
+                maxRetries: 3n,
+              });
+              return { signature: decodeBase58(sig) };
+            } catch (err) {
+              if (err instanceof SendTransactionError) {
+                let logs: string[] = [];
+                try {
+                  const fetched = await err.getLogs(connection);
+                  if (Array.isArray(fetched)) logs = fetched;
+                } catch {
+                  logs = Array.isArray(err.logs) ? err.logs : [];
+                }
+                throw new Error(
+                  logs.length > 0 ? `${err.message}\nLogs:\n${logs.join('\n')}` : err.message
+                );
+              }
+              throw err;
+            }
+          }
+        : getPrivySolanaSigner();
+
       const { txSignature } = await executeVerifiedWithdrawSolTx({
-        walletAddress: wallet.address,
+        walletAddress: privyWithdrawAddr || wallet.address,
         destinationAddress: toAddress.trim(),
         amountSol,
         embeddedSecretKey: wallet.embeddedSecretKey,
-        privySignAndSend: getPrivySolanaSigner(),
+        privySignAndSend,
         fallbackSol: wallet.solBalance ?? 0,
         fallbackUsdc: wallet.usdtBalance,
       });
@@ -2966,7 +3002,7 @@ export default function App() {
               <AdminVault
                 plots={plots}
                 adminHoldings={adminHoldings}
-                adminWallet={wallet.address || adminWallet}
+                adminWallet={OFFICIAL_ADMIN_WALLET}
                 solBalance={wallet.solBalance ?? 0}
                 usdcBalance={wallet.usdtBalance}
                 solUsdPrice={solUsdPrice}
@@ -3104,7 +3140,7 @@ export default function App() {
           onClose={() => navigateBackOneStep(() => setIsAdminTreasuryModalOpen(false))}
           plots={plots}
           adminHoldings={adminHoldings}
-          adminWallet={wallet.address || adminWallet}
+          adminWallet={OFFICIAL_ADMIN_WALLET}
           solBalance={wallet.solBalance ?? 0}
           usdcBalance={wallet.usdtBalance}
           solUsdPrice={solUsdPrice}

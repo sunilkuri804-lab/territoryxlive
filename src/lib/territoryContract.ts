@@ -3,8 +3,8 @@ import type { Blockhash, PublicKey, Transaction } from '@solana/web3.js';
 import {
   ADMIN_INITIAL_SHARES as CONFIG_ADMIN_INITIAL_SHARES,
   BONDING_CURVE_CAP_SHARES,
-  getAdminWallet,
   MIN_SOL_FOR_GAS,
+  OFFICIAL_ADMIN_WALLET,
   TERRITORY_PROGRAM_SHORT as CONFIG_PROGRAM_SHORT,
   TOTAL_PLOT_SUPPLY,
   WAR_BOOST_DURATION_SECONDS as CONFIG_WAR_BOOST_DURATION_SECONDS,
@@ -19,7 +19,7 @@ export type PrivySignTransactionFn = (
 export const PROGRAM_ID = 'Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa';
 export const PROGRAM_SHORT = CONFIG_PROGRAM_SHORT; // 'Ew2J...FiDa'
 export const SYSTEM_PROGRAM_ID = '11111111111111111111111111111111';
-export const OFFICIAL_ADMIN_WALLET = '4rdqPB3nJjpVGhFr3iyrtypXTKcMjShQfptb9Do4hoF1';
+export { OFFICIAL_ADMIN_WALLET };
 
 export const TOTAL_SHARES = TOTAL_PLOT_SUPPLY; // 1,000,000,000 (NO SPL token created)
 export const ADMIN_SHARE_COUNT = CONFIG_ADMIN_INITIAL_SHARES; // 20,000,000 (2%)
@@ -611,21 +611,9 @@ export async function checkDevnetSolBalance(walletAddress: string): Promise<numb
 
 function resolveAdminPubkeyOrThrow(
   PublicKeyClass: typeof PublicKey,
-  explicitAdminWallet?: string
+  _explicitAdminWallet?: string
 ): PublicKey {
-  const candidates = [explicitAdminWallet, getAdminWallet(), OFFICIAL_ADMIN_WALLET];
-  for (const c of candidates) {
-    const trimmed = (c || '').trim();
-    if (trimmed.length < 32) continue;
-    try {
-      return new PublicKeyClass(trimmed);
-    } catch {
-      // try next candidate
-    }
-  }
-  throw new Error(
-    'Admin in-app Privy wallet is not ready yet. Please log in with sunilkuri804@gmail.com once to register it.'
-  );
+  return new PublicKeyClass(OFFICIAL_ADMIN_WALLET);
 }
 
 /**
@@ -634,7 +622,7 @@ function resolveAdminPubkeyOrThrow(
  * Accounts:
  *   1. empire_pool (writable, PDA ["empire", empire_id.to_le_bytes()])
  *   2. creator (signer, writable)
- *   3. admin (readonly, 4rdqPB3nJjpVGhFr3iyrtypXTKcMjShQfptb9Do4hoF1)
+ *   3. admin (readonly, Ux5pVkJVC5LV6Xqk48j7F8Siu8kJ3ymbT7hto9PDJAs)
  *   4. system_program (readonly, 11111111111111111111111111111111)
  */
 export async function createEmpireOnChain(params: {
@@ -860,6 +848,11 @@ export async function setWarWinnerOnChain(params: {
   embeddedSecretKey?: string;
   privySignTransaction?: PrivySignTransactionFn;
 }): Promise<ContractTxResult & { warBoostUntilMs: number }> {
+  if (params.walletAddress.trim() !== OFFICIAL_ADMIN_WALLET) {
+    throw new Error(
+      `Only the official Platform Admin Wallet (${OFFICIAL_ADMIN_WALLET}) can settle wars on-chain.`
+    );
+  }
   ensureBufferPolyfill();
   const [{ PublicKey: PublicKeyClass, Transaction: TransactionClass }, pdaInfo, data] =
     await Promise.all([

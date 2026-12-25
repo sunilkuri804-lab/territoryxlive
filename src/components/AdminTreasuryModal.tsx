@@ -14,7 +14,10 @@ import {
   AlertTriangle,
   ExternalLink,
 } from 'lucide-react';
-import { ADMIN_INITIAL_SHARES } from '../config/constants';
+import {
+  ADMIN_INITIAL_SHARES,
+  OFFICIAL_ADMIN_WALLET,
+} from '../config/constants';
 import { Plot, SupabaseUserHolding } from '../types/territory';
 import { formatShares, formatUsdt, shortenAddress } from '../utils/bondingCurve';
 import { getDevnetSolscanUrl } from '../lib/territoryContract';
@@ -77,9 +80,9 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [payoutPhantom, setPayoutPhantom] = useState<string>(() => {
     try {
-      return localStorage.getItem(PAYOUT_KEY) || adminWallet || '';
+      return localStorage.getItem(PAYOUT_KEY) || '';
     } catch {
-      return adminWallet || '';
+      return '';
     }
   });
   const [feeWithdrawing, setFeeWithdrawing] = useState(false);
@@ -89,7 +92,7 @@ export const AdminTreasuryModal: React.FC<AdminTreasuryModalProps> = ({
   // Strict defense-in-depth: never render Admin Treasury modal unless verified Admin
   if (!isOpen || !isAdmin) return null;
 
-  const displayWallet = adminWallet || '';
+  const displayWallet = OFFICIAL_ADMIN_WALLET || adminWallet || '';
   const shortWallet = displayWallet ? shortenAddress(displayWallet) : 'In-App Wallet';
   const availableToWithdrawUsdt = Math.max(
     0,

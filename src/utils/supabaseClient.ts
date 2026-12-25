@@ -6,6 +6,7 @@ import {
   BONDING_CURVE_CAP_SHARES,
   getAdminWallet,
   isLegacyPurgedWallet,
+  OFFICIAL_ADMIN_WALLET,
   PRIVY_APP_ID,
   setActiveAdminWallet,
   SUPABASE_ANON_KEY,
@@ -498,73 +499,32 @@ export async function fetchEmpiresFromSupabase(): Promise<Plot[] | null> {
 }
 
 /**
- * Reads the official ADMIN_WALLET (built-in Privy Solana wallet of sunilkuri804@gmail.com)
- * from Supabase `platform_config` (falling back to `user_holdings`), skipping any legacy purged wallets.
+ * Always returns the single strict OFFICIAL_ADMIN_WALLET (`Ux5pVkJVC5LV6Xqk48j7F8Siu8kJ3ymbT7hto9PDJAs`).
  */
 export async function fetchAdminWalletFromSupabase(): Promise<string> {
-  const cached = getAdminWallet();
-  const client = getSupabaseClient();
-  if (!client) return cached;
-  try {
-    const cfgRes = await client
-      .from('platform_config')
-      .select('value')
-      .eq('key', 'admin_wallet')
-      .maybeSingle();
-
-    if (!cfgRes.error && cfgRes.data?.value) {
-      const addr = String(cfgRes.data.value).trim();
-      if (addr.length >= 32 && !isLegacyPurgedWallet(addr)) {
-        setActiveAdminWallet(addr);
-        return addr;
-      }
-    }
-  } catch {
-    // platform_config table may not be migrated yet; fall back to user_holdings
-  }
-
-  try {
-    const { data, error } = await client
-      .from('user_holdings')
-      .select('wallet_address, updated_at')
-      .eq('user_email', ADMIN_EMAIL)
-      .order('updated_at', { ascending: false })
-      .limit(5);
-
-    if (!error && Array.isArray(data)) {
-      for (const row of data) {
-        const addr = String(row.wallet_address || '').trim();
-        if (addr.length >= 32 && !isLegacyPurgedWallet(addr)) {
-          setActiveAdminWallet(addr);
-          return addr;
-        }
-      }
-    }
-  } catch {
-    // non-fatal
-  }
-  return cached;
+  setActiveAdminWallet(OFFICIAL_ADMIN_WALLET);
+  return OFFICIAL_ADMIN_WALLET;
 }
 
 /**
- * Registers the Admin's real built-in Privy Solana wallet in Supabase `platform_config`,
- * and purges/overwrites any remaining legacy FC5E...1kQ5 or 9XEc...CEt2 addresses in
- * `user_holdings` and `empires` so all 2% shares and platform fees route to the Admin's in-app wallet.
+ * Registers OFFICIAL_ADMIN_WALLET in Supabase `platform_config`, removes stale zero-cost
+ * share grants from non-admin wallets so regular users start at 0 shares until they buy,
+ * and purges any remaining legacy FC5E/9XEc creator_wallet entries.
  */
 export async function saveAdminWalletToSupabase(adminAddress: string): Promise<void> {
   const normalized = (adminAddress || '').trim();
-  if (normalized.length < 32 || isLegacyPurgedWallet(normalized)) return;
-  setActiveAdminWallet(normalized);
+  if (normalized !== OFFICIAL_ADMIN_WALLET) return;
+  setActiveAdminWallet(OFFICIAL_ADMIN_WALLET);
   const client = getSupabaseClient();
   if (!client) return;
   const nowIso = new Date().toISOString();
 
-  // 1. Upsert platform_config.admin_wallet
+  // 1. Upsert platform_config.admin_wallet strictly to OFFICIAL_ADMIN_WALLET
   try {
     await client.from('platform_config').upsert(
       {
         key: 'admin_wallet',
-        value: normalized,
+        value: OFFICIAL_ADMIN_WALLET,
         updated_at: nowIso,
       },
       { onConflict: 'key' }
@@ -573,16 +533,14 @@ export async function saveAdminWalletToSupabase(adminAddress: string): Promise<v
     // non-fatal if table does not exist yet
   }
 
-  // 2. Overwrite legacy wallet entries in user_holdings for Admin
+  // 2. Purge stale/duplicate zero-cost share holdings from non-admin accounts
+  // so regular users strictly start with 0 shares until they buy.
   try {
     await client
       .from('user_holdings')
-      .update({
-        wallet_address: normalized,
-        updated_at: nowIso,
-      })
-      .eq('user_email', ADMIN_EMAIL)
-      .neq('wallet_address', normalized);
+      .delete()
+      .neq('wallet_address', OFFICIAL_ADMIN_WALLET)
+      .lte('total_invested_usdt', 0);
   } catch {
     // non-fatal
   }
@@ -592,7 +550,7 @@ export async function saveAdminWalletToSupabase(adminAddress: string): Promise<v
     await client
       .from('empires')
       .update({
-        creator_wallet: normalized,
+        creator_wallet: OFFICIAL_ADMIN_WALLET,
         updated_at: nowIso,
       })
       .or(
@@ -605,22 +563,21 @@ export async function saveAdminWalletToSupabase(adminAddress: string): Promise<v
 
 /**
  * Allocates the deployed smart contract's 2% (20,000,000 shares) Admin share holding
- * directly to the Admin's built-in in-app Privy Solana wallet. Hidden from normal users.
+ * STRICTLY to OFFICIAL_ADMIN_WALLET (`Ux5pVkJVC5LV6Xqk48j7F8Siu8kJ3ymbT7hto9PDJAs`).
  */
 export async function ensureAdmin2PercentHoldingInSupabase(
   empireId: string,
   ignoreDuplicates = true,
-  targetAdminWallet?: string
+  _targetAdminWallet?: string
 ): Promise<void> {
   const client = getSupabaseClient();
-  const resolvedAdmin = (targetAdminWallet || getAdminWallet() || '').trim();
-  if (!client || !empireId || resolvedAdmin.length < 32) return;
+  if (!client || !empireId) return;
   try {
     await client.from('user_holdings').upsert(
       {
-        id: `${resolvedAdmin}:${empireId}`,
+        id: `${OFFICIAL_ADMIN_WALLET}:${empireId}`,
         empire_id: empireId,
-        wallet_address: resolvedAdmin,
+        wallet_address: OFFICIAL_ADMIN_WALLET,
         user_email: ADMIN_EMAIL,
         shares: ADMIN_ALLOCATED_SHARES,
         avg_entry_price: BASE_FLOOR_PRICE_USDT,
@@ -713,11 +670,13 @@ export async function fetchUserHoldingsFromSupabase(
 ): Promise<Record<string, UserHolding> | null> {
   const client = getSupabaseClient();
   if (!client || !walletAddress) return null;
+  const isOfficialAdmin = walletAddress.trim() === OFFICIAL_ADMIN_WALLET;
   try {
     const { data, error } = await client
       .from('user_holdings')
       .select('id, empire_id, wallet_address, user_email, shares, avg_entry_price, total_invested_usdt, updated_at')
-      .eq('wallet_address', walletAddress);
+      .eq('wallet_address', walletAddress)
+      .order('updated_at', { ascending: false });
 
     if (error || !Array.isArray(data)) {
       if (error) console.warn('Supabase user_holdings fetch warning:', error.message);
@@ -725,8 +684,21 @@ export async function fetchUserHoldingsFromSupabase(
     }
 
     const mapped: Record<string, UserHolding> = {};
+    const staleIdsToDelete: string[] = [];
+
     for (const raw of data) {
       const h = mapSupabaseHoldingRow(raw as Record<string, unknown>);
+      // Remove duplicate rows for the same empire (keeping the newest row).
+      if (mapped[h.empireId]) {
+        if (h.id) staleIdsToDelete.push(h.id);
+        continue;
+      }
+      // For non-admin accounts, exclude and remove stale zero-cost share grants
+      // so regular users start with 0 shares until they actually buy.
+      if (!isOfficialAdmin && h.totalInvestedUsdt <= 0) {
+        if (h.id) staleIdsToDelete.push(h.id);
+        continue;
+      }
       if (h.shares > 0.0001) {
         mapped[h.empireId] = {
           plotId: h.empireId,
@@ -736,6 +708,15 @@ export async function fetchUserHoldingsFromSupabase(
         };
       }
     }
+
+    if (staleIdsToDelete.length > 0) {
+      try {
+        await client.from('user_holdings').delete().in('id', staleIdsToDelete);
+      } catch {
+        // non-fatal cleanup error
+      }
+    }
+
     return mapped;
   } catch (err) {
     console.warn('Supabase user_holdings fetch error:', err);
@@ -744,30 +725,32 @@ export async function fetchUserHoldingsFromSupabase(
 }
 
 export async function fetchAdminVaultHoldingsFromSupabase(
-  targetAdminWallet?: string
+  _targetAdminWallet?: string
 ): Promise<SupabaseUserHolding[]> {
   const client = getSupabaseClient();
   if (!client) return [];
-  const resolvedAdmin = (targetAdminWallet || getAdminWallet() || '').trim();
   try {
-    const query = client
+    const { data, error } = await client
       .from('user_holdings')
       .select('id, empire_id, wallet_address, user_email, shares, avg_entry_price, total_invested_usdt, updated_at')
+      .eq('wallet_address', OFFICIAL_ADMIN_WALLET)
       .order('updated_at', { ascending: false });
-
-    const { data, error } =
-      resolvedAdmin.length >= 32
-        ? await query.or(`wallet_address.eq.${resolvedAdmin},user_email.eq.${ADMIN_EMAIL}`)
-        : await query.eq('user_email', ADMIN_EMAIL);
 
     if (error || !Array.isArray(data)) {
       if (error) console.warn('Supabase admin holdings fetch warning:', error.message);
       return [];
     }
 
-    return data
-      .map((row) => mapSupabaseHoldingRow(row as Record<string, unknown>))
-      .filter((h) => h.shares > 0.0001);
+    const seen = new Set<string>();
+    const deduped: SupabaseUserHolding[] = [];
+    for (const row of data) {
+      const h = mapSupabaseHoldingRow(row as Record<string, unknown>);
+      if (h.shares > 0.0001 && !seen.has(h.empireId)) {
+        seen.add(h.empireId);
+        deduped.push(h);
+      }
+    }
+    return deduped;
   } catch {
     return [];
   }
@@ -787,7 +770,18 @@ export async function fetchAllHoldingsForEmpireFromSupabase(
       .order('shares', { ascending: false });
 
     if (error || !Array.isArray(data)) return [];
-    return data.map((row) => mapSupabaseHoldingRow(row as Record<string, unknown>));
+    const seenWallets = new Set<string>();
+    const cleaned: SupabaseUserHolding[] = [];
+    for (const row of data) {
+      const h = mapSupabaseHoldingRow(row as Record<string, unknown>);
+      if (h.walletAddress !== OFFICIAL_ADMIN_WALLET && h.totalInvestedUsdt <= 0) {
+        continue;
+      }
+      if (seenWallets.has(h.walletAddress)) continue;
+      seenWallets.add(h.walletAddress);
+      cleaned.push(h);
+    }
+    return cleaned;
   } catch {
     return [];
   }
