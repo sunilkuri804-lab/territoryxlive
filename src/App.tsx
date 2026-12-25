@@ -11,7 +11,6 @@ import {
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
   getAdminWallet,
-  isAdminIdentity,
   isLegacyPurgedWallet,
   isSafeImageUrl,
   MIN_SOL_FOR_GAS,
@@ -180,16 +179,44 @@ export default function App() {
   const { createWallet: createPrivySolanaWallet } = usePrivyCreateSolanaWallet();
   const { signTransaction: privySignSolanaTx } = usePrivySolanaSignTransaction();
   const privySolanaWalletsRef = React.useRef(privySolanaWallets);
+  const privyUserRef = React.useRef(privyUser);
   const creatingSolanaWalletRef = React.useRef(false);
   useEffect(() => {
     privySolanaWalletsRef.current = privySolanaWallets;
   }, [privySolanaWallets]);
+  useEffect(() => {
+    privyUserRef.current = privyUser;
+  }, [privyUser]);
   const solUsdPrice = useSolUsdPrice();
 
+  // Returns the first/original Solana wallet address recorded in Privy's linkedAccounts (if any).
+  const getFirstLinkedSolanaAddress = useCallback((): string | undefined => {
+    const acct = privyUserRef.current?.linkedAccounts?.find(
+      (a) =>
+        a.type === 'wallet' &&
+        'chainType' in a &&
+        a.chainType === 'solana' &&
+        'address' in a &&
+        typeof a.address === 'string' &&
+        a.address.length >= 32
+    ) as { address?: string } | undefined;
+    return acct?.address;
+  }, []);
+
+  // Always prefers the FIRST/original embedded Solana wallet (e.g. `wallets[0]`), never a newly created extra wallet.
+  const pickPrimarySolanaWallet = useCallback(() => {
+    const list = privySolanaWalletsRef.current;
+    if (list.length === 0) return undefined;
+    const linkedFirstAddr = getFirstLinkedSolanaAddress();
+    if (linkedFirstAddr) {
+      const matched = list.find((w) => w.address === linkedFirstAddr);
+      if (matched) return matched;
+    }
+    return list[0];
+  }, [getFirstLinkedSolanaAddress]);
+
   const getPrivySolanaSignTx = useCallback((): PrivySignTransactionFn | undefined => {
-    const activeSolanaWallet =
-      privySolanaWalletsRef.current.find((w) => w.address === wallet.address) ??
-      privySolanaWalletsRef.current[0];
+    const activeSolanaWallet = pickPrimarySolanaWallet();
     if (!activeSolanaWallet) return undefined;
     return async (unsignedBytes: Uint8Array) => {
       const { signedTransaction } = await privySignSolanaTx({
@@ -199,35 +226,40 @@ export default function App() {
       });
       return { signedTransaction };
     };
-  }, [wallet.address, privySignSolanaTx]);
+  }, [pickPrimarySolanaWallet, privySignSolanaTx]);
 
-  // Resolves (and if missing, waits briefly / provisions) the user's connected Privy embedded Solana wallet
-  // so Anchor instructions always receive a valid `signTransaction` handler matching the fee payer address.
+  // Resolves the user's FIRST/original Privy embedded Solana wallet so Anchor instructions always
+  // receive a valid `signTransaction` handler. NEVER creates a new wallet if one already exists
+  // in `wallets` or `user.linkedAccounts`, and NEVER calls `createWallet` with `createAdditional: true`.
   const ensurePrivySolanaSignTx = useCallback(async (): Promise<{
     walletAddress?: string;
     signTx?: PrivySignTransactionFn;
   }> => {
-    const pickWallet = () =>
-      privySolanaWalletsRef.current.find((w) => w.address === wallet.address) ??
-      privySolanaWalletsRef.current[0];
-
-    let targetSolanaWallet = pickWallet();
+    let targetSolanaWallet = pickPrimarySolanaWallet();
 
     if (!targetSolanaWallet && privyAuthenticated) {
       // Wait briefly in case useWallets() is still hydrating
       for (let i = 0; i < 6 && !targetSolanaWallet; i++) {
         await new Promise((r) => setTimeout(r, 200));
-        targetSolanaWallet = pickWallet();
+        targetSolanaWallet = pickPrimarySolanaWallet();
       }
     }
 
-    if (!targetSolanaWallet && privyAuthenticated && !creatingSolanaWalletRef.current) {
+    const hasExistingSolanaWallet =
+      privySolanaWalletsRef.current.length > 0 || Boolean(getFirstLinkedSolanaAddress());
+
+    if (
+      !targetSolanaWallet &&
+      !hasExistingSolanaWallet &&
+      privyAuthenticated &&
+      !creatingSolanaWalletRef.current
+    ) {
       creatingSolanaWalletRef.current = true;
       try {
         await createPrivySolanaWallet();
         for (let i = 0; i < 8 && !targetSolanaWallet; i++) {
           await new Promise((r) => setTimeout(r, 200));
-          targetSolanaWallet = pickWallet();
+          targetSolanaWallet = pickPrimarySolanaWallet();
         }
       } catch {
         // Ignore if wallet already exists or creation unavailable
@@ -253,7 +285,13 @@ export default function App() {
       walletAddress: targetSolanaWallet.address,
       signTx,
     };
-  }, [wallet.address, privyAuthenticated, createPrivySolanaWallet, privySignSolanaTx]);
+  }, [
+    pickPrimarySolanaWallet,
+    getFirstLinkedSolanaAddress,
+    privyAuthenticated,
+    createPrivySolanaWallet,
+    privySignSolanaTx,
+  ]);
 
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
   const [arenaSubTab, setArenaSubTab] = useState<SocialSubTab>('arena');
@@ -308,9 +346,14 @@ export default function App() {
     };
   }, []);
 
+  // Only grant Admin Crown & Admin Dashboard when the active wallet strictly matches OFFICIAL_ADMIN_WALLET.
   const isAdmin = useMemo(
-    () => Boolean(wallet.connected && isAdminIdentity(wallet.email, wallet.address)),
-    [wallet.connected, wallet.email, wallet.address]
+    () =>
+      Boolean(
+        wallet.connected &&
+          (wallet.address ?? '').trim() === OFFICIAL_ADMIN_WALLET
+      ),
+    [wallet.connected, wallet.address]
   );
 
   const warsRef = React.useRef<EmpireWar[]>(wars);
@@ -703,14 +746,27 @@ export default function App() {
           acct.type === 'wallet' &&
           'chainType' in acct &&
           acct.chainType === 'solana' &&
-          'address' in acct
+          'address' in acct &&
+          typeof acct.address === 'string' &&
+          acct.address.length >= 32
       ) as { address?: string } | undefined;
 
+      // Always prefer the FIRST/original embedded Solana wallet from `user.linkedAccounts` or `wallets[0]`.
+      const linkedSolanaAddress = linkedSolanaAccount?.address;
+      const matchedFirstWallet = linkedSolanaAddress
+        ? privySolanaWallets.find((w) => w.address === linkedSolanaAddress)
+        : undefined;
       let privySolAddress =
-        privySolanaWallets[0]?.address || linkedSolanaAccount?.address;
+        matchedFirstWallet?.address ||
+        linkedSolanaAddress ||
+        privySolanaWallets[0]?.address;
 
-      // Auto-provision a real Privy embedded Solana wallet if the user does not have one yet
-      if (!privySolAddress && !creatingSolanaWalletRef.current) {
+      // NEVER create a new wallet if one already exists in `wallets` or `user.linkedAccounts`.
+      // Also never call `createWallet` with `createAdditional: true`.
+      const hasExistingSolanaWallet =
+        privySolanaWallets.length > 0 || Boolean(linkedSolanaAddress);
+
+      if (!hasExistingSolanaWallet && !privySolAddress && !creatingSolanaWalletRef.current) {
         creatingSolanaWalletRef.current = true;
         try {
           const created = await createPrivySolanaWallet();
@@ -798,18 +854,13 @@ export default function App() {
     plotsRef.current = plots;
   }, [plots]);
 
-  // Automatically bind the official ADMIN_WALLET to the real built-in Privy Solana wallet
-  // generated when sunilkuri804@gmail.com logs in, purge any legacy FC5E/9XEc addresses
-  // from loaded Empire records, and persist it to Supabase platform_config.
+  // Strictly keep ADMIN_WALLET bound to OFFICIAL_ADMIN_WALLET when that wallet connects,
+  // and purge any legacy FC5E/9XEc addresses from loaded Empire records.
   useEffect(() => {
-    const isEmailAdmin =
-      wallet.connected &&
-      Boolean(wallet.address) &&
-      (wallet.email ?? '').trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
-    if (!isEmailAdmin || !wallet.address) return;
-
-    const addr = wallet.address.trim();
-    if (addr.length < 32 || isLegacyPurgedWallet(addr)) return;
+    const addr = (wallet.address ?? '').trim();
+    if (!wallet.connected || addr !== OFFICIAL_ADMIN_WALLET || isLegacyPurgedWallet(addr)) {
+      return;
+    }
 
     setActiveAdminWallet(addr);
     setAdminWallet((prev) => (prev === addr ? prev : addr));
@@ -835,7 +886,7 @@ export default function App() {
     if (isSupabaseConfigured) {
       void saveAdminWalletToSupabase(addr);
     }
-  }, [wallet.connected, wallet.email, wallet.address]);
+  }, [wallet.connected, wallet.address]);
 
   // Discover the Admin's registered in-app Privy Solana wallet from Supabase for all users
   useEffect(() => {
