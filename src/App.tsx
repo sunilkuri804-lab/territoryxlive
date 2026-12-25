@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { usePrivy } from '@privy-io/react-auth';
 import {
-  useSignAndSendTransaction as usePrivySolanaSignAndSend,
+  useSignTransaction as usePrivySolanaSignTransaction,
   useWallets as usePrivySolanaWallets,
 } from '@privy-io/react-auth/solana';
 import {
@@ -38,6 +38,7 @@ import {
 import {
   clearWalletSession,
   createPrivyEmbeddedWalletAsync,
+  decodeBase58,
   generateSolanaTxSignature,
   hasBackedUpWalletKey,
   loadPersistentWalletSession,
@@ -107,8 +108,10 @@ import {
   deriveEmpireIdU64,
   deriveEmpirePoolPda,
   OFFICIAL_ADMIN_WALLET,
+  type PrivySignTransactionFn,
   sellSharesOnChain,
   setWarWinnerOnChain,
+  SOLANA_DEVNET_RPCS,
 } from './lib/territoryContract';
 import { EmpireWar } from './types/war';
 import { resolveEmpireFeeProfile } from './utils/warFeeRules';
@@ -157,7 +160,7 @@ export default function App() {
     logout: privyLogout,
   } = usePrivy();
   const { wallets: privySolanaWallets } = usePrivySolanaWallets();
-  const { signAndSendTransaction: privySignAndSendSolanaTx } = usePrivySolanaSignAndSend();
+  const { signTransaction: privySignSolanaTx } = usePrivySolanaSignTransaction();
   const solUsdPrice = useSolUsdPrice();
 
   const [selectedPlotId, setSelectedPlotId] = useState<string | null>(null);
@@ -229,9 +232,9 @@ export default function App() {
         if (settled.winnerId && wallet.connected && wallet.address) {
           const winnerId = settled.winnerId;
           const signerWallet = privySolanaWallets.find((w) => w.address === wallet.address);
-          const privySigner: PrivySignAndSendFn | undefined = signerWallet
+          const privySignTx: PrivySignTransactionFn | undefined = signerWallet
             ? (txBytes) =>
-                privySignAndSendSolanaTx({
+                privySignSolanaTx({
                   transaction: txBytes,
                   wallet: signerWallet,
                   chain: 'solana:devnet',
@@ -241,7 +244,7 @@ export default function App() {
             empireId: winnerId,
             walletAddress: wallet.address,
             embeddedSecretKey: wallet.embeddedSecretKey,
-            privySignAndSend: privySigner,
+            privySignTransaction: privySignTx,
           })
             .then(({ warBoostUntilMs }) => {
               setPlots((prev) =>
@@ -258,7 +261,7 @@ export default function App() {
         }
       }
     }
-  }, [globalNow, wars, wallet.connected, wallet.address, wallet.embeddedSecretKey, privySolanaWallets, privySignAndSendSolanaTx]);
+  }, [globalNow, wars, wallet.connected, wallet.address, wallet.embeddedSecretKey, privySolanaWallets, privySignSolanaTx]);
 
   const pendingInboxCount = useMemo(() => {
     const emailIsAdmin =
@@ -949,20 +952,53 @@ export default function App() {
     }
   };
 
-  const getPrivySolanaSigner = useCallback((): PrivySignAndSendFn | undefined => {
+  const getPrivySolanaSignTx = useCallback((): PrivySignTransactionFn | undefined => {
     const matchedPrivyWallet =
       privySolanaWallets.find((w) => w.address === wallet.address) ??
       privySolanaWallets[0];
     if (!matchedPrivyWallet) return undefined;
     return async (txBytes: Uint8Array) => {
-      const result = await privySignAndSendSolanaTx({
+      const { signedTransaction } = await privySignSolanaTx({
         transaction: txBytes,
         wallet: matchedPrivyWallet,
         chain: 'solana:devnet',
       });
-      return { signature: result.signature };
+      return { signedTransaction };
     };
-  }, [privySolanaWallets, wallet.address, privySignAndSendSolanaTx]);
+  }, [privySolanaWallets, wallet.address, privySignSolanaTx]);
+
+  // Signs via Privy `signTransaction` (chain: 'solana:devnet') and broadcasts directly to Devnet RPC
+  const getPrivySolanaSigner = useCallback((): PrivySignAndSendFn | undefined => {
+    const signTx = getPrivySolanaSignTx();
+    if (!signTx) return undefined;
+    return async (txBytes: Uint8Array) => {
+      const { signedTransaction } = await signTx(txBytes);
+      const { Connection, SendTransactionError } = await import('@solana/web3.js');
+      const connection = new Connection(SOLANA_DEVNET_RPCS[0], 'confirmed');
+      try {
+        const sig = await connection.sendRawTransaction(signedTransaction, {
+          skipPreflight: false,
+          preflightCommitment: 'confirmed',
+          maxRetries: 3n,
+        });
+        return { signature: decodeBase58(sig) };
+      } catch (err) {
+        if (err instanceof SendTransactionError) {
+          let logs: string[] = [];
+          try {
+            const fetched = await err.getLogs(connection);
+            if (Array.isArray(fetched)) logs = fetched;
+          } catch {
+            logs = Array.isArray(err.logs) ? err.logs : [];
+          }
+          throw new Error(
+            logs.length > 0 ? `${err.message}\nLogs:\n${logs.join('\n')}` : err.message
+          );
+        }
+        throw err;
+      }
+    };
+  }, [getPrivySolanaSignTx]);
 
   // Instant 1-Step Creation (1B Fixed Supply, $0 Fee, Optional Initial Buy, 10x10 Field Plot)
   const handleCreateCoin = async (params: {
@@ -1058,7 +1094,7 @@ export default function App() {
         walletAddress: creatorAddress,
         adminWallet: resolvedAdminWallet,
         embeddedSecretKey: wallet.embeddedSecretKey,
-        privySignAndSend: getPrivySolanaSigner(),
+        privySignTransaction: getPrivySolanaSignTx(),
       });
       confirmedCreatePda = createdRes.poolPda;
       onChainCreated = true;
@@ -1094,7 +1130,7 @@ export default function App() {
           adminWallet: resolvedAdminWallet,
           walletAddress: creatorAddress,
           embeddedSecretKey: wallet.embeddedSecretKey,
-          privySignAndSend: getPrivySolanaSigner(),
+          privySignTransaction: getPrivySolanaSignTx(),
         });
         confirmedSplitTxSignature = buyRes.txSignature;
       } catch (err) {
@@ -1420,7 +1456,7 @@ export default function App() {
         adminWallet: resolvedAdminWallet,
         walletAddress: wallet.address,
         embeddedSecretKey: wallet.embeddedSecretKey,
-        privySignAndSend: getPrivySolanaSigner(),
+        privySignTransaction: getPrivySolanaSignTx(),
       });
       signedRes = { txSignature: contractRes.txSignature };
     } catch (err) {
@@ -1680,7 +1716,7 @@ export default function App() {
         adminWallet: resolvedAdminWallet,
         walletAddress: wallet.address,
         embeddedSecretKey: wallet.embeddedSecretKey,
-        privySignAndSend: getPrivySolanaSigner(),
+        privySignTransaction: getPrivySolanaSignTx(),
       });
       signedRes = { txSignature: contractRes.txSignature };
     } catch (err) {
