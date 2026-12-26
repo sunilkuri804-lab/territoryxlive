@@ -1062,6 +1062,77 @@ export async function recordAdminPayoutInSupabase(entry: AdminPayoutEntry): Prom
   }
 }
 
+const COMMENT_META_PREFIX = '__TX_META__';
+const COMMENT_UPVOTE_PREFIX = '__TX_UPVOTE__:';
+
+function encodeCommentText(comment: EmpireComment): string {
+  const meta: { img?: string; reply?: string } = {};
+  if (comment.imageUrl) meta.img = comment.imageUrl;
+  if (comment.parentId) meta.reply = comment.parentId;
+  if (!meta.img && !meta.reply) return comment.text;
+  return `${COMMENT_META_PREFIX}${JSON.stringify(meta)}\n${comment.text}`;
+}
+
+function decodeCommentRow(row: Record<string, unknown>, fallbackEmpireId = ''): {
+  kind: 'comment' | 'upvote';
+  comment?: EmpireComment;
+  targetCommentId?: string;
+  voterWallet?: string;
+} {
+  const rawText = String(row.text || '');
+  const id = String(row.id || '');
+  const empireId = String(row.empire_id || fallbackEmpireId);
+  const authorWallet = String(row.author_wallet || '');
+  const timestamp = Number(row.created_at || Date.now());
+
+  if (rawText.startsWith(COMMENT_UPVOTE_PREFIX)) {
+    const targetCommentId = rawText.slice(COMMENT_UPVOTE_PREFIX.length).trim();
+    return {
+      kind: 'upvote',
+      targetCommentId,
+      voterWallet: authorWallet,
+    };
+  }
+
+  let text = rawText;
+  let imageUrl: string | undefined;
+  let parentId: string | undefined;
+
+  if (rawText.startsWith(COMMENT_META_PREFIX)) {
+    const nlIdx = rawText.indexOf('\n');
+    if (nlIdx > COMMENT_META_PREFIX.length) {
+      const jsonPart = rawText.slice(COMMENT_META_PREFIX.length, nlIdx);
+      try {
+        const parsed = JSON.parse(jsonPart) as { img?: unknown; reply?: unknown };
+        if (typeof parsed.img === 'string' && parsed.img.trim()) {
+          imageUrl = parsed.img.trim();
+        }
+        if (typeof parsed.reply === 'string' && parsed.reply.trim()) {
+          parentId = parsed.reply.trim();
+        }
+        text = rawText.slice(nlIdx + 1);
+      } catch {
+        // Keep rawText on malformed metadata
+      }
+    }
+  }
+
+  return {
+    kind: 'comment',
+    comment: {
+      id,
+      empireId,
+      authorWallet,
+      text,
+      timestamp,
+      imageUrl,
+      parentId,
+      upvotes: 0,
+      upvotedBy: [],
+    },
+  };
+}
+
 export async function fetchEmpireCommentsFromSupabase(
   empireId: string
 ): Promise<EmpireComment[] | null> {
@@ -1073,15 +1144,32 @@ export async function fetchEmpireCommentsFromSupabase(
       .select('id, empire_id, author_wallet, text, created_at')
       .eq('empire_id', empireId)
       .order('created_at', { ascending: false })
-      .limit(100);
+      .limit(250);
     if (error || !Array.isArray(data)) return null;
-    return data.map((row) => ({
-      id: String(row.id),
-      empireId: String(row.empire_id),
-      authorWallet: String(row.author_wallet || ''),
-      text: String(row.text || ''),
-      timestamp: Number(row.created_at || Date.now()),
-    }));
+
+    const comments: EmpireComment[] = [];
+    const votesByTarget = new Map<string, Set<string>>();
+
+    for (const rawRow of data) {
+      const decoded = decodeCommentRow(rawRow as Record<string, unknown>, empireId);
+      if (decoded.kind === 'upvote' && decoded.targetCommentId && decoded.voterWallet) {
+        const set = votesByTarget.get(decoded.targetCommentId) ?? new Set<string>();
+        set.add(decoded.voterWallet);
+        votesByTarget.set(decoded.targetCommentId, set);
+      } else if (decoded.kind === 'comment' && decoded.comment) {
+        comments.push(decoded.comment);
+      }
+    }
+
+    return comments.map((c) => {
+      const voters = votesByTarget.get(c.id);
+      const upvotedBy = voters ? Array.from(voters) : [];
+      return {
+        ...c,
+        upvotes: upvotedBy.length,
+        upvotedBy,
+      };
+    });
   } catch {
     return null;
   }
@@ -1098,7 +1186,7 @@ export async function insertEmpireCommentInSupabase(
         id: comment.id,
         empire_id: comment.empireId,
         author_wallet: comment.authorWallet,
-        text: comment.text,
+        text: encodeCommentText(comment),
         created_at: comment.timestamp,
       },
       { onConflict: 'id' }
@@ -1113,9 +1201,51 @@ export async function insertEmpireCommentInSupabase(
   }
 }
 
+export async function insertEmpireCommentUpvoteInSupabase(params: {
+  empireId: string;
+  commentId: string;
+  voterWallet: string;
+  timestamp: number;
+}): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client || !params.empireId || !params.commentId || !params.voterWallet) return false;
+  const voteId = `up-${params.commentId}-${params.voterWallet.slice(0, 10)}`;
+  try {
+    const { error } = await client.from('empire_comments').upsert(
+      {
+        id: voteId,
+        empire_id: params.empireId,
+        author_wallet: params.voterWallet,
+        text: `${COMMENT_UPVOTE_PREFIX}${params.commentId}`,
+        created_at: params.timestamp,
+      },
+      { onConflict: 'id' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteEmpireCommentUpvoteInSupabase(params: {
+  commentId: string;
+  voterWallet: string;
+}): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client || !params.commentId || !params.voterWallet) return false;
+  const voteId = `up-${params.commentId}-${params.voterWallet.slice(0, 10)}`;
+  try {
+    const { error } = await client.from('empire_comments').delete().eq('id', voteId);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 export function subscribeToEmpireComments(
   empireId: string,
-  onNewComment: (comment: EmpireComment) => void
+  onNewComment: (comment: EmpireComment) => void,
+  onUpvote?: (payload: { targetCommentId: string; voterWallet: string; isDelete?: boolean }) => void
 ): () => void {
   const client = getSupabaseClient();
   if (!client || !empireId) return () => {};
@@ -1133,13 +1263,17 @@ export function subscribeToEmpireComments(
       (payload) => {
         const row = payload.new as Record<string, unknown> | undefined;
         if (!row?.id) return;
-        onNewComment({
-          id: String(row.id),
-          empireId: String(row.empire_id || empireId),
-          authorWallet: String(row.author_wallet || ''),
-          text: String(row.text || ''),
-          timestamp: Number(row.created_at || Date.now()),
-        });
+        const decoded = decodeCommentRow(row, empireId);
+        if (decoded.kind === 'upvote' && decoded.targetCommentId && decoded.voterWallet) {
+          onUpvote?.({
+            targetCommentId: decoded.targetCommentId,
+            voterWallet: decoded.voterWallet,
+          });
+          return;
+        }
+        if (decoded.kind === 'comment' && decoded.comment) {
+          onNewComment(decoded.comment);
+        }
       }
     )
     .subscribe();

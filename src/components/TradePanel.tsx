@@ -10,26 +10,31 @@ import {
   Copy,
   Crown,
   ExternalLink,
+  ImagePlus,
   Info,
   Layers,
   Loader2,
   Lock,
   Megaphone,
+  MessageSquareReply,
   Share2,
   ShieldCheck,
   Star,
   Swords,
+  ThumbsUp,
   Unlock,
   UserCheck,
   UserPlus,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   BASE_FLOOR_PRICE_USDT,
   BONDING_CURVE_CAP_SHARES,
   BUY_MAX_GAS_RESERVE_SOL,
   CREATOR_REWARD_PCT,
+  isSafeImageUrl,
   MIN_SOL_FOR_GAS,
   PROGRAM_ID,
   PROGRAM_SHORT,
@@ -41,6 +46,7 @@ import {
 } from '../context/GlobalClockContext';
 import {
   ActivityEvent,
+  EmpireComment,
   Plot,
   SupabaseUserHolding,
   UserHolding,
@@ -59,9 +65,11 @@ import {
   shortenAddress,
 } from '../utils/bondingCurve';
 import {
+  deleteEmpireCommentUpvoteInSupabase,
   fetchAllHoldingsForEmpireFromSupabase,
   fetchEmpireCommentsFromSupabase,
   insertEmpireCommentInSupabase,
+  insertEmpireCommentUpvoteInSupabase,
   subscribeToEmpireComments,
 } from '../utils/supabaseClient';
 import { getWarriorGamerTag } from '../utils/warriorIdentity';
@@ -178,10 +186,13 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   const [detailTab, setDetailTab] = useState<'thread' | 'trades' | 'holders' | 'about'>(
     'trades'
   );
-  const [threadComments, setThreadComments] = useState<
-    Array<{ id: string; authorWallet: string; text: string; timestamp: number }>
-  >([]);
+  const [threadComments, setThreadComments] = useState<EmpireComment[]>([]);
   const [threadDraft, setThreadDraft] = useState('');
+  const [threadImageUrl, setThreadImageUrl] = useState<string>('');
+  const [threadImageError, setThreadImageError] = useState<string | null>(null);
+  const [replyingToId, setReplyingToId] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState('');
+  const threadFileInputRef = useRef<HTMLInputElement | null>(null);
   const [buyAmountStr, setBuyAmountStr] = useState<string>('5');
   const [sellSharesStr, setSellSharesStr] = useState<string>('100000');
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -226,46 +237,64 @@ export const TradePanel: React.FC<TradePanelProps> = ({
     }
     let cancelled = false;
     void fetchEmpireCommentsFromSupabase(eid).then((remote) => {
-      if (cancelled || !remote || remote.length === 0) return;
+      if (cancelled || !remote) return;
       setThreadComments((prev) => {
-        const merged = new Map<
-          string,
-          { id: string; authorWallet: string; text: string; timestamp: number }
-        >();
-        for (const c of [...remote, ...prev]) {
-          merged.set(c.id, {
-            id: c.id,
-            authorWallet: c.authorWallet,
-            text: c.text,
-            timestamp: c.timestamp,
-          });
+        const merged = new Map<string, EmpireComment>();
+        for (const c of prev) {
+          merged.set(c.id, { ...c, empireId: c.empireId || eid });
         }
-        return Array.from(merged.values())
+        for (const c of remote) {
+          const existing = merged.get(c.id);
+          if (existing) {
+            const voterSet = new Set([...(existing.upvotedBy || []), ...(c.upvotedBy || [])]);
+            merged.set(c.id, {
+              ...c,
+              upvotedBy: Array.from(voterSet),
+              upvotes: voterSet.size,
+            });
+          } else {
+            merged.set(c.id, c);
+          }
+        }
+        const sorted = Array.from(merged.values())
           .sort((a, b) => b.timestamp - a.timestamp)
-          .slice(0, 100);
-      });
-    });
-    const unsubscribeComments = subscribeToEmpireComments(eid, (incoming) => {
-      if (cancelled) return;
-      setThreadComments((prev) => {
-        if (prev.some((c) => c.id === incoming.id)) return prev;
-        const next = [
-          {
-            id: incoming.id,
-            authorWallet: incoming.authorWallet,
-            text: incoming.text,
-            timestamp: incoming.timestamp,
-          },
-          ...prev,
-        ].slice(0, 100);
+          .slice(0, 120);
         try {
-          localStorage.setItem(`territoryx_thread_${eid}`, JSON.stringify(next));
+          localStorage.setItem(`territoryx_thread_${eid}`, JSON.stringify(sorted));
         } catch {
           // ignore storage quota errors
         }
-        return next;
+        return sorted;
       });
     });
+    const unsubscribeComments = subscribeToEmpireComments(
+      eid,
+      (incoming) => {
+        if (cancelled) return;
+        setThreadComments((prev) => {
+          if (prev.some((c) => c.id === incoming.id)) return prev;
+          const next = [incoming, ...prev].slice(0, 120);
+          try {
+            localStorage.setItem(`territoryx_thread_${eid}`, JSON.stringify(next));
+          } catch {
+            // ignore storage quota errors
+          }
+          return next;
+        });
+      },
+      ({ targetCommentId, voterWallet }) => {
+        if (cancelled) return;
+        setThreadComments((prev) =>
+          prev.map((c) => {
+            if (c.id !== targetCommentId) return c;
+            const set = new Set(c.upvotedBy || []);
+            if (set.has(voterWallet)) return c;
+            set.add(voterWallet);
+            return { ...c, upvotedBy: Array.from(set), upvotes: set.size };
+          })
+        );
+      }
+    );
     void deriveEmpirePoolPda(eid)
       .then((info) => {
         if (!cancelled) setDerivedPoolPda(info.pda);
@@ -1004,7 +1033,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
                   {(
                     [
-                      { id: 'thread', label: `Thread (${threadComments.length})`, Icon: Megaphone },
+                      { id: 'thread', label: `Thread / Callouts (${threadComments.length})`, Icon: Megaphone },
                       { id: 'trades', label: `Trades (${liveTrades.length})`, Icon: Layers },
                       { id: 'holders', label: `Holders (${poolStats.holders.length})`, Icon: Users },
                       { id: 'about', label: 'About', Icon: Info },
@@ -1031,93 +1060,351 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                 </div>
               </div>
 
-              {detailTab === 'thread' && (
-                <div className="p-3.5 sm:p-4 flex flex-col gap-3">
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const clean = threadDraft.trim();
-                      if (!clean) return;
-                      if (!wallet.connected || !wallet.address) {
-                        onOpenWalletModal();
+              {detailTab === 'thread' && (() => {
+                const eid = plot.empireId || plot.id;
+                const persistThread = (next: EmpireComment[]) => {
+                  setThreadComments(next);
+                  try {
+                    localStorage.setItem(`territoryx_thread_${eid}`, JSON.stringify(next));
+                  } catch {
+                    // ignore storage quota errors
+                  }
+                };
+
+                const handlePickImage = (file: File | undefined) => {
+                  if (!file) return;
+                  if (!file.type.startsWith('image/')) {
+                    setThreadImageError('Please select a PNG, JPG, GIF, or WebP image.');
+                    return;
+                  }
+                  setThreadImageError(null);
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const img = new Image();
+                    img.onload = () => {
+                      const maxDim = 640;
+                      let w = img.width;
+                      let h = img.height;
+                      if (w > maxDim || h > maxDim) {
+                        const scale = maxDim / Math.max(w, h);
+                        w = Math.round(w * scale);
+                        h = Math.round(h * scale);
+                      }
+                      const canvas = document.createElement('canvas');
+                      canvas.width = w;
+                      canvas.height = h;
+                      const ctx = canvas.getContext('2d');
+                      if (!ctx) return;
+                      ctx.drawImage(img, 0, 0, w, h);
+                      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+                      if (dataUrl.length > 140_000) {
+                        setThreadImageError('Image is too large. Please choose a smaller image.');
                         return;
                       }
-                      const eid = plot.empireId || plot.id;
-                      const newComment = {
-                        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                        authorWallet: wallet.address,
-                        text: clean,
-                        timestamp: Date.now(),
-                      };
-                      const next = [newComment, ...threadComments].slice(0, 100);
-                      setThreadComments(next);
-                      setThreadDraft('');
-                      try {
-                        localStorage.setItem(`territoryx_thread_${eid}`, JSON.stringify(next));
-                      } catch {
-                        // ignore storage quota errors
-                      }
-                      void insertEmpireCommentInSupabase({
-                        id: newComment.id,
-                        empireId: eid,
-                        authorWallet: newComment.authorWallet,
-                        text: newComment.text,
-                        timestamp: newComment.timestamp,
-                      });
-                    }}
-                    className="flex items-center gap-2"
-                  >
-                    <input
-                      type="text"
-                      maxLength={280}
-                      value={threadDraft}
-                      onChange={(e) => setThreadDraft(e.target.value)}
-                      placeholder={
-                        wallet.connected
-                          ? `Post a callout or trash-talk for $${plot.ticker}...`
-                          : 'Log in to post in the Empire thread...'
-                      }
-                      className="flex-1 h-10 rounded-xl bg-[#111216] border border-white/[0.1] focus:border-[#4ade80] focus:outline-none px-3 text-xs text-white placeholder:text-slate-500"
-                    />
-                    <button
-                      type="submit"
-                      className="h-10 px-4 rounded-xl bg-[#4ade80] hover:brightness-110 text-black font-display font-extrabold text-xs shrink-0 transition-all active:scale-95"
-                    >
-                      Post
-                    </button>
-                  </form>
+                      setThreadImageUrl(dataUrl);
+                    };
+                    img.src = String(reader.result || '');
+                  };
+                  reader.readAsDataURL(file);
+                };
 
-                  {threadComments.length === 0 ? (
-                    <div className="py-6 text-center font-mono text-xs text-slate-400">
-                      No messages yet. Start the battle chat for ${plot.ticker}!
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-2 max-h-[320px] overflow-y-auto">
-                      {threadComments.map((msg) => (
-                        <div
-                          key={msg.id}
-                          className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3 flex items-start gap-2.5"
+                const handleToggleUpvote = (comment: EmpireComment) => {
+                  if (!wallet.connected || !wallet.address) {
+                    onOpenWalletModal();
+                    return;
+                  }
+                  const voter = wallet.address;
+                  const alreadyVoted = Boolean(comment.upvotedBy?.includes(voter));
+                  const next = threadComments.map((c) => {
+                    if (c.id !== comment.id) return c;
+                    const set = new Set(c.upvotedBy || []);
+                    if (alreadyVoted) set.delete(voter);
+                    else set.add(voter);
+                    return { ...c, upvotedBy: Array.from(set), upvotes: set.size };
+                  });
+                  persistThread(next);
+                  if (alreadyVoted) {
+                    void deleteEmpireCommentUpvoteInSupabase({
+                      commentId: comment.id,
+                      voterWallet: voter,
+                    });
+                  } else {
+                    void insertEmpireCommentUpvoteInSupabase({
+                      empireId: eid,
+                      commentId: comment.id,
+                      voterWallet: voter,
+                      timestamp: Date.now(),
+                    });
+                  }
+                };
+
+                const handleSubmitReply = (parentId: string) => {
+                  const clean = replyDraft.trim();
+                  if (!clean) return;
+                  if (!wallet.connected || !wallet.address) {
+                    onOpenWalletModal();
+                    return;
+                  }
+                  const newReply: EmpireComment = {
+                    id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    empireId: eid,
+                    authorWallet: wallet.address,
+                    text: clean,
+                    timestamp: Date.now(),
+                    parentId,
+                    upvotes: 0,
+                    upvotedBy: [],
+                  };
+                  const next = [newReply, ...threadComments].slice(0, 120);
+                  persistThread(next);
+                  setReplyDraft('');
+                  setReplyingToId(null);
+                  void insertEmpireCommentInSupabase(newReply);
+                };
+
+                const topLevelComments = threadComments.filter((c) => !c.parentId);
+                const repliesByParent = new Map<string, EmpireComment[]>();
+                for (const c of threadComments) {
+                  if (!c.parentId) continue;
+                  const arr = repliesByParent.get(c.parentId) ?? [];
+                  arr.push(c);
+                  repliesByParent.set(c.parentId, arr);
+                }
+
+                return (
+                  <div className="p-3.5 sm:p-4 flex flex-col gap-3">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const clean = threadDraft.trim();
+                        if (!clean && !threadImageUrl) return;
+                        if (!wallet.connected || !wallet.address) {
+                          onOpenWalletModal();
+                          return;
+                        }
+                        if (threadImageUrl && !isSafeImageUrl(threadImageUrl)) {
+                          setThreadImageError('Image URL must be https://, http://, or an uploaded image.');
+                          return;
+                        }
+                        const newComment: EmpireComment = {
+                          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                          empireId: eid,
+                          authorWallet: wallet.address,
+                          text: clean,
+                          timestamp: Date.now(),
+                          imageUrl: threadImageUrl || undefined,
+                          upvotes: 0,
+                          upvotedBy: [],
+                        };
+                        const next = [newComment, ...threadComments].slice(0, 120);
+                        persistThread(next);
+                        setThreadDraft('');
+                        setThreadImageUrl('');
+                        setThreadImageError(null);
+                        void insertEmpireCommentInSupabase(newComment);
+                      }}
+                      className="flex flex-col gap-2"
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          ref={threadFileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          className="hidden"
+                          onChange={(e) => {
+                            handlePickImage(e.target.files?.[0]);
+                            e.target.value = '';
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => threadFileInputRef.current?.click()}
+                          title="Attach chart or meme image"
+                          aria-label="Attach image"
+                          className="h-10 w-10 rounded-xl bg-[#111216] hover:bg-[#1b1e26] border border-white/[0.1] text-slate-300 hover:text-[#4ade80] flex items-center justify-center shrink-0 transition-colors"
                         >
-                          <WarriorAvatar seed={msg.authorWallet} size={28} shape="circle" />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 font-mono text-[10px]">
-                              <span className="font-bold text-sky-300">
-                                {getWarriorGamerTag(msg.authorWallet)}
-                              </span>
-                              <span className="text-slate-500">
-                                {formatTimeAgo(msg.timestamp)}
-                              </span>
-                            </div>
-                            <p className="mt-1 text-xs text-slate-200 break-words leading-relaxed">
-                              {msg.text}
-                            </p>
-                          </div>
+                          <ImagePlus className="w-4 h-4" />
+                        </button>
+                        <input
+                          type="text"
+                          maxLength={280}
+                          value={threadDraft}
+                          onChange={(e) => setThreadDraft(e.target.value)}
+                          placeholder={
+                            wallet.connected
+                              ? `Post a callout or trash-talk for $${plot.ticker}...`
+                              : 'Log in to post in the Empire thread...'
+                          }
+                          className="flex-1 h-10 rounded-xl bg-[#111216] border border-white/[0.1] focus:border-[#4ade80] focus:outline-none px-3 text-xs text-white placeholder:text-slate-500"
+                        />
+                        <button
+                          type="submit"
+                          className="h-10 px-4 rounded-xl bg-[#4ade80] hover:brightness-110 text-black font-display font-extrabold text-xs shrink-0 transition-all active:scale-95"
+                        >
+                          Post
+                        </button>
+                      </div>
+
+                      {threadImageError && (
+                        <div className="font-mono text-[10px] text-[#f87171]">
+                          {threadImageError}
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+                      )}
+
+                      {threadImageUrl && (
+                        <div className="relative w-fit rounded-xl overflow-hidden border border-white/[0.12] bg-black">
+                          <img
+                            src={threadImageUrl}
+                            alt="Callout preview"
+                            className="max-h-32 w-auto object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setThreadImageUrl('')}
+                            aria-label="Remove attached image"
+                            className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/80 text-white flex items-center justify-center hover:bg-[#f87171]"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </form>
+
+                    {topLevelComments.length === 0 ? (
+                      <div className="py-6 text-center font-mono text-xs text-slate-400">
+                        No callouts yet. Drop the first alpha or chart for ${plot.ticker}!
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2.5 max-h-[420px] overflow-y-auto pr-0.5">
+                        {topLevelComments.map((msg) => {
+                          const hasVoted = Boolean(wallet.address && msg.upvotedBy?.includes(wallet.address));
+                          const upvoteCount = msg.upvotes ?? msg.upvotedBy?.length ?? 0;
+                          const replies = (repliesByParent.get(msg.id) ?? []).slice().sort((a, b) => a.timestamp - b.timestamp);
+                          return (
+                            <div
+                              key={msg.id}
+                              className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3 flex flex-col gap-2"
+                            >
+                              <div className="flex items-start gap-2.5">
+                                <WarriorAvatar seed={msg.authorWallet} size={30} shape="circle" />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 font-mono text-[10px]">
+                                    <span className="font-bold text-sky-300">
+                                      {getWarriorGamerTag(msg.authorWallet)}
+                                    </span>
+                                    <span className="text-slate-500">
+                                      {formatTimeAgo(msg.timestamp)}
+                                    </span>
+                                  </div>
+                                  {msg.text && (
+                                    <p className="mt-1 text-xs text-slate-200 break-words leading-relaxed">
+                                      {msg.text}
+                                    </p>
+                                  )}
+                                  {msg.imageUrl && isSafeImageUrl(msg.imageUrl) && (
+                                    <img
+                                      src={msg.imageUrl}
+                                      alt="Empire callout"
+                                      className="mt-2 max-h-52 w-auto rounded-lg border border-white/[0.08] object-cover"
+                                    />
+                                  )}
+                                  <div className="mt-2 flex items-center gap-4 font-mono text-[10px]">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleUpvote(msg)}
+                                      className={`inline-flex items-center gap-1 transition-colors ${
+                                        hasVoted
+                                          ? 'text-[#4ade80] font-bold'
+                                          : 'text-slate-400 hover:text-white'
+                                      }`}
+                                    >
+                                      <ThumbsUp className="w-3 h-3" />
+                                      <span className="tabular-nums">{upvoteCount}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setReplyingToId((curr) => (curr === msg.id ? null : msg.id))
+                                      }
+                                      className="inline-flex items-center gap-1 text-slate-400 hover:text-white transition-colors"
+                                    >
+                                      <MessageSquareReply className="w-3 h-3" />
+                                      <span>Reply{replies.length > 0 ? ` (${replies.length})` : ''}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {replies.length > 0 && (
+                                <div className="ml-8 pl-3 border-l border-white/[0.08] flex flex-col gap-2">
+                                  {replies.map((rep) => {
+                                    const repVoted = Boolean(wallet.address && rep.upvotedBy?.includes(wallet.address));
+                                    const repCount = rep.upvotes ?? rep.upvotedBy?.length ?? 0;
+                                    return (
+                                      <div key={rep.id} className="flex items-start gap-2">
+                                        <WarriorAvatar seed={rep.authorWallet} size={22} shape="circle" />
+                                        <div className="min-w-0 flex-1">
+                                          <div className="flex items-center gap-2 font-mono text-[10px]">
+                                            <span className="font-bold text-[#4ade80]">
+                                              {getWarriorGamerTag(rep.authorWallet)}
+                                            </span>
+                                            <span className="text-slate-500">
+                                              {formatTimeAgo(rep.timestamp)}
+                                            </span>
+                                          </div>
+                                          <p className="mt-0.5 text-[11px] text-slate-200 break-words leading-relaxed">
+                                            {rep.text}
+                                          </p>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleToggleUpvote(rep)}
+                                            className={`mt-1 inline-flex items-center gap-1 font-mono text-[10px] transition-colors ${
+                                              repVoted ? 'text-[#4ade80] font-bold' : 'text-slate-500 hover:text-white'
+                                            }`}
+                                          >
+                                            <ThumbsUp className="w-2.5 h-2.5" />
+                                            <span className="tabular-nums">{repCount}</span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {replyingToId === msg.id && (
+                                <form
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    handleSubmitReply(msg.id);
+                                  }}
+                                  className="ml-8 flex items-center gap-2"
+                                >
+                                  <input
+                                    type="text"
+                                    maxLength={240}
+                                    autoFocus
+                                    value={replyDraft}
+                                    onChange={(e) => setReplyDraft(e.target.value)}
+                                    placeholder={`Reply to ${getWarriorGamerTag(msg.authorWallet)}...`}
+                                    className="flex-1 h-8 rounded-lg bg-[#111216] border border-white/[0.12] focus:border-[#4ade80] focus:outline-none px-2.5 text-[11px] text-white placeholder:text-slate-500"
+                                  />
+                                  <button
+                                    type="submit"
+                                    className="h-8 px-3 rounded-lg bg-[#4ade80] text-black font-display font-extrabold text-[11px]"
+                                  >
+                                    Send
+                                  </button>
+                                </form>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {detailTab === 'trades' && (
                 <div className="flex flex-col divide-y divide-white/[0.06]">

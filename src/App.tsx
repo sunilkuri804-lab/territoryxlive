@@ -3036,6 +3036,8 @@ export default function App() {
                 adminHoldings={isAdmin ? adminHoldings : []}
                 activities={activities}
                 creatorRewardLedger={creatorRewardLedger}
+                wars={wars}
+                totalAdminFeesUsdt={isAdmin ? totalTxTaxesUsdt : 0}
                 onDisconnect={handleDisconnectWallet}
                 onRefreshBalance={refreshWalletBalanceFromRpc}
                 onWithdrawUsdt={handleWithdrawUsdt}

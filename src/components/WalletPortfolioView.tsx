@@ -5,6 +5,7 @@ import {
   ArrowDownToLine,
   ArrowUpDown,
   ArrowUpRight,
+  BarChart3,
   Check,
   Coins,
   Copy,
@@ -15,9 +16,13 @@ import {
   KeyRound,
   Loader2,
   LogOut,
+  Pencil,
   Plus,
   RefreshCw,
   Send,
+  Swords,
+  Trophy,
+  X,
 } from 'lucide-react';
 import {
   BASE_FLOOR_PRICE_USDT,
@@ -50,10 +55,14 @@ import {
   SwapDirection,
   SwapQuotePreview,
 } from '../utils/jupiterSwap';
+import { EmpireWar } from '../types/war';
+import { getWinnerEmpireWarVolume } from '../utils/warFeeRules';
+import { getWarriorGamerTag } from '../utils/warriorIdentity';
 import { EmpireAvatar } from './EmpireAvatar';
 import { WarriorAvatar } from './WarriorAvatar';
 
 type PortfolioTab = 'open' | 'closed' | 'activity' | 'rewards';
+type PnlTimeframe = '1D' | '1W' | '1M' | 'All';
 
 interface WalletPortfolioViewProps {
   isAdmin: boolean;
@@ -65,6 +74,8 @@ interface WalletPortfolioViewProps {
   adminHoldings?: SupabaseUserHolding[];
   activities: ActivityEvent[];
   creatorRewardLedger: CreatorRewardEntry[];
+  wars?: EmpireWar[];
+  totalAdminFeesUsdt?: number;
   onDisconnect: () => void;
   onRefreshBalance: () => Promise<{
     balance: number;
@@ -106,6 +117,8 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   adminHoldings = [],
   activities,
   creatorRewardLedger,
+  wars = [],
+  totalAdminFeesUsdt = 0,
   onDisconnect,
   onRefreshBalance,
   onWithdrawUsdt,
@@ -115,9 +128,16 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   onOpenMintModal,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<PortfolioTab>('open');
+  const [timeframe, setTimeframe] = useState<PnlTimeframe>('All');
   const [panelMode, setPanelMode] = useState<'none' | 'deposit' | 'receive' | 'withdraw' | 'export'>(
     initialAction === 'deposit' ? 'deposit' : initialAction === 'receive' ? 'receive' : 'none'
   );
+  const [showCalloutStats, setShowCalloutStats] = useState(false);
+  const [showSwapCard, setShowSwapCard] = useState(false);
+  const [bioText, setBioText] = useState('');
+  const [editingBio, setEditingBio] = useState(false);
+  const [bioDraft, setBioDraft] = useState('');
+  const [followingCount, setFollowingCount] = useState(0);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [copiedAddr, setCopiedAddr] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
@@ -135,6 +155,43 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   const [rewardAmtSol, setRewardAmtSol] = useState('');
   const [claimingRewards, setClaimingRewards] = useState(false);
   const chartSvgRef = useRef<SVGSVGElement | null>(null);
+
+  const isExclusiveAdmin =
+    isAdmin && (wallet.address ?? '').trim() === OFFICIAL_ADMIN_WALLET;
+
+  useEffect(() => {
+    const addr = (wallet.address ?? '').trim();
+    if (!addr || typeof window === 'undefined' || !window.localStorage) {
+      setBioText('');
+      setFollowingCount(0);
+      return;
+    }
+    try {
+      const savedBio = window.localStorage.getItem(`territoryx_bio_v1_${addr}`) || '';
+      setBioText(savedBio);
+      const rawFollowing = window.localStorage.getItem('territoryx_followed_creators_v1');
+      if (rawFollowing) {
+        const parsed = JSON.parse(rawFollowing);
+        setFollowingCount(Array.isArray(parsed) ? parsed.length : 0);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [wallet.address]);
+
+  const handleSaveBio = () => {
+    const clean = bioDraft.trim().slice(0, 120);
+    setBioText(clean);
+    setEditingBio(false);
+    const addr = (wallet.address ?? '').trim();
+    if (addr && typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(`territoryx_bio_v1_${addr}`, clean);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
 
   // Jupiter SOL <-> USDC Swap State
   const [swapDirection, setSwapDirection] = useState<SwapDirection>('SOL_TO_USDC');
@@ -285,6 +342,68 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
     [createdEmpires]
   );
 
+  const myCreatedEmpireIds = useMemo(
+    () => new Set(createdEmpires.map((e) => e.empireId || e.id)),
+    [createdEmpires]
+  );
+
+  const myWars = useMemo(() => {
+    return wars
+      .filter(
+        (w) =>
+          myCreatedEmpireIds.has(w.challengerId) ||
+          myCreatedEmpireIds.has(w.defenderId) ||
+          (wallet.address &&
+            (w.challengerCreatorWallet === wallet.address ||
+              w.defenderCreatorWallet === wallet.address))
+      )
+      .sort((a, b) => (b.endsAt || b.createdAt || 0) - (a.endsAt || a.createdAt || 0));
+  }, [wars, myCreatedEmpireIds, wallet.address]);
+
+  const myWonWars = useMemo(() => {
+    return myWars.filter((w) => {
+      if ((w.status !== 'settled' && w.status !== 'ended') || !w.winnerId) return false;
+      return myCreatedEmpireIds.has(w.winnerId);
+    });
+  }, [myWars, myCreatedEmpireIds]);
+
+  const totalWarVictoryRewardsUsdt = useMemo(() => {
+    return myWonWars.reduce((sum, w) => {
+      const winnerVol = getWinnerEmpireWarVolume(w);
+      return sum + winnerVol * 0.005;
+    }, 0);
+  }, [myWonWars]);
+
+  const traderFollowersCount = useMemo(() => {
+    const uniqueTraders = new Set<string>();
+    for (const entry of myCreatorRewards) {
+      if (entry.traderWallet && entry.traderWallet !== wallet.address) {
+        uniqueTraders.add(entry.traderWallet);
+      }
+    }
+    return uniqueTraders.size;
+  }, [myCreatorRewards, wallet.address]);
+
+  const calloutStats = useMemo(() => {
+    const totalTrades = myActivities.filter((a) => a.type === 'BUY' || a.type === 'SELL').length;
+    const totalVolumeUsdt = myActivities
+      .filter((a) => a.type === 'BUY' || a.type === 'SELL')
+      .reduce((sum, a) => sum + (a.usdtAmount || 0), 0);
+    const closedWins = closedPositions.filter((c) => c.realizedPnl > 0).length;
+    const closedLosses = closedPositions.filter((c) => c.realizedPnl < 0).length;
+    const totalEvaluated = closedWins + closedLosses;
+    const winRatePct = totalEvaluated > 0 ? (closedWins / totalEvaluated) * 100 : 0;
+    return {
+      totalTrades,
+      totalVolumeUsdt,
+      closedWins,
+      closedLosses,
+      winRatePct,
+      warsWon: myWonWars.length,
+      totalWars: myWars.length,
+    };
+  }, [myActivities, closedPositions, myWonWars.length, myWars.length]);
+
   const portfolioStats = useMemo(() => {
     let heldValue = 0;
     let totalInvested = 0;
@@ -293,29 +412,51 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
       totalInvested += holding.totalInvestedUsdt || 0;
     }
     const unrealizedPnl = heldValue - totalInvested;
-    const totalEquity = wallet.usdtBalance + heldValue;
+    const effectiveSolRate = solUsdPrice && solUsdPrice > 0 ? solUsdPrice : spotRate ?? 0;
+    const solUsdValue = effectiveSolRate > 0 ? solBalance * effectiveSolRate : 0;
+    const cashUsdValue = usdcBalance + solUsdValue;
+    const totalEquity = cashUsdValue + heldValue;
     const pnlPct = totalInvested > 0 ? (unrealizedPnl / totalInvested) * 100 : 0;
     return {
       heldValue,
       totalInvested,
       unrealizedPnl,
+      solUsdValue,
+      cashUsdValue,
       totalEquity,
       pnlPct,
     };
-  }, [openPositions, wallet.usdtBalance]);
+  }, [openPositions, usdcBalance, solBalance, solUsdPrice, spotRate]);
 
-  // Interactive PnL Line Chart series built strictly from real wallet trades + current holding valuation
+  // Interactive PnL Line Chart series filtered by 1D | 1W | 1M | All timeframe pills
   const pnlSeries: PnlPoint[] = useMemo(() => {
+    const now = Date.now();
+    const cutoff =
+      timeframe === '1D'
+        ? now - 86_400_000
+        : timeframe === '1W'
+          ? now - 86_400_000 * 7
+          : timeframe === '1M'
+            ? now - 86_400_000 * 30
+            : 0;
+
     const chrono = [...myActivities]
-      .filter((a) => a.type === 'BUY' || a.type === 'SELL')
+      .filter((a) => (a.type === 'BUY' || a.type === 'SELL') && a.timestamp >= cutoff)
       .sort((a, b) => a.timestamp - b.timestamp);
 
     if (chrono.length === 0) {
-      const now = Date.now();
+      const span =
+        timeframe === '1D'
+          ? 3_600_000 * 6
+          : timeframe === '1W'
+            ? 86_400_000 * 2
+            : timeframe === '1M'
+              ? 86_400_000 * 7
+              : 3_600_000 * 6;
       return [
-        { timestamp: now - 3_600_000 * 6, label: '6h', pnl: 0 },
-        { timestamp: now - 3_600_000 * 4, label: '4h', pnl: 0 },
-        { timestamp: now - 3_600_000 * 2, label: '2h', pnl: 0 },
+        { timestamp: now - span * 3, label: timeframe === '1D' ? '18h' : 'Start', pnl: 0 },
+        { timestamp: now - span * 2, label: timeframe === '1D' ? '12h' : 'Mid', pnl: 0 },
+        { timestamp: now - span, label: timeframe === '1D' ? '6h' : 'Prev', pnl: 0 },
         { timestamp: now, label: 'Now', pnl: Number(portfolioStats.unrealizedPnl.toFixed(4)) },
       ];
     }
@@ -334,13 +475,16 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
       const dt = new Date(tr.timestamp);
       pts.push({
         timestamp: tr.timestamp,
-        label: dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        label:
+          timeframe === '1D'
+            ? dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : dt.toLocaleDateString([], { month: 'short', day: 'numeric' }),
         pnl: Number((runningCashflow + portfolioStats.heldValue).toFixed(4)),
       });
     }
 
     return pts;
-  }, [myActivities, portfolioStats.heldValue, portfolioStats.unrealizedPnl]);
+  }, [myActivities, portfolioStats.heldValue, portfolioStats.unrealizedPnl, timeframe]);
 
   // SVG PnL Chart geometry
   const chartGeom = useMemo(() => {
@@ -538,45 +682,25 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
 
   return (
     <section className="w-full flex flex-col gap-4">
-      {/* 1. User Warrior Cartoon Avatar + Address Header */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <WarriorAvatar
-            seed={wallet.address || wallet.email || wallet.displayName || 'territoryx-warrior'}
-            size={54}
-            shape="square"
-            interactive
-            showShuffleHint
-          />
-          <div className="min-w-0">
-            <div className="font-display text-base font-extrabold text-white truncate">
-              {wallet.displayName || 'Solana Warrior'}
-            </div>
-            <button
-              type="button"
-              onClick={handleCopyAddress}
-              className="mt-0.5 flex items-center gap-1.5 font-mono text-xs text-slate-400 hover:text-[#4ade80] transition-colors"
-            >
-              <span>{shortenAddress(wallet.address)}</span>
-              {copiedAddr ? (
-                <Check className="w-3.5 h-3.5 text-[#4ade80]" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
+      {/* 1. Pump.fun-Style Dark Space/Empire Banner & Overlapping Circular Avatar Header */}
+      <div className="rounded-3xl bg-[#07080b] border border-white/[0.08] overflow-hidden">
+        <div
+          className="relative h-28 w-full px-3.5 pt-3 flex items-start justify-end gap-1.5"
+          style={{
+            background:
+              'radial-gradient(ellipse at 25% 15%, rgba(74,222,128,0.22), transparent 55%), radial-gradient(ellipse at 85% 20%, rgba(56,189,248,0.2), transparent 50%), linear-gradient(180deg, #0b1020 0%, #05060a 100%)',
+          }}
+        >
+          <div className="pointer-events-none absolute inset-0 opacity-25 [background-image:radial-gradient(circle_at_15%_40%,#fff_1px,transparent_1px),radial-gradient(circle_at_45%_25%,#fff_0.8px,transparent_0.8px),radial-gradient(circle_at_75%_65%,#fff_1px,transparent_1px),radial-gradient(circle_at_60%_18%,#4ade80_1px,transparent_1px)] [background-size:90px_70px]" />
           <button
             type="button"
             onClick={handleRefreshLiveBalance}
             disabled={refreshingBal}
-            title="Sync Solana USDC & SOL"
-            aria-label="Sync Solana USDC & SOL"
-            className="w-10 h-10 rounded-full bg-[#111216] hover:bg-[#191b22] border border-white/[0.1] text-slate-300 flex items-center justify-center transition-colors"
+            title="Sync Solana Devnet Balance"
+            aria-label="Sync Solana Devnet Balance"
+            className="relative z-10 w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 border border-white/[0.12] text-slate-200 flex items-center justify-center backdrop-blur-sm transition-colors"
           >
-            <RefreshCw className={`w-4 h-4 text-[#4ade80] ${refreshingBal ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#4ade80] ${refreshingBal ? 'animate-spin' : ''}`} />
           </button>
           <button
             type="button"
@@ -586,64 +710,208 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
             }}
             title="Export Private Key"
             aria-label="Export Private Key"
-            className="w-10 h-10 rounded-full bg-[#111216] hover:bg-[#191b22] border border-white/[0.1] text-[#facc15] flex items-center justify-center transition-colors"
+            className="relative z-10 w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 border border-white/[0.12] text-[#facc15] flex items-center justify-center backdrop-blur-sm transition-colors"
           >
-            <KeyRound className="w-4 h-4" />
+            <KeyRound className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={onDisconnect}
             title="Log out"
             aria-label="Log out"
-            className="w-10 h-10 rounded-full bg-[#111216] hover:bg-[#f87171]/20 border border-white/[0.1] text-slate-300 hover:text-[#f87171] flex items-center justify-center transition-colors"
+            className="relative z-10 w-9 h-9 rounded-full bg-black/60 hover:bg-[#f87171]/25 border border-white/[0.12] text-slate-200 hover:text-[#f87171] flex items-center justify-center backdrop-blur-sm transition-colors"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-3.5 h-3.5" />
           </button>
+        </div>
+
+        <div className="px-4 pb-4 flex flex-col gap-3">
+          {/* Overlapping Circular Avatar + Callout stats Button */}
+          <div className="flex items-end justify-between gap-3 -mt-9 relative z-10">
+            <div className="rounded-full ring-4 ring-[#07080b] bg-[#07080b] shrink-0">
+              <WarriorAvatar
+                seed={wallet.address || wallet.email || wallet.displayName || 'territoryx-warrior'}
+                size={72}
+                shape="circle"
+                interactive
+                showShuffleHint
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowCalloutStats((prev) => !prev)}
+              className="h-9 px-3.5 rounded-full bg-[#141720] hover:bg-[#1c202c] border border-white/[0.12] text-white font-display text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0 mb-1"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-[#4ade80]" />
+              <span>Callout stats</span>
+            </button>
+          </div>
+
+          {/* Username + Copyable Address + Editable Bio */}
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <span className="font-display text-xl font-black text-white tracking-tight truncate">
+                {wallet.displayName || getWarriorGamerTag(wallet.address || 'warrior')}
+              </span>
+              {isExclusiveAdmin && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#facc15]/15 border border-[#facc15]/40 font-mono text-[10px] font-extrabold text-[#facc15] shrink-0">
+                  <Crown className="w-3 h-3 fill-[#facc15]" />
+                  <span>Admin</span>
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleCopyAddress}
+              className="w-fit flex items-center gap-1.5 font-mono text-xs text-slate-400 hover:text-[#4ade80] transition-colors"
+            >
+              <span>{shortenAddress(wallet.address)}</span>
+              {copiedAddr ? (
+                <Check className="w-3.5 h-3.5 text-[#4ade80]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            {editingBio ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSaveBio();
+                }}
+                className="mt-1 flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  maxLength={120}
+                  autoFocus
+                  value={bioDraft}
+                  onChange={(e) => setBioDraft(e.target.value)}
+                  placeholder="Write your trader bio..."
+                  className="flex-1 h-8 rounded-lg bg-[#111319] border border-[#4ade80]/50 px-2.5 text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="h-8 px-3 rounded-lg bg-[#4ade80] text-black font-display text-xs font-extrabold"
+                >
+                  Save
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setBioDraft(bioText);
+                  setEditingBio(true);
+                }}
+                className="mt-0.5 w-fit inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 transition-colors text-left"
+              >
+                <span>{bioText || 'Add bio...'}</span>
+                <Pencil className="w-3 h-3 opacity-60 shrink-0" />
+              </button>
+            )}
+          </div>
+
+          {/* Following | Trader followers | Wars Counters */}
+          <div className="flex items-center gap-4 pt-1 font-mono text-xs">
+            <div className="flex items-baseline gap-1">
+              <strong className="text-white font-extrabold tabular-nums">{followingCount}</strong>
+              <span className="text-slate-400">Following</span>
+            </div>
+            <div className="flex items-baseline gap-1">
+              <strong className="text-white font-extrabold tabular-nums">{traderFollowersCount}</strong>
+              <span className="text-slate-400">Trader followers</span>
+            </div>
+            <div className="flex items-baseline gap-1">
+              <strong className="text-[#facc15] font-extrabold tabular-nums">{myWars.length}</strong>
+              <span className="text-slate-400">Wars</span>
+            </div>
+          </div>
+
+          {/* Expandable Callout Stats Sheet */}
+          {showCalloutStats && (
+            <div className="mt-1 rounded-2xl bg-[#0e1016] border border-white/[0.1] p-3.5 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-display text-xs font-extrabold text-white flex items-center gap-1.5">
+                  <BarChart3 className="w-3.5 h-3.5 text-[#4ade80]" />
+                  <span>Callout &amp; Trading Stats</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowCalloutStats(false)}
+                  aria-label="Close stats"
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs">
+                <div className="rounded-xl bg-black border border-white/[0.06] p-2.5">
+                  <div className="text-[10px] text-slate-500">Total Trades</div>
+                  <div className="mt-0.5 text-sm font-black text-white tabular-nums">
+                    {calloutStats.totalTrades}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-black border border-white/[0.06] p-2.5">
+                  <div className="text-[10px] text-slate-500">Win Rate</div>
+                  <div className="mt-0.5 text-sm font-black text-[#4ade80] tabular-nums">
+                    {calloutStats.winRatePct.toFixed(1)}%
+                  </div>
+                </div>
+                <div className="rounded-xl bg-black border border-white/[0.06] p-2.5">
+                  <div className="text-[10px] text-slate-500">Volume</div>
+                  <div className="mt-0.5 text-sm font-black text-white tabular-nums">
+                    {formatCompactUsdt(calloutStats.totalVolumeUsdt)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-black border border-white/[0.06] p-2.5">
+                  <div className="text-[10px] text-slate-500">Wars Won</div>
+                  <div className="mt-0.5 text-sm font-black text-[#facc15] tabular-nums">
+                    {calloutStats.warsWon}/{calloutStats.totalWars}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* 2. Big $0.00 USDC Balance + Interactive PnL Line Chart */}
-      <div className="rounded-3xl bg-[#090a0e] border border-white/[0.08] p-4 flex flex-col gap-3">
+      {/* 2. Live Portfolio Value & Interactive PnL Line Chart with 1D | 1W | 1M | All */}
+      <div className="rounded-3xl bg-[#090a0e] border border-white/[0.08] p-4 flex flex-col gap-2.5">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <div className="font-mono text-[11px] text-slate-400">
-              Solana Devnet (Testing Mode)
+            <div className="font-display text-3xl sm:text-4xl font-black text-white tracking-tight tabular-nums">
+              {formatUsdt(portfolioStats.totalEquity, 2)}
             </div>
-            <div className="mt-0.5 font-display text-4xl font-black text-white tracking-tight tabular-nums">
-              {solBalance.toFixed(4)}{' '}
-              <span className="text-lg font-extrabold text-[#4ade80]">SOL</span>
-            </div>
-            <div className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
-              USDC Cash: <span className="font-bold text-slate-200">{formatUsdt(usdcBalance)}</span>
-            </div>
-            <div className="mt-1 flex items-center gap-2 font-mono text-xs tabular-nums">
-              <span className="text-slate-400">
-                Shares {formatUsdt(portfolioStats.heldValue)}
-              </span>
-              <span aria-hidden="true" className="text-slate-600">
-                ·
-              </span>
+            <div className="mt-0.5 flex items-center gap-2 font-mono text-xs tabular-nums flex-wrap">
               <span
-                className={`font-bold ${
+                className={`font-extrabold ${
                   isPnlPositive ? 'text-[#4ade80]' : 'text-[#f87171]'
                 }`}
               >
                 {activePoint.pnl >= 0 ? '+' : ''}
-                {formatUsdt(activePoint.pnl)} PnL ({activePoint.label})
+                {formatUsdt(activePoint.pnl, 2)}
               </span>
+              <span
+                className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-extrabold ${
+                  portfolioStats.pnlPct >= 0
+                    ? 'bg-[#4ade80]/15 text-[#4ade80]'
+                    : 'bg-[#f87171]/15 text-[#f87171]'
+                }`}
+              >
+                {portfolioStats.pnlPct >= 0 ? '+' : ''}
+                {portfolioStats.pnlPct.toFixed(1)}%
+              </span>
+              <span className="text-slate-500 text-[11px]">{activePoint.label}</span>
             </div>
           </div>
 
-          <span
-            className={`px-2 py-0.5 rounded-md font-mono text-xs font-extrabold tabular-nums ${
-              portfolioStats.pnlPct >= 0
-                ? 'bg-[#4ade80]/15 text-[#4ade80]'
-                : 'bg-[#f87171]/15 text-[#f87171]'
-            }`}
-          >
-            {portfolioStats.pnlPct >= 0 ? '+' : ''}
-            {portfolioStats.pnlPct.toFixed(1)}%
-          </span>
+          <div className="text-right font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+            <div className="text-white font-bold">{solBalance.toFixed(4)} SOL</div>
+            <div>{formatUsdt(portfolioStats.heldValue, 2)} Shares</div>
+          </div>
         </div>
 
         {/* Interactive PnL Line Chart */}
@@ -657,7 +925,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         >
           <defs>
             <linearGradient id="wallet-pnl-grad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={strokeColor} stopOpacity="0.3" />
+              <stop offset="0%" stopColor={strokeColor} stopOpacity="0.28" />
               <stop offset="100%" stopColor={strokeColor} stopOpacity="0" />
             </linearGradient>
           </defs>
@@ -705,65 +973,37 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
           )}
         </svg>
 
-        {/* Two-Currency Balances Strip: USDC & SOL Only */}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-2xl bg-black border border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-6 h-6 rounded-full bg-[#2775CA] text-white font-mono text-[10px] font-black flex items-center justify-center shrink-0">
-                $
-              </span>
-              <div className="min-w-0">
-                <div className="font-display text-xs font-extrabold text-white">USDC</div>
-                <div className="font-mono text-[9px] text-slate-500">Trading Asset</div>
-              </div>
-            </div>
-            <div className="text-right font-mono text-xs font-extrabold text-[#4ade80] tabular-nums">
-              {formatUsdt(usdcBalance)}
-            </div>
+        {/* Timeframe Selector: 1D | 1W | 1M | All */}
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex items-center gap-1.5">
+            {(['1D', '1W', '1M', 'All'] as const).map((tf) => {
+              const active = timeframe === tf;
+              return (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => {
+                    setTimeframe(tf);
+                    setHoverIdx(null);
+                  }}
+                  className={`px-3 py-1 rounded-lg font-mono text-[11px] font-bold transition-colors ${
+                    active
+                      ? 'bg-white/[0.12] text-white'
+                      : 'text-slate-500 hover:text-slate-300'
+                  }`}
+                >
+                  {tf}
+                </button>
+              );
+            })}
           </div>
-
-          <div className="rounded-2xl bg-black border border-white/[0.08] px-3 py-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#9945FF] to-[#14F195] text-black font-mono text-[10px] font-black flex items-center justify-center shrink-0">
-                S
-              </span>
-              <div className="min-w-0">
-                <div className="font-display text-xs font-extrabold text-white">SOL</div>
-                <div className="font-mono text-[9px] text-slate-500">
-                  {spotRate ? `≈ ${formatUsdt(solBalance * spotRate)}` : 'Solana Gas'}
-                </div>
-              </div>
-            </div>
-            <div className="text-right font-mono text-xs font-extrabold text-white tabular-nums">
-              {solBalance.toFixed(4)}
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Side-by-Side Green Deposit & Dark Receive Buttons */}
-        <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={() => {
-              setActionMsg(null);
-              setPanelMode((prev) => (prev === 'deposit' ? 'none' : 'deposit'));
-            }}
-            className="h-12 rounded-2xl bg-[#4ade80] hover:brightness-110 text-black font-display font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:scale-95"
+            onClick={() => setShowSwapCard((prev) => !prev)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#14161c] hover:bg-[#1d2029] border border-white/[0.08] font-mono text-[10px] font-bold text-[#4ade80] transition-colors"
           >
-            <ArrowDownToLine className="w-4 h-4 stroke-[2.5]" />
-            <span>Deposit</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActionMsg(null);
-              setPanelMode((prev) => (prev === 'receive' ? 'none' : 'receive'));
-            }}
-            className="h-12 rounded-2xl bg-[#14161c] hover:bg-[#1b1e26] border border-white/[0.12] text-white font-display font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:scale-95"
-          >
-            <ArrowDownLeft className="w-4 h-4 stroke-[2.4]" />
-            <span>Receive</span>
+            <ArrowUpDown className="w-3 h-3" />
+            <span>{showSwapCard ? 'Hide Swap' : 'Swap'}</span>
           </button>
         </div>
       </div>
@@ -1016,7 +1256,8 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         </div>
       )}
 
-      {/* Built-in Pump.fun-Style SOL ⇄ USDC Swap Card (Jupiter API) */}
+      {/* Built-in Pump.fun-Style SOL ⇄ USDC Swap Card (toggled from Swap pill) */}
+      {showSwapCard && (
       <div className="rounded-3xl bg-[#090a0e] border border-white/[0.08] p-4 flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -1221,14 +1462,15 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
           )}
         </button>
       </div>
+      )}
 
       {/* 4. Open | Closed | Activity | Rewards Tabs */}
       <div className="flex items-center gap-5 border-b border-white/[0.08] overflow-x-auto no-scrollbar">
         {(
           [
-            { id: 'open', label: `Open (${openPositions.length})` },
-            { id: 'closed', label: `Closed (${closedPositions.length})` },
-            { id: 'activity', label: `Activity (${myActivities.length})` },
+            { id: 'open', label: `Open` },
+            { id: 'closed', label: `Closed` },
+            { id: 'activity', label: `Activity` },
             { id: 'rewards', label: 'Rewards' },
           ] as const
         ).map((tab) => {
@@ -1253,7 +1495,23 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
 
       {/* Tab Content: Open */}
       {activeSubTab === 'open' && (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2.5">
+          {/* Balance $XXX.XX Summary Row */}
+          <div className="rounded-2xl bg-[#090a0e] border border-white/[0.07] px-3.5 py-3 flex items-center justify-between gap-2">
+            <div>
+              <div className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                Balance
+              </div>
+              <div className="font-display text-lg font-black text-white tabular-nums">
+                {formatUsdt(portfolioStats.cashUsdValue, 2)}
+              </div>
+            </div>
+            <div className="text-right font-mono text-[11px] tabular-nums">
+              <div className="font-bold text-[#4ade80]">{solBalance.toFixed(4)} SOL</div>
+              <div className="text-slate-400">USDC {formatUsdt(usdcBalance, 2)}</div>
+            </div>
+          </div>
+
           {openPositions.length === 0 ? (
             <div className="rounded-2xl bg-[#090a0e] border border-white/[0.07] p-6 text-center text-xs font-mono text-slate-400">
               No open Empire positions yet. Deposit SOL and buy shares in the Arena.
@@ -1319,6 +1577,32 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
             })
           )}
 
+          {/* Prominent Green Deposit & Dark Receive Buttons at Bottom of Open Tab */}
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setActionMsg(null);
+                setPanelMode((prev) => (prev === 'deposit' ? 'none' : 'deposit'));
+              }}
+              className="h-12 rounded-2xl bg-[#4ade80] hover:brightness-110 text-black font-display font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:scale-95"
+            >
+              <ArrowDownToLine className="w-4 h-4 stroke-[2.5]" />
+              <span>Deposit</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActionMsg(null);
+                setPanelMode((prev) => (prev === 'receive' ? 'none' : 'receive'));
+              }}
+              className="h-12 rounded-2xl bg-[#14161c] hover:bg-[#1b1e26] border border-white/[0.12] text-white font-display font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:scale-95"
+            >
+              <ArrowDownLeft className="w-4 h-4 stroke-[2.4]" />
+              <span>Receive</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -1363,15 +1647,52 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         </div>
       )}
 
-      {/* Tab Content: Activity */}
+      {/* Tab Content: Activity (Buy, Sell, Create, & 1v1 War History) */}
       {activeSubTab === 'activity' && (
         <div className="flex flex-col gap-2">
-          {myActivities.length === 0 ? (
+          {myActivities.length === 0 && myWars.length === 0 ? (
             <div className="rounded-2xl bg-[#090a0e] border border-white/[0.07] p-6 text-center text-xs font-mono text-slate-400">
-              No wallet activity recorded yet.
+              No wallet or 1v1 War activity recorded yet.
             </div>
           ) : (
-            myActivities.slice(0, 30).map((act) => {
+            <>
+              {myWars.slice(0, 15).map((war) => {
+                const isWinner = Boolean(war.winnerId && myCreatedEmpireIds.has(war.winnerId));
+                const winnerVol = getWinnerEmpireWarVolume(war);
+                const winnerName =
+                  war.winnerId === war.challengerId
+                    ? war.challengerName
+                    : war.winnerId === war.defenderId
+                      ? war.defenderName
+                      : 'Opponent';
+                const isFinished = war.status === 'settled' || war.status === 'ended';
+                return (
+                  <div
+                    key={`war-act-${war.id}`}
+                    className="px-3.5 py-3 rounded-2xl bg-[#090a0e] border border-[#facc15]/20 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-mono text-xs">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#facc15]/15 text-[#facc15] text-[10px] font-extrabold uppercase">
+                          <Swords className="w-3 h-3" />
+                          <span>{war.status}</span>
+                        </span>
+                        <span className="font-bold text-white truncate">
+                          ${war.challengerTicker} vs ${war.defenderTicker}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-slate-400 truncate">
+                        {isFinished
+                          ? isWinner
+                            ? `Won 1v1 War · 0.5% bonus ${formatUsdt(winnerVol * 0.005, 4)}`
+                            : `War ${war.status} · Winner: ${winnerName}`
+                          : `12H Market Cap Battle in progress`}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              {myActivities.slice(0, 30).map((act) => {
               const isBuy = act.type === 'BUY';
               const isSell = act.type === 'SELL';
               return (
@@ -1413,7 +1734,8 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
                   ) : null}
                 </div>
               );
-            })
+            })}
+            </>
           )}
         </div>
       )}
@@ -1547,6 +1869,45 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
               </div>
             );
           })()}
+
+          {/* 0.5% 1v1 War Victory Rewards */}
+          <div className="rounded-2xl bg-[#090a0e] border border-[#4ade80]/25 p-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#4ade80] font-bold">
+                <Trophy className="w-3.5 h-3.5 shrink-0" />
+                <span>0.5% 1v1 War Victory Rewards</span>
+              </div>
+              <div className="mt-1 font-display text-xl font-black text-white tabular-nums">
+                {formatUsdt(totalWarVictoryRewardsUsdt, 4)}
+              </div>
+              <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                {myWonWars.length} battle{myWonWars.length === 1 ? '' : 's'} won · 0.5% of winning Empire&apos;s 12H volume
+              </div>
+            </div>
+          </div>
+
+          {/* Exclusive Admin 0.7% Platform Fees Card (strictly for OFFICIAL_ADMIN_WALLET) */}
+          {isExclusiveAdmin && (
+            <div className="rounded-2xl bg-[#0d0e12] border border-[#facc15]/40 p-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#facc15] font-bold">
+                  <Crown className="w-3.5 h-3.5 fill-[#facc15] shrink-0" />
+                  <span>Admin 0.7% Platform Fees</span>
+                </div>
+                <div className="mt-1 font-display text-xl font-black text-[#facc15] tabular-nums">
+                  {formatUsdt(totalAdminFeesUsdt, 4)}
+                  {solUsdPrice && solUsdPrice > 0 && (
+                    <span className="ml-2 font-mono text-xs font-semibold text-slate-300">
+                      ({(totalAdminFeesUsdt / solUsdPrice).toFixed(4)} SOL)
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                  Routed live on-chain to {shortenAddress(OFFICIAL_ADMIN_WALLET)}
+                </div>
+              </div>
+            </div>
+          )}
 
           {createdEmpires.map((plot) => (
             <div

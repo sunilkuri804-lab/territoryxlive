@@ -161,6 +161,10 @@ export interface EmpireComment {
   authorWallet: string;
   text: string;
   timestamp: number;
+  imageUrl?: string;
+  parentId?: string;
+  upvotes?: number;
+  upvotedBy?: string[];
 }
 
 // Backwards-compatible alias
