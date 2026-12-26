@@ -517,14 +517,10 @@ export const TradePanel: React.FC<TradePanelProps> = ({
       }
     }
 
-    if (isAdmin && (plot.adminFreeShares ?? 0) > 0 && adminWallet && !balanceByWallet.has(adminWallet)) {
-      balanceByWallet.set(adminWallet, plot.adminFreeShares);
-    }
-
     if (wallet.address) {
-      if (userShares > 0) {
+      if (userShares > 0.0001) {
         balanceByWallet.set(wallet.address, userShares);
-      } else if (supabaseHoldings.length === 0) {
+      } else {
         balanceByWallet.delete(wallet.address);
       }
     }

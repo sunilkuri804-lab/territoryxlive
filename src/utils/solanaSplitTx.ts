@@ -6,6 +6,7 @@ import {
   getAdminWallet,
   LIQUIDITY_POOL_VAULT_WALLET,
   MIN_SOL_FOR_GAS,
+  SOLANA_DEVNET_RPCS,
   SOLANA_USDC_DECIMALS,
   SOLANA_USDC_MINT,
 } from '../config/constants';
@@ -25,7 +26,7 @@ export interface AtomicUsdtSplitResult {
 
 const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 
-export const SOLANA_MAINNET_RPCS = ['https://api.devnet.solana.com'];
+export const SOLANA_MAINNET_RPCS = SOLANA_DEVNET_RPCS;
 
 export type PrivySignAndSendFn = (txBytes: Uint8Array) => Promise<{ signature: Uint8Array }>;
 

@@ -5,6 +5,7 @@ import {
   BONDING_CURVE_CAP_SHARES,
   MIN_SOL_FOR_GAS,
   OFFICIAL_ADMIN_WALLET,
+  SOLANA_DEVNET_RPCS as CONFIG_SOLANA_DEVNET_RPCS,
   TERRITORY_PROGRAM_SHORT as CONFIG_PROGRAM_SHORT,
   TOTAL_PLOT_SUPPLY,
   WAR_BOOST_DURATION_SECONDS as CONFIG_WAR_BOOST_DURATION_SECONDS,
@@ -26,7 +27,7 @@ export const ADMIN_SHARE_COUNT = CONFIG_ADMIN_INITIAL_SHARES; // 20,000,000 (2%)
 export const CURVE_POOL_SHARE_COUNT = BONDING_CURVE_CAP_SHARES; // 980,000,000 (98%)
 export const WAR_BOOST_DURATION_SECONDS = CONFIG_WAR_BOOST_DURATION_SECONDS; // 43,200 (12H)
 
-export const SOLANA_DEVNET_RPCS = ['https://api.devnet.solana.com'];
+export const SOLANA_DEVNET_RPCS = CONFIG_SOLANA_DEVNET_RPCS;
 
 export interface EmpirePoolPdaInfo {
   pda: string;
@@ -393,15 +394,25 @@ async function sendAnchorTxWithPrivy(params: {
     SendTransactionError,
   } = await import('@solana/web3.js');
   const payerPubkey = new PublicKeyClass(walletAddress.trim());
-  const devnetRpcUrl = SOLANA_DEVNET_RPCS[0]; // 'https://api.devnet.solana.com'
-  const connection = new Connection(devnetRpcUrl, 'confirmed');
+  let activeRpcUrl = SOLANA_DEVNET_RPCS[0];
+  let connection = new Connection(activeRpcUrl, 'confirmed');
 
-  let blockhashInfo: { blockhash: Blockhash; lastValidBlockHeight: number | bigint };
-  try {
-    blockhashInfo = await connection.getLatestBlockhash('confirmed');
-  } catch {
-    throw new Error('Unable to reach Solana Devnet RPC (https://api.devnet.solana.com).');
+  let blockhashInfo: { blockhash: Blockhash; lastValidBlockHeight: number | bigint } | null = null;
+  for (const candidateUrl of SOLANA_DEVNET_RPCS) {
+    try {
+      const candidateConn = new Connection(candidateUrl, 'confirmed');
+      blockhashInfo = await candidateConn.getLatestBlockhash('confirmed');
+      activeRpcUrl = candidateUrl;
+      connection = candidateConn;
+      break;
+    } catch {
+      // Fall back to next Devnet RPC endpoint
+    }
   }
+  if (!blockhashInfo) {
+    throw new Error('Unable to reach Solana Devnet RPC pool. Please try again in a moment.');
+  }
+  const devnetRpcUrl = activeRpcUrl;
 
   const tx = await buildTx({ payerPubkey, blockhash: blockhashInfo.blockhash });
   tx.feePayer = payerPubkey;
@@ -483,30 +494,71 @@ async function sendAnchorTxWithPrivy(params: {
     return new Error(parts.join('\n'));
   };
 
-  // Run Devnet simulation directly against https://api.devnet.solana.com before signing
-  // so any Anchor account or instruction error logs are captured right away.
+  const isRateLimitOrNetworkErr = (err: unknown): boolean => {
+    const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+    return (
+      msg.includes('429') ||
+      msg.includes('too many requests') ||
+      msg.includes('failed to fetch') ||
+      msg.includes('networkerror') ||
+      msg.includes('timeout') ||
+      msg.includes('503') ||
+      msg.includes('502')
+    );
+  };
+
+  const sendRawWithFallback = async (rawBytes: Uint8Array): Promise<{ sig: string; usedRpcUrl: string }> => {
+    const orderedUrls = [devnetRpcUrl, ...SOLANA_DEVNET_RPCS.filter((u) => u !== devnetRpcUrl)];
+    let lastErr: unknown = null;
+    for (const url of orderedUrls) {
+      try {
+        const conn = url === devnetRpcUrl ? connection : new Connection(url, 'confirmed');
+        const sig = await conn.sendRawTransaction(rawBytes, {
+          skipPreflight: false,
+          preflightCommitment: 'confirmed',
+          maxRetries: 3n,
+        });
+        return { sig, usedRpcUrl: url };
+      } catch (err) {
+        lastErr = err;
+        if (!isRateLimitOrNetworkErr(err)) throw err;
+      }
+    }
+    throw lastErr ?? new Error('Unable to broadcast transaction to Solana Devnet.');
+  };
+
+  // Run Devnet simulation with automatic RPC fallback before signing
   const runPreflightSimulation = async () => {
-    try {
-      const sim = await connection.simulateTransaction(tx);
-      if (sim.value?.err) {
-        const simLogs = Array.isArray(sim.value.logs) ? sim.value.logs : [];
-        const parts = [
-          `Solana Devnet simulation failed: ${safeStringify(sim.value.err)}`,
-          simLogs.length > 0 ? `Logs:\n${simLogs.join('\n')}` : 'Logs: []',
-          `Simulation: ${safeStringify(sim.value)}`,
-        ];
-        throw new Error(parts.join('\n'));
+    const orderedUrls = [devnetRpcUrl, ...SOLANA_DEVNET_RPCS.filter((u) => u !== devnetRpcUrl)];
+    for (let i = 0; i < orderedUrls.length; i++) {
+      const url = orderedUrls[i];
+      try {
+        const conn = url === devnetRpcUrl ? connection : new Connection(url, 'confirmed');
+        const sim = await conn.simulateTransaction(tx);
+        if (sim.value?.err) {
+          const simLogs = Array.isArray(sim.value.logs) ? sim.value.logs : [];
+          const parts = [
+            `Solana Devnet simulation failed: ${safeStringify(sim.value.err)}`,
+            simLogs.length > 0 ? `Logs:\n${simLogs.join('\n')}` : 'Logs: []',
+            `Simulation: ${safeStringify(sim.value)}`,
+          ];
+          throw new Error(parts.join('\n'));
+        }
+        return;
+      } catch (simErr) {
+        if (simErr instanceof Error && simErr.message.startsWith('Solana Devnet simulation failed:')) {
+          throw simErr;
+        }
+        if (isRateLimitOrNetworkErr(simErr) && i < orderedUrls.length - 1) {
+          continue;
+        }
+        throw await formatWithLogs(simErr);
       }
-    } catch (simErr) {
-      if (simErr instanceof Error && simErr.message.startsWith('Solana Devnet simulation failed:')) {
-        throw simErr;
-      }
-      throw await formatWithLogs(simErr);
     }
   };
 
-  // Primary path: Simulate on Devnet, sign with Privy's `signTransaction` (chain: 'solana:devnet'),
-  // then broadcast directly to https://api.devnet.solana.com via sendRawTransaction.
+  // Primary path: Simulate on Devnet, sign with Privy's `signTransaction` (chain: 'solana:devnet', showWalletUIs: false),
+  // then broadcast directly via fast multi-RPC sendRawTransaction.
   if (privySignTransaction) {
     try {
       await runPreflightSimulation();
@@ -516,16 +568,12 @@ async function sendAnchorTxWithPrivy(params: {
       });
       const unsignedBytes = new Uint8Array(serialized);
       const { signedTransaction } = await privySignTransaction(unsignedBytes);
-      const sig = await connection.sendRawTransaction(signedTransaction, {
-        skipPreflight: false,
-        preflightCommitment: 'confirmed',
-        maxRetries: 3n,
-      });
+      const { sig, usedRpcUrl } = await sendRawWithFallback(signedTransaction);
       await confirmSolanaTransactionOnChain({
         signature: sig,
         blockhash: blockhashInfo.blockhash,
         lastValidBlockHeight: blockhashInfo.lastValidBlockHeight,
-        rpcUrl: devnetRpcUrl,
+        rpcUrl: usedRpcUrl,
       });
       return sig;
     } catch (err) {
@@ -772,27 +820,30 @@ export async function sellSharesOnChain(params: {
     ]);
 
   // Silently cap on-chain sell_shares lamports to the empire_pool account's available SOL balance
-  // (minus rent exemption) so 100% Max Sell always executes cleanly without InstructionError.
-  try {
-    const conn = new Connection(SOLANA_DEVNET_RPCS[0], 'confirmed');
-    const info = await conn.getAccountInfo(new PublicKeyClass(pdaInfo.pda), 'confirmed');
-    if (info) {
-      const dataLen = info.data ? info.data.length : 0;
-      const rentExempt = BigInt(await conn.getMinimumBalanceForRentExemption(dataLen));
-      const acctLamports = BigInt(info.lamports);
-      const availableLamports = acctLamports > rentExempt ? acctLamports - rentExempt : 0n;
-      if (availableLamports <= 0n) {
-        throw new Error('This Empire bonding curve has no withdrawable SOL available right now.');
+  // (minus rent exemption) across the multi-RPC pool so 100% Max Sell always executes cleanly.
+  for (const rpcUrl of SOLANA_DEVNET_RPCS) {
+    try {
+      const conn = new Connection(rpcUrl, 'confirmed');
+      const info = await conn.getAccountInfo(new PublicKeyClass(pdaInfo.pda), 'confirmed');
+      if (info) {
+        const dataLen = info.data ? info.data.length : 0;
+        const rentExempt = BigInt(await conn.getMinimumBalanceForRentExemption(dataLen));
+        const acctLamports = BigInt(info.lamports);
+        const availableLamports = acctLamports > rentExempt ? acctLamports - rentExempt : 0n;
+        if (availableLamports <= 0n) {
+          throw new Error('This Empire bonding curve has no withdrawable SOL available right now.');
+        }
+        if (safeAmount > availableLamports) {
+          safeAmount = availableLamports;
+        }
       }
-      if (safeAmount > availableLamports) {
-        safeAmount = availableLamports;
+      break;
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('no withdrawable SOL')) {
+        throw err;
       }
+      // Try next RPC endpoint
     }
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('no withdrawable SOL')) {
-      throw err;
-    }
-    // Non-fatal: proceed with requested amount if RPC balance check fails
   }
 
   const data = await buildAnchorInstructionData('sell_shares', u64ToLeBytes(safeAmount));

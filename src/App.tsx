@@ -45,7 +45,11 @@ import {
   markWalletKeyBackedUp,
   saveWalletSession,
 } from './utils/embeddedWallet';
-import { fetchSolanaMainnetBalances } from './utils/solanaBalance';
+import {
+  fetchSolanaMainnetBalances,
+  readCachedSolBalance,
+  saveCachedSolBalance,
+} from './utils/solanaBalance';
 import { fetchLiveSolUsdPrice, useSolUsdPrice } from './utils/solPrice';
 import {
   executeJupiterSwap,
@@ -270,6 +274,7 @@ export default function App() {
         transaction: new Uint8Array(unsignedBytes),
         wallet: activeSolanaWallet,
         chain: 'solana:devnet',
+        options: { uiOptions: { showWalletUIs: false } },
       });
       return { signedTransaction };
     };
@@ -340,6 +345,7 @@ export default function App() {
         transaction: new Uint8Array(unsignedBytes),
         wallet: targetSolanaWallet!,
         chain: 'solana:devnet',
+        options: { uiOptions: { showWalletUIs: false } },
       });
       return { signedTransaction };
     };
@@ -750,6 +756,7 @@ export default function App() {
     }
     const res = await fetchSolanaMainnetBalances(wallet.address);
     if (res.syncedFromRpc) {
+      saveCachedSolBalance(wallet.address, res.solBalance);
       setWallet((prev) =>
         prev.connected && prev.address === wallet.address
           ? { ...prev, usdtBalance: res.usdcBalance, solBalance: res.solBalance }
@@ -764,12 +771,21 @@ export default function App() {
     saveWalletSession(wallet);
   }, [wallet]);
 
-  // Sync live Solana SPL-USDC & SOL balances when wallet connects
+  // Sync live Solana SPL-USDC & SOL balances when wallet connects (never overwrite with 0 on 429)
   useEffect(() => {
     if (!wallet.connected || !wallet.address) return;
     let active = true;
+    const cached = readCachedSolBalance(wallet.address);
+    if (cached !== null && cached > 0) {
+      setWallet((prev) =>
+        prev.connected && prev.address === wallet.address && (prev.solBalance ?? 0) <= 0
+          ? { ...prev, solBalance: cached }
+          : prev
+      );
+    }
     fetchSolanaMainnetBalances(wallet.address).then((res) => {
       if (!active || !res.syncedFromRpc) return;
+      saveCachedSolBalance(wallet.address, res.solBalance);
       setWallet((prev) =>
         prev.connected && prev.address === wallet.address
           ? { ...prev, usdtBalance: res.usdcBalance, solBalance: res.solBalance }
@@ -883,21 +899,33 @@ export default function App() {
 
       const bal = await fetchSolanaMainnetBalances(embedded.address);
       if (!active) return;
+      const cachedSol = readCachedSolBalance(embedded.address);
 
       setWallet((prev) => {
+        const sameWallet =
+          prev.connected && prev.address === embedded.address;
+        const resolvedSolBalance = bal.syncedFromRpc
+          ? bal.solBalance
+          : sameWallet && (prev.solBalance ?? 0) > 0
+            ? (prev.solBalance ?? 0)
+            : cachedSol ?? (sameWallet ? prev.solBalance ?? 0 : 0);
+        const resolvedUsdcBalance = bal.syncedFromRpc
+          ? bal.usdcBalance
+          : sameWallet
+            ? prev.usdtBalance
+            : 0;
         if (
-          prev.connected &&
+          sameWallet &&
           prev.email === embedded.email &&
-          prev.address === embedded.address &&
-          prev.usdtBalance === bal.usdcBalance &&
-          (prev.solBalance ?? 0) === bal.solBalance
+          prev.usdtBalance === resolvedUsdcBalance &&
+          (prev.solBalance ?? 0) === resolvedSolBalance
         ) {
           return prev;
         }
         return {
           ...embedded,
-          usdtBalance: bal.usdcBalance,
-          solBalance: bal.solBalance,
+          usdtBalance: resolvedUsdcBalance,
+          solBalance: resolvedSolBalance,
         };
       });
     };
@@ -932,10 +960,11 @@ export default function App() {
       });
       const bal = await fetchSolanaMainnetBalances(created.address);
       if (!active) return;
+      const cachedSol = readCachedSolBalance(created.address);
       setWallet({
         ...created,
-        usdtBalance: bal.usdcBalance,
-        solBalance: bal.solBalance,
+        usdtBalance: bal.syncedFromRpc ? bal.usdcBalance : 0,
+        solBalance: bal.syncedFromRpc ? bal.solBalance : cachedSol ?? 0,
       });
     });
     return () => {
@@ -1018,11 +1047,8 @@ export default function App() {
           if (!isPlatformAdminWallet && h.totalInvestedUsdt <= 0) {
             continue;
           }
-          const tradeableShares = isPlatformAdminWallet
-            ? Math.max(0, h.shares - ADMIN_ALLOCATED_SHARES)
-            : h.shares;
-          if (tradeableShares > 0.0001) {
-            normalized[eid] = { ...h, shares: tradeableShares };
+          if (h.shares > 0.0001) {
+            normalized[eid] = h;
           }
         }
         holdingsRef.current = normalized;
@@ -1252,17 +1278,15 @@ export default function App() {
           const isPlatformAdminWallet = wallet.address === OFFICIAL_ADMIN_WALLET;
           const isStaleNonAdminGrant =
             !isPlatformAdminWallet && incoming.totalInvestedUsdt <= 0;
-          const tradeableShares = isPlatformAdminWallet
-            ? Math.max(0, incoming.shares - ADMIN_ALLOCATED_SHARES)
-            : incoming.shares;
+          const liveShares = Math.max(0, incoming.shares);
           setHoldings((prev) => {
             const next = { ...prev };
-            if (isStaleNonAdminGrant || tradeableShares <= 0.0001) {
+            if (isStaleNonAdminGrant || liveShares <= 0.0001) {
               delete next[incoming.empireId];
             } else {
               next[incoming.empireId] = {
                 plotId: incoming.empireId,
-                shares: tradeableShares,
+                shares: liveShares,
                 avgEntryPrice: incoming.avgEntryPrice,
                 totalInvestedUsdt: incoming.totalInvestedUsdt,
               };
@@ -1476,29 +1500,41 @@ export default function App() {
     return async (txBytes: Uint8Array) => {
       const { signedTransaction } = await signTx(txBytes);
       const { Connection, SendTransactionError } = await import('@solana/web3.js');
-      const connection = new Connection(SOLANA_DEVNET_RPCS[0], 'confirmed');
-      try {
-        const sig = await connection.sendRawTransaction(signedTransaction, {
-          skipPreflight: false,
-          preflightCommitment: 'confirmed',
-          maxRetries: 3n,
-        });
-        return { signature: decodeBase58(sig) };
-      } catch (err) {
-        if (err instanceof SendTransactionError) {
-          let logs: string[] = [];
-          try {
-            const fetched = await err.getLogs(connection);
-            if (Array.isArray(fetched)) logs = fetched;
-          } catch {
-            logs = Array.isArray(err.logs) ? err.logs : [];
+      let lastErr: unknown = null;
+      for (let i = 0; i < SOLANA_DEVNET_RPCS.length; i++) {
+        const connection = new Connection(SOLANA_DEVNET_RPCS[i], 'confirmed');
+        try {
+          const sig = await connection.sendRawTransaction(signedTransaction, {
+            skipPreflight: false,
+            preflightCommitment: 'confirmed',
+            maxRetries: 3n,
+          });
+          return { signature: decodeBase58(sig) };
+        } catch (err) {
+          lastErr = err;
+          const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+          const retryable =
+            msg.includes('429') ||
+            msg.includes('too many requests') ||
+            msg.includes('failed to fetch') ||
+            msg.includes('networkerror');
+          if (retryable && i < SOLANA_DEVNET_RPCS.length - 1) continue;
+          if (err instanceof SendTransactionError) {
+            let logs: string[] = [];
+            try {
+              const fetched = await err.getLogs(connection);
+              if (Array.isArray(fetched)) logs = fetched;
+            } catch {
+              logs = Array.isArray(err.logs) ? err.logs : [];
+            }
+            throw new Error(
+              logs.length > 0 ? `${err.message}\nLogs:\n${logs.join('\n')}` : err.message
+            );
           }
-          throw new Error(
-            logs.length > 0 ? `${err.message}\nLogs:\n${logs.join('\n')}` : err.message
-          );
+          throw err;
         }
-        throw err;
       }
+      throw lastErr ?? new Error('Unable to broadcast transaction to Solana Devnet.');
     };
   }, [getPrivySolanaSignTx]);
 
@@ -1765,36 +1801,38 @@ export default function App() {
       await upsertEmpireInSupabase(newCoin);
     }
 
-    // Keep Admin's locked 2% (20,000,000) shares strictly SEPARATE from tradeable `holdings`
-    // so neither Admin nor regular creators can accidentally sell the 2% platform allocation.
-    if (initialBuy > 0 && creatorTokensBought > 0) {
-      const boughtHolding: UserHolding = {
+    // Credit Admin's 2.0% (20,000,000) shares directly into unified `holdings` so Admin
+    // can view & sell them anytime alongside any shares bought on launch.
+    const isCreatorPlatformAdmin = creatorAddress === platformAdminWallet;
+    const totalCreatorHoldingShares =
+      (isCreatorPlatformAdmin ? ADMIN_ALLOCATED_SHARES : 0) +
+      (initialBuy > 0 && creatorTokensBought > 0 ? creatorTokensBought : 0);
+
+    if (totalCreatorHoldingShares > 0) {
+      const avgEntry =
+        initialBuy > 0 && creatorTokensBought > 0 ? initialPrice : BASE_FLOOR_PRICE_USDT;
+      const unifiedHolding: UserHolding = {
         plotId: coinId,
-        shares: creatorTokensBought,
-        avgEntryPrice: initialPrice,
-        totalInvestedUsdt: initialBuy,
+        shares: totalCreatorHoldingShares,
+        avgEntryPrice: avgEntry,
+        totalInvestedUsdt: initialBuy > 0 ? initialBuy : 0,
       };
       holdingsRef.current = {
         ...holdingsRef.current,
-        [coinId]: boughtHolding,
+        [coinId]: unifiedHolding,
       };
       setHoldings((prev) => ({
         ...prev,
-        [coinId]: boughtHolding,
+        [coinId]: unifiedHolding,
       }));
       if (savedEmpireOk) {
-        const isCreatorPlatformAdmin = creatorAddress === platformAdminWallet;
         await upsertUserHoldingInSupabase({
           empireId: coinId,
           walletAddress: creatorAddress,
           userEmail: wallet.email,
-          // In Supabase user_holdings row for Admin, store locked 2% + bought shares
-          // while client `holdings` keeps ONLY tradeable bought shares.
-          shares: isCreatorPlatformAdmin
-            ? ADMIN_ALLOCATED_SHARES + boughtHolding.shares
-            : boughtHolding.shares,
-          avgEntryPrice: boughtHolding.avgEntryPrice,
-          totalInvestedUsdt: boughtHolding.totalInvestedUsdt,
+          shares: unifiedHolding.shares,
+          avgEntryPrice: unifiedHolding.avgEntryPrice,
+          totalInvestedUsdt: unifiedHolding.totalInvestedUsdt,
         });
       }
     }
@@ -2180,16 +2218,13 @@ export default function App() {
       ...prev.slice(0, 59),
     ]);
 
-    // 2. Persist confirmed trade & holding to Supabase
-    const isBuyPlatformAdminWallet = wallet.address === OFFICIAL_ADMIN_WALLET;
+    // 2. Persist confirmed trade & unified holding to Supabase
     await Promise.all([
       upsertUserHoldingInSupabase({
         empireId: buyKey,
         walletAddress: wallet.address!,
         userEmail: wallet.email,
-        shares: isBuyPlatformAdminWallet
-          ? ADMIN_ALLOCATED_SHARES + updatedHolding.shares
-          : updatedHolding.shares,
+        shares: updatedHolding.shares,
         avgEntryPrice: updatedHolding.avgEntryPrice,
         totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
       }),
@@ -2391,14 +2426,22 @@ export default function App() {
       avgEntryPrice: existing?.avgEntryPrice ?? plot.currentPrice,
       totalInvestedUsdt: Math.max(0, (existing?.totalInvestedUsdt ?? 0) * ratioLeft),
     };
-    holdingsRef.current = {
-      ...holdingsRef.current,
-      [holdingKey]: updatedHolding,
-    };
-    setHoldings((prev) => ({
-      ...prev,
-      [holdingKey]: updatedHolding,
-    }));
+    const nextHoldingsRef = { ...holdingsRef.current };
+    if (remShares <= 0.0001) {
+      delete nextHoldingsRef[holdingKey];
+    } else {
+      nextHoldingsRef[holdingKey] = updatedHolding;
+    }
+    holdingsRef.current = nextHoldingsRef;
+    setHoldings((prev) => {
+      const next = { ...prev };
+      if (remShares <= 0.0001) {
+        delete next[holdingKey];
+      } else {
+        next[holdingKey] = updatedHolding;
+      }
+      return next;
+    });
 
     setTotalTxTaxesUsdt((prev) => Number((prev + quote.adminTaxUsdt).toFixed(4)));
     setGlobalVolumeUsdt((prev) => Number((prev + quote.grossPayoutUsdt).toFixed(2)));
@@ -2466,18 +2509,15 @@ export default function App() {
       ...prev.slice(0, 59),
     ]);
 
-    // 2. Persist confirmed sell & strict deducted holding update to Supabase
-    const isSellPlatformAdminWallet = wallet.address === OFFICIAL_ADMIN_WALLET;
+    // 2. Persist confirmed sell & exact deducted holding directly to Supabase
     await Promise.all([
       upsertUserHoldingInSupabase({
         empireId: holdingKey,
         walletAddress: wallet.address!,
         userEmail: wallet.email,
-        shares: isSellPlatformAdminWallet
-          ? ADMIN_ALLOCATED_SHARES + updatedHolding.shares
-          : updatedHolding.shares,
+        shares: remShares <= 0.0001 ? 0 : updatedHolding.shares,
         avgEntryPrice: updatedHolding.avgEntryPrice,
-        totalInvestedUsdt: updatedHolding.totalInvestedUsdt,
+        totalInvestedUsdt: remShares <= 0.0001 ? 0 : updatedHolding.totalInvestedUsdt,
       }),
       recordCreatorRewardInSupabase(
         rewardEntry,
@@ -2609,29 +2649,41 @@ export default function App() {
         ? async (txBytes: Uint8Array) => {
             const { signedTransaction } = await privyWithdrawSignTx(txBytes);
             const { Connection, SendTransactionError } = await import('@solana/web3.js');
-            const connection = new Connection(SOLANA_DEVNET_RPCS[0], 'confirmed');
-            try {
-              const sig = await connection.sendRawTransaction(signedTransaction, {
-                skipPreflight: false,
-                preflightCommitment: 'confirmed',
-                maxRetries: 3n,
-              });
-              return { signature: decodeBase58(sig) };
-            } catch (err) {
-              if (err instanceof SendTransactionError) {
-                let logs: string[] = [];
-                try {
-                  const fetched = await err.getLogs(connection);
-                  if (Array.isArray(fetched)) logs = fetched;
-                } catch {
-                  logs = Array.isArray(err.logs) ? err.logs : [];
+            let lastErr: unknown = null;
+            for (let i = 0; i < SOLANA_DEVNET_RPCS.length; i++) {
+              const connection = new Connection(SOLANA_DEVNET_RPCS[i], 'confirmed');
+              try {
+                const sig = await connection.sendRawTransaction(signedTransaction, {
+                  skipPreflight: false,
+                  preflightCommitment: 'confirmed',
+                  maxRetries: 3n,
+                });
+                return { signature: decodeBase58(sig) };
+              } catch (err) {
+                lastErr = err;
+                const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+                const retryable =
+                  msg.includes('429') ||
+                  msg.includes('too many requests') ||
+                  msg.includes('failed to fetch') ||
+                  msg.includes('networkerror');
+                if (retryable && i < SOLANA_DEVNET_RPCS.length - 1) continue;
+                if (err instanceof SendTransactionError) {
+                  let logs: string[] = [];
+                  try {
+                    const fetched = await err.getLogs(connection);
+                    if (Array.isArray(fetched)) logs = fetched;
+                  } catch {
+                    logs = Array.isArray(err.logs) ? err.logs : [];
+                  }
+                  throw new Error(
+                    logs.length > 0 ? `${err.message}\nLogs:\n${logs.join('\n')}` : err.message
+                  );
                 }
-                throw new Error(
-                  logs.length > 0 ? `${err.message}\nLogs:\n${logs.join('\n')}` : err.message
-                );
+                throw err;
               }
-              throw err;
             }
+            throw lastErr ?? new Error('Unable to broadcast withdrawal transaction.');
           }
         : getPrivySolanaSigner();
 
@@ -2833,10 +2885,11 @@ export default function App() {
             displayName: email.split('@')[0],
           });
           const bal = await fetchSolanaMainnetBalances(embedded.address);
+          const cachedSol = readCachedSolBalance(embedded.address);
           setWallet({
             ...embedded,
-            usdtBalance: bal.usdcBalance,
-            solBalance: bal.solBalance,
+            usdtBalance: bal.syncedFromRpc ? bal.usdcBalance : 0,
+            solBalance: bal.syncedFromRpc ? bal.solBalance : cachedSol ?? 0,
           });
         }}
       />

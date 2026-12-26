@@ -20,7 +20,6 @@ import {
   Send,
 } from 'lucide-react';
 import {
-  ADMIN_INITIAL_SHARES,
   BASE_FLOOR_PRICE_USDT,
   getAdminWallet,
   MIN_SOL_FOR_GAS,
@@ -216,45 +215,10 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
       .filter((x): x is { holding: UserHolding; plot: Plot; key: string } => x !== null);
   }, [holdings, plotByEmpire, plots]);
 
-  // Admin 2.0% (20,000,000) locked allocation rows — strictly shown ONLY for OFFICIAL_ADMIN_WALLET
-  const adminAllocationPositions = useMemo(() => {
-    if (!isAdmin || (wallet.address ?? '').trim() !== OFFICIAL_ADMIN_WALLET) {
-      return [];
-    }
-    const rowsByEmpire = new Map<string, { plot: Plot; shares: number }>();
-    for (const p of plots) {
-      if (!p.claimed) continue;
-      const eid = p.empireId || p.id;
-      rowsByEmpire.set(eid, {
-        plot: p,
-        shares: ADMIN_INITIAL_SHARES,
-      });
-    }
-    for (const h of adminHoldings) {
-      if (h.walletAddress !== OFFICIAL_ADMIN_WALLET) continue;
-      const plot = plotByEmpire.get(h.empireId);
-      if (!plot) continue;
-      rowsByEmpire.set(h.empireId, {
-        plot,
-        shares: Math.max(ADMIN_INITIAL_SHARES, Math.min(ADMIN_INITIAL_SHARES, h.shares)),
-      });
-    }
-    return Array.from(rowsByEmpire.entries()).map(([empireId, entry]) => ({
-      empireId,
-      plot: entry.plot,
-      shares: entry.shares,
-      valueUsdt: entry.shares * entry.plot.currentPrice,
-    }));
-  }, [isAdmin, wallet.address, plots, adminHoldings, plotByEmpire]);
-
-  const totalAdminAllocationShares = useMemo(
-    () => adminAllocationPositions.reduce((sum, r) => sum + r.shares, 0),
-    [adminAllocationPositions]
-  );
-  const totalAdminAllocationValue = useMemo(
-    () => adminAllocationPositions.reduce((sum, r) => sum + r.valueUsdt, 0),
-    [adminAllocationPositions]
-  );
+  // Keep unused prop referenced cleanly; Admin 2.0% shares now live directly inside unified `holdings`/`openPositions`.
+  void isAdmin;
+  void adminHoldings;
+  void OFFICIAL_ADMIN_WALLET;
 
   const myActivities = useMemo(() => {
     if (!wallet.address) return [];
@@ -1290,7 +1254,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
       {/* Tab Content: Open */}
       {activeSubTab === 'open' && (
         <div className="flex flex-col gap-2">
-          {openPositions.length === 0 && adminAllocationPositions.length === 0 ? (
+          {openPositions.length === 0 ? (
             <div className="rounded-2xl bg-[#090a0e] border border-white/[0.07] p-6 text-center text-xs font-mono text-slate-400">
               No open Empire positions yet. Deposit SOL and buy shares in the Arena.
             </div>
@@ -1355,65 +1319,6 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
             })
           )}
 
-          {adminAllocationPositions.length > 0 && (
-            <div className="mt-2 pt-3 border-t border-[#facc15]/25 flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#facc15]">
-                  <Crown className="w-3.5 h-3.5 fill-[#facc15] shrink-0" />
-                  <span>Admin / Platform Allocation (2.0%)</span>
-                </span>
-                <span className="font-mono text-[11px] text-slate-300 tabular-nums">
-                  {formatShares(totalAdminAllocationShares)} · {formatUsdt(totalAdminAllocationValue, 2)}
-                </span>
-              </div>
-              {adminAllocationPositions.map(({ empireId, plot, shares, valueUsdt }) => (
-                <div
-                  key={`admin-alloc-${empireId}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onTradeEmpire(plot, 'buy')}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onTradeEmpire(plot, 'buy');
-                    }
-                  }}
-                  className="min-h-[66px] px-3 py-2 rounded-2xl bg-[#0d0e12] hover:bg-[#14161e] border border-[#facc15]/25 flex items-center gap-3 cursor-pointer transition-colors"
-                >
-                  <EmpireAvatar
-                    name={plot.empireName}
-                    ticker={plot.ticker}
-                    color={plot.color}
-                    logoUrl={plot.logoUrl}
-                    iconId={plot.iconId}
-                    size="row54"
-                    shape="square"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="font-display text-sm font-bold text-white truncate">
-                        {plot.empireName}
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-[#facc15]/15 text-[#facc15] font-mono text-[9.5px] font-extrabold shrink-0">
-                        2.0%
-                      </span>
-                    </div>
-                    <div className="font-mono text-[11px] text-slate-400 truncate tabular-nums">
-                      {formatShares(shares)} ${plot.ticker} · {formatSharePrice(plot.currentPrice)}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="font-display text-sm font-extrabold text-[#facc15] tabular-nums">
-                      {formatUsdt(valueUsdt)}
-                    </div>
-                    <div className="font-mono text-[10px] text-slate-500">
-                      Locked Admin
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
 

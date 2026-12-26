@@ -2,7 +2,7 @@ import './polyfills';
 import { createRoot } from 'react-dom/client';
 import { PrivyProvider } from '@privy-io/react-auth';
 import { createSolanaRpc, createSolanaRpcSubscriptions, devnet } from '@solana/kit';
-import { PRIVY_APP_ID } from './config/constants';
+import { HELIUS_DEVNET_RPC, PRIVY_APP_ID } from './config/constants';
 import { GlobalClockProvider } from './context/GlobalClockContext';
 import App from './App.tsx';
 import './index.css';
@@ -27,6 +27,7 @@ createRoot(document.getElementById('root')!).render(
         },
       },
       embeddedWallets: {
+        showWalletUIs: false,
         solana: {
           createOnLogin: 'users-without-wallets',
         },
@@ -34,7 +35,7 @@ createRoot(document.getElementById('root')!).render(
       solana: {
         rpcs: {
           'solana:devnet': {
-            rpc: createSolanaRpc(devnet('https://api.devnet.solana.com')),
+            rpc: createSolanaRpc(devnet(HELIUS_DEVNET_RPC)),
             rpcSubscriptions: createSolanaRpcSubscriptions(devnet('wss://api.devnet.solana.com')),
             blockExplorerUrl: 'https://solscan.io?cluster=devnet',
           },
