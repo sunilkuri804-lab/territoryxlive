@@ -1,5 +1,6 @@
 import {
   SOLANA_DEVNET_RPCS,
+  SOLANA_RPC_TIMEOUT_MS,
   SOLANA_USDC_DECIMALS,
   SOLANA_USDC_MINT,
 } from '../config/constants';
@@ -92,7 +93,7 @@ export async function fetchSolanaDevnetBalances(
   for (let attempt = 0; attempt < 2; attempt++) {
     for (const rpcUrl of FALLBACK_RPCS) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const timer = setTimeout(() => controller.abort(), SOLANA_RPC_TIMEOUT_MS);
       try {
         const [solRes, usdcRes] = await Promise.all([
           fetch(rpcUrl, {

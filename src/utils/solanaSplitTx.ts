@@ -7,6 +7,7 @@ import {
   LIQUIDITY_POOL_VAULT_WALLET,
   MIN_SOL_FOR_GAS,
   SOLANA_DEVNET_RPCS,
+  SOLANA_RPC_TIMEOUT_MS,
   SOLANA_USDC_DECIMALS,
   SOLANA_USDC_MINT,
 } from '../config/constants';
@@ -102,9 +103,9 @@ export async function confirmSolanaTransactionOnChain(params: {
   for (const endpoint of endpoints) {
     try {
       const connection = new Connection(endpoint, 'confirmed');
-      const result =
+      const confirmPromise =
         blockhash && (typeof lastValidBlockHeight === 'number' || typeof lastValidBlockHeight === 'bigint')
-          ? await connection.confirmTransaction(
+          ? connection.confirmTransaction(
               {
                 signature,
                 blockhash: blockhash as Blockhash,
@@ -112,7 +113,17 @@ export async function confirmSolanaTransactionOnChain(params: {
               },
               'confirmed'
             )
-          : await connection.confirmTransaction(signature, 'confirmed');
+          : connection.confirmTransaction(signature, 'confirmed');
+
+      const result = await Promise.race([
+        confirmPromise,
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error(`Confirmation timed out after ${Math.round(SOLANA_RPC_TIMEOUT_MS / 1000)}s`)),
+            SOLANA_RPC_TIMEOUT_MS
+          )
+        ),
+      ]);
 
       if (result.value?.err) {
         throw new Error(`On-chain execution failed: ${JSON.stringify(result.value.err)}`);
@@ -129,10 +140,10 @@ export async function confirmSolanaTransactionOnChain(params: {
         throw err;
       }
 
-      // Fallback HTTP status verification if WebSocket confirmation timed out / blocked by browser RPC
+      // Fast HTTP status verification (6s cap) if WebSocket confirmation timed out
       try {
         const connection = new Connection(endpoint, 'confirmed');
-        const deadline = Date.now() + 18_000;
+        const deadline = Date.now() + SOLANA_RPC_TIMEOUT_MS;
         while (Date.now() < deadline) {
           const statusRes = await connection.getSignatureStatuses([signature], {
             searchTransactionHistory: true,
@@ -149,7 +160,7 @@ export async function confirmSolanaTransactionOnChain(params: {
               return;
             }
           }
-          await new Promise((r) => setTimeout(r, 1500));
+          await new Promise((r) => setTimeout(r, 500));
         }
       } catch (pollErr) {
         lastErr = pollErr;

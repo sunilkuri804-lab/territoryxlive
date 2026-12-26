@@ -6,6 +6,7 @@ import {
   MIN_SOL_FOR_GAS,
   OFFICIAL_ADMIN_WALLET,
   SOLANA_DEVNET_RPCS as CONFIG_SOLANA_DEVNET_RPCS,
+  SOLANA_RPC_TIMEOUT_MS,
   TERRITORY_PROGRAM_SHORT as CONFIG_PROGRAM_SHORT,
   TOTAL_PLOT_SUPPLY,
   WAR_BOOST_DURATION_SECONDS as CONFIG_WAR_BOOST_DURATION_SECONDS,
@@ -28,6 +29,24 @@ export const CURVE_POOL_SHARE_COUNT = BONDING_CURVE_CAP_SHARES; // 980,000,000 (
 export const WAR_BOOST_DURATION_SECONDS = CONFIG_WAR_BOOST_DURATION_SECONDS; // 43,200 (12H)
 
 export const SOLANA_DEVNET_RPCS = CONFIG_SOLANA_DEVNET_RPCS;
+
+function withRpcTimeout<T>(promise: Promise<T>, label: string, timeoutMs = SOLANA_RPC_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 export interface EmpirePoolPdaInfo {
   pda: string;
@@ -401,7 +420,10 @@ async function sendAnchorTxWithPrivy(params: {
   for (const candidateUrl of SOLANA_DEVNET_RPCS) {
     try {
       const candidateConn = new Connection(candidateUrl, 'confirmed');
-      blockhashInfo = await candidateConn.getLatestBlockhash('confirmed');
+      blockhashInfo = await withRpcTimeout(
+        candidateConn.getLatestBlockhash('confirmed'),
+        'Devnet getLatestBlockhash'
+      );
       activeRpcUrl = candidateUrl;
       connection = candidateConn;
       break;
@@ -513,11 +535,14 @@ async function sendAnchorTxWithPrivy(params: {
     for (const url of orderedUrls) {
       try {
         const conn = url === devnetRpcUrl ? connection : new Connection(url, 'confirmed');
-        const sig = await conn.sendRawTransaction(rawBytes, {
-          skipPreflight: false,
-          preflightCommitment: 'confirmed',
-          maxRetries: 3n,
-        });
+        const sig = await withRpcTimeout(
+          conn.sendRawTransaction(rawBytes, {
+            skipPreflight: false,
+            preflightCommitment: 'confirmed',
+            maxRetries: 3n,
+          }),
+          'Devnet sendRawTransaction'
+        );
         return { sig, usedRpcUrl: url };
       } catch (err) {
         lastErr = err;
@@ -527,14 +552,17 @@ async function sendAnchorTxWithPrivy(params: {
     throw lastErr ?? new Error('Unable to broadcast transaction to Solana Devnet.');
   };
 
-  // Run Devnet simulation with automatic RPC fallback before signing
+  // Run Devnet simulation with 6s timeout & automatic RPC fallback before signing
   const runPreflightSimulation = async () => {
     const orderedUrls = [devnetRpcUrl, ...SOLANA_DEVNET_RPCS.filter((u) => u !== devnetRpcUrl)];
     for (let i = 0; i < orderedUrls.length; i++) {
       const url = orderedUrls[i];
       try {
         const conn = url === devnetRpcUrl ? connection : new Connection(url, 'confirmed');
-        const sim = await conn.simulateTransaction(tx);
+        const sim = await withRpcTimeout(
+          conn.simulateTransaction(tx),
+          'Devnet simulateTransaction'
+        );
         if (sim.value?.err) {
           const simLogs = Array.isArray(sim.value.logs) ? sim.value.logs : [];
           const parts = [
@@ -602,16 +630,12 @@ async function sendAnchorTxWithPrivy(params: {
 
     try {
       await runPreflightSimulation();
-      const sig = await connection.sendRawTransaction(rawBytes, {
-        skipPreflight: false,
-        preflightCommitment: 'confirmed',
-        maxRetries: 3n,
-      });
+      const { sig, usedRpcUrl } = await sendRawWithFallback(rawBytes);
       await confirmSolanaTransactionOnChain({
         signature: sig,
         blockhash: blockhashInfo.blockhash,
         lastValidBlockHeight: blockhashInfo.lastValidBlockHeight,
-        rpcUrl: devnetRpcUrl,
+        rpcUrl: usedRpcUrl,
       });
       return sig;
     } catch (err) {
@@ -640,11 +664,14 @@ export async function checkDevnetSolBalance(walletAddress: string): Promise<numb
   });
 
   for (const rpcUrl of SOLANA_DEVNET_RPCS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SOLANA_RPC_TIMEOUT_MS);
     try {
       const res = await fetch(rpcUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
+        signal: controller.signal,
       });
       if (!res.ok) continue;
       const json = (await res.json()) as { result?: { value?: number } };
@@ -652,6 +679,8 @@ export async function checkDevnetSolBalance(walletAddress: string): Promise<numb
       return Number.isFinite(lamports) ? Math.max(0, lamports / 1_000_000_000) : 0;
     } catch {
       // try next endpoint
+    } finally {
+      clearTimeout(timer);
     }
   }
   return 0;
@@ -824,10 +853,18 @@ export async function sellSharesOnChain(params: {
   for (const rpcUrl of SOLANA_DEVNET_RPCS) {
     try {
       const conn = new Connection(rpcUrl, 'confirmed');
-      const info = await conn.getAccountInfo(new PublicKeyClass(pdaInfo.pda), 'confirmed');
+      const info = await withRpcTimeout(
+        conn.getAccountInfo(new PublicKeyClass(pdaInfo.pda), 'confirmed'),
+        'Devnet getAccountInfo'
+      );
       if (info) {
         const dataLen = info.data ? info.data.length : 0;
-        const rentExempt = BigInt(await conn.getMinimumBalanceForRentExemption(dataLen));
+        const rentExempt = BigInt(
+          await withRpcTimeout(
+            conn.getMinimumBalanceForRentExemption(dataLen),
+            'Devnet getMinimumBalanceForRentExemption'
+          )
+        );
         const acctLamports = BigInt(info.lamports);
         const availableLamports = acctLamports > rentExempt ? acctLamports - rentExempt : 0n;
         if (availableLamports <= 0n) {
