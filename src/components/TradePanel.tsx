@@ -11,10 +11,8 @@ import {
   Crown,
   ExternalLink,
   ImagePlus,
-  Info,
   Layers,
   Loader2,
-  Lock,
   Megaphone,
   MessageSquareReply,
   Share2,
@@ -22,10 +20,8 @@ import {
   Star,
   Swords,
   ThumbsUp,
-  Unlock,
   UserCheck,
   UserPlus,
-  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -36,8 +32,6 @@ import {
   CREATOR_REWARD_PCT,
   isSafeImageUrl,
   MIN_SOL_FOR_GAS,
-  PROGRAM_ID,
-  PROGRAM_SHORT,
   TOTAL_PLOT_SUPPLY,
 } from '../config/constants';
 import {
@@ -183,9 +177,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
 }) => {
   const { now: clockNow } = useGlobalClock();
   const [tradeTab, setTradeTab] = useState<'buy' | 'sell'>(initialTab);
-  const [detailTab, setDetailTab] = useState<'thread' | 'trades' | 'holders' | 'about'>(
-    'trades'
-  );
+  const [detailTab, setDetailTab] = useState<'thread' | 'trades'>('thread');
   const [threadComments, setThreadComments] = useState<EmpireComment[]>([]);
   const [threadDraft, setThreadDraft] = useState('');
   const [threadImageUrl, setThreadImageUrl] = useState<string>('');
@@ -990,33 +982,32 @@ export const TradePanel: React.FC<TradePanelProps> = ({
           )}
         </div>
 
-        {/* War Champion Banner + Challenge to 12H War Action */}
-        <section className="flex flex-wrap items-center justify-between gap-2">
-          {activeFeeProfile.isChampion ? (
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#facc15]/15 border border-[#facc15]/45 font-mono text-[11px] font-bold text-[#facc15]">
-              <Crown className="w-3.5 h-3.5 fill-[#facc15] shrink-0" />
-              <span>
-                🏆 War Champion (Won 12H War) ·{' '}
-                {formatWarCountdown(activeFeeProfile.championUntil, clockNow)}
-              </span>
-            </div>
-          ) : (
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/[0.04] border border-white/[0.08] font-mono text-[11px] text-slate-300">
-              <span>Standard Reward: {(CREATOR_REWARD_PCT * 100).toFixed(1)}% Creator Reward</span>
-            </div>
-          )}
+        {/* War Champion Banner (only when active) + Challenge Action */}
+        {(activeFeeProfile.isChampion || onChallengeEmpire) && (
+          <section className="flex flex-wrap items-center justify-between gap-2">
+            {activeFeeProfile.isChampion ? (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#facc15]/15 border border-[#facc15]/45 font-mono text-[11px] font-bold text-[#facc15]">
+                <Crown className="w-3.5 h-3.5 fill-[#facc15] shrink-0" />
+                <span>
+                  War Champion · {formatWarCountdown(activeFeeProfile.championUntil, clockNow)}
+                </span>
+              </div>
+            ) : (
+              <div />
+            )}
 
-          {onChallengeEmpire && (
-            <button
-              type="button"
-              onClick={() => onChallengeEmpire(plot)}
-              className="min-h-[34px] px-3.5 rounded-xl bg-[#facc15] hover:brightness-110 text-black font-display text-xs font-extrabold inline-flex items-center gap-1.5 transition-all active:scale-95"
-            >
-              <Swords className="w-3.5 h-3.5 shrink-0" />
-              <span>Challenge to 12H War</span>
-            </button>
-          )}
-        </section>
+            {onChallengeEmpire && (
+              <button
+                type="button"
+                onClick={() => onChallengeEmpire(plot)}
+                className="min-h-[34px] px-3.5 rounded-xl bg-[#facc15] hover:brightness-110 text-black font-display text-xs font-extrabold inline-flex items-center gap-1.5 transition-all active:scale-95"
+              >
+                <Swords className="w-3.5 h-3.5 shrink-0" />
+                <span>Challenge to 12H War</span>
+              </button>
+            )}
+          </section>
+        )}
 
         {/* Pump.fun Single-Column Stack: Chart -> Buy/Sell -> Trades & Thread -> Bonding Curve -> Founder */}
         <div className="flex flex-col gap-4">
@@ -1026,19 +1017,17 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               <SvgPriceChart plot={plot} tall recentTrades={liveTrades} />
             </section>
 
-            {/* 3. Sub-Tabs: Thread | Trades | Holders | About (Strictly Below Buy / Sell Panel) */}
+            {/* 3. Classic 2024 Pump.fun Tabs: Thread | Trades (Strictly Below Buy / Sell Panel) */}
             <section
               aria-label="Empire Details"
               className="order-3 rounded-2xl bg-[#0a0b0e] border border-white/[0.08] overflow-hidden"
             >
               <div className="px-3 sm:px-4 pt-2.5 border-b border-white/[0.08] flex items-center justify-between gap-3">
-                <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
+                <div className="flex items-center gap-6 overflow-x-auto no-scrollbar">
                   {(
                     [
-                      { id: 'thread', label: `Thread / Callouts (${threadComments.length})`, Icon: Megaphone },
+                      { id: 'thread', label: `Thread (${threadComments.length})`, Icon: Megaphone },
                       { id: 'trades', label: `Trades (${liveTrades.length})`, Icon: Layers },
-                      { id: 'holders', label: `Holders (${poolStats.holders.length})`, Icon: Users },
-                      { id: 'about', label: 'About', Icon: Info },
                     ] as const
                   ).map(({ id, label, Icon }) => {
                     const active = detailTab === id;
@@ -1409,33 +1398,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               })()}
 
               {detailTab === 'trades' && (
-                <div className="flex flex-col divide-y divide-white/[0.06]">
-                  {/* Holders Only Callouts Card */}
-                  <div className="p-3.5 sm:p-4 bg-[#07080b] flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#4ade80]">
-                        {userShares > 0.001 || wallet.address === resolvedCreatorWallet ? (
-                          <Unlock className="w-3.5 h-3.5 shrink-0" />
-                        ) : (
-                          <Lock className="w-3.5 h-3.5 text-[#facc15] shrink-0" />
-                        )}
-                        <span>
-                          {userShares > 0.001 || wallet.address === resolvedCreatorWallet
-                            ? 'Holders Only Alpha Unlocked'
-                            : 'Holders Only'}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-300 leading-relaxed">
-                        {userShares > 0.001 || wallet.address === resolvedCreatorWallet
-                          ? `Founder ${shortenAddress(resolvedCreatorWallet)} · Bonding curve ${poolStats.curveFilledPct.toFixed(1)}% complete · Market cap ${formatCompactUsdt(marketCap)}.`
-                          : `Buy any amount of $${plot.ticker} shares to unlock live holder callouts and founder momentum signals.`}
-                      </p>
-                    </div>
-                    <span className="px-2 py-0.5 rounded bg-white/[0.06] font-mono text-[10px] text-slate-300 shrink-0">
-                      {poolStats.holders.length} holders
-                    </span>
-                  </div>
-
+                <div className="flex flex-col">
                   <div className="overflow-x-auto">
                     {liveTrades.length === 0 ? (
                       <div className="p-8 text-center text-xs font-mono text-slate-400">
@@ -1516,128 +1479,6 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                         </tbody>
                       </table>
                     )}
-                  </div>
-                </div>
-              )}
-
-              {detailTab === 'holders' && (
-                <div className="overflow-x-auto">
-                  {poolStats.holders.length === 0 ? (
-                    <div className="p-8 text-center text-xs font-mono text-slate-400">
-                      No shareholders yet. 100% of {formatShares(BONDING_CURVE_CAP_SHARES)} curve shares are available.
-                    </div>
-                  ) : (
-                    <table className="w-full text-left text-xs min-w-[460px]">
-                      <thead className="bg-[#111216] text-slate-400 font-mono text-[11px] border-b border-white/[0.08]">
-                        <tr>
-                          <th className="py-2.5 px-4 font-semibold">#</th>
-                          <th className="py-2.5 px-3 font-semibold">shareholder</th>
-                          <th className="py-2.5 px-3 font-semibold text-right">shares</th>
-                          <th className="py-2.5 px-3 font-semibold text-right">percentage</th>
-                          <th className="py-2.5 px-4 font-semibold text-right">value</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/[0.06]">
-                        {poolStats.holders.map((holder, idx) => (
-                          <tr
-                            key={`${holder.wallet}-${idx}`}
-                            className="hover:bg-white/[0.03] transition-colors"
-                          >
-                            <td className="py-2.5 px-4 font-mono text-slate-400 tabular-nums">
-                              {idx + 1}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono text-sky-300 whitespace-nowrap">
-                              <div className="inline-flex items-center gap-2">
-                                <WarriorAvatar seed={holder.wallet} size={22} shape="circle" />
-                                <span>{getWarriorGamerTag(holder.wallet)}</span>
-                                {holder.label && (
-                                  <span
-                                    className={`text-[10px] font-bold ${
-                                      holder.isYou ? 'text-[#4ade80]' : 'text-[#facc15]'
-                                    }`}
-                                  >
-                                    ({holder.label})
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-white tabular-nums whitespace-nowrap">
-                              {formatShares(holder.shares)}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-slate-300 tabular-nums whitespace-nowrap">
-                              {holder.pctSupply.toFixed(2)}%
-                            </td>
-                            <td className="py-2.5 px-4 text-right font-mono font-bold text-[#4ade80] tabular-nums whitespace-nowrap">
-                              {formatUsdt(holder.valueUsdt)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              )}
-
-              {detailTab === 'about' && (
-                <div className="p-4 flex flex-col gap-3 text-xs font-mono">
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
-                      <div className="text-[10px] text-slate-500">Fixed Supply</div>
-                      <div className="mt-1 font-bold text-white tabular-nums">
-                        1,000,000,000
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
-                      <div className="text-[10px] text-slate-500">Bonding Curve</div>
-                      <div className="mt-1 font-bold text-[#4ade80]">
-                        {poolStats.curveFilledPct.toFixed(1)}% Progress
-                      </div>
-                    </div>
-                    <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3">
-                      <div className="text-[10px] text-slate-500">10x10 Field Plot</div>
-                      <div className="mt-1 font-bold text-white">{plot.coord}</div>
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-[#07080b] border border-white/[0.06] p-3 flex flex-col gap-1.5">
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Smart Contract</span>
-                      <a
-                        href={getDevnetSolscanUrl('account', PROGRAM_ID)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[#4ade80] hover:underline"
-                      >
-                        {PROGRAM_SHORT} (Devnet)
-                      </a>
-                    </div>
-                    {derivedPoolPda && (
-                      <div className="flex justify-between gap-2">
-                        <span className="text-slate-400">Empire PDA</span>
-                        <a
-                          href={getDevnetSolscanUrl('account', derivedPoolPda)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-sky-300 hover:underline truncate"
-                        >
-                          {shortenAddress(derivedPoolPda)}
-                        </a>
-                      </div>
-                    )}
-                    <div className="flex justify-between items-center">
-                      <span className="text-slate-400">Founder Wallet</span>
-                      <span className="inline-flex items-center gap-1.5 text-sky-300">
-                        <WarriorAvatar seed={resolvedCreatorWallet} size={18} shape="circle" />
-                        <span>{shortenAddress(resolvedCreatorWallet)}</span>
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Creator Reward</span>
-                      <span className="text-[#facc15]">0.3% Creator Reward</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">Asset Type</span>
-                      <span className="text-white">Internal Shares (No SPL Token)</span>
-                    </div>
                   </div>
                 </div>
               )}

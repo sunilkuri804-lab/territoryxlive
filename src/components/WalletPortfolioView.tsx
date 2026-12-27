@@ -5,7 +5,6 @@ import {
   ArrowDownToLine,
   ArrowUpDown,
   ArrowUpRight,
-  BarChart3,
   Check,
   Coins,
   Copy,
@@ -22,7 +21,6 @@ import {
   Send,
   Swords,
   Trophy,
-  X,
 } from 'lucide-react';
 import {
   BASE_FLOOR_PRICE_USDT,
@@ -132,7 +130,6 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
   const [panelMode, setPanelMode] = useState<'none' | 'deposit' | 'receive' | 'withdraw' | 'export'>(
     initialAction === 'deposit' ? 'deposit' : initialAction === 'receive' ? 'receive' : 'none'
   );
-  const [showCalloutStats, setShowCalloutStats] = useState(false);
   const [showSwapCard, setShowSwapCard] = useState(false);
   const [bioText, setBioText] = useState('');
   const [editingBio, setEditingBio] = useState(false);
@@ -389,26 +386,6 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
     }
     return uniqueTraders.size;
   }, [myCreatorRewards, wallet.address]);
-
-  const calloutStats = useMemo(() => {
-    const totalTrades = myActivities.filter((a) => a.type === 'BUY' || a.type === 'SELL').length;
-    const totalVolumeUsdt = myActivities
-      .filter((a) => a.type === 'BUY' || a.type === 'SELL')
-      .reduce((sum, a) => sum + (a.usdtAmount || 0), 0);
-    const closedWins = closedPositions.filter((c) => c.realizedPnl > 0).length;
-    const closedLosses = closedPositions.filter((c) => c.realizedPnl < 0).length;
-    const totalEvaluated = closedWins + closedLosses;
-    const winRatePct = totalEvaluated > 0 ? (closedWins / totalEvaluated) * 100 : 0;
-    return {
-      totalTrades,
-      totalVolumeUsdt,
-      closedWins,
-      closedLosses,
-      winRatePct,
-      warsWon: myWonWars.length,
-      totalWars: myWars.length,
-    };
-  }, [myActivities, closedPositions, myWonWars.length, myWars.length]);
 
   const portfolioStats = useMemo(() => {
     let heldValue = 0;
@@ -732,7 +709,7 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
         </div>
 
         <div className="px-4 pb-4 flex flex-col gap-3">
-          {/* Overlapping Circular Avatar + Callout stats Button */}
+          {/* Overlapping Circular Avatar */}
           <div className="flex items-end justify-between gap-3 -mt-9 relative z-10">
             <div className="rounded-full ring-4 ring-[#07080b] bg-[#07080b] shrink-0">
               <WarriorAvatar
@@ -743,15 +720,6 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
                 showShuffleHint
               />
             </div>
-
-            <button
-              type="button"
-              onClick={() => setShowCalloutStats((prev) => !prev)}
-              className="h-9 px-3.5 rounded-full bg-[#141720] hover:bg-[#1c202c] border border-white/[0.12] text-white font-display text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0 mb-1"
-            >
-              <BarChart3 className="w-3.5 h-3.5 text-[#4ade80]" />
-              <span>Callout stats</span>
-            </button>
           </div>
 
           {/* Username + Copyable Address + Editable Bio */}
@@ -835,52 +803,6 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
               <span className="text-slate-400">Wars</span>
             </div>
           </div>
-
-          {/* Expandable Callout Stats Sheet */}
-          {showCalloutStats && (
-            <div className="mt-1 rounded-2xl bg-[#0e1016] border border-white/[0.1] p-3.5 flex flex-col gap-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-display text-xs font-extrabold text-white flex items-center gap-1.5">
-                  <BarChart3 className="w-3.5 h-3.5 text-[#4ade80]" />
-                  <span>Callout &amp; Trading Stats</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowCalloutStats(false)}
-                  aria-label="Close stats"
-                  className="text-slate-400 hover:text-white"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs">
-                <div className="rounded-xl bg-black border border-white/[0.06] p-2.5">
-                  <div className="text-[10px] text-slate-500">Total Trades</div>
-                  <div className="mt-0.5 text-sm font-black text-white tabular-nums">
-                    {calloutStats.totalTrades}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-black border border-white/[0.06] p-2.5">
-                  <div className="text-[10px] text-slate-500">Win Rate</div>
-                  <div className="mt-0.5 text-sm font-black text-[#4ade80] tabular-nums">
-                    {calloutStats.winRatePct.toFixed(1)}%
-                  </div>
-                </div>
-                <div className="rounded-xl bg-black border border-white/[0.06] p-2.5">
-                  <div className="text-[10px] text-slate-500">Volume</div>
-                  <div className="mt-0.5 text-sm font-black text-white tabular-nums">
-                    {formatCompactUsdt(calloutStats.totalVolumeUsdt)}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-black border border-white/[0.06] p-2.5">
-                  <div className="text-[10px] text-slate-500">Wars Won</div>
-                  <div className="mt-0.5 text-sm font-black text-[#facc15] tabular-nums">
-                    {calloutStats.warsWon}/{calloutStats.totalWars}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       </div>
 

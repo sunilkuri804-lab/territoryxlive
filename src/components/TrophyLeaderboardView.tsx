@@ -4,7 +4,6 @@ import {
   ArrowDownToLine,
   Coins,
   Crown,
-  Flame,
   Loader2,
   Medal,
   Swords,
@@ -347,10 +346,8 @@ export const TrophyLeaderboardView: React.FC<TrophyLeaderboardViewProps> = ({
                 const isFirst = item.rank === 1;
                 const isSecond = item.rank === 2;
                 const rankRing = isFirst
-                  ? 'border-[#facc15]/55 bg-gradient-to-b from-[#17140a] to-[#090a0e]'
-                  : isSecond
-                    ? 'border-slate-300/30 bg-gradient-to-b from-[#13151c] to-[#090a0e]'
-                    : 'border-orange-400/35 bg-gradient-to-b from-[#17110d] to-[#090a0e]';
+                  ? 'border-[#facc15]/45 bg-[#0c0d12]'
+                  : 'border-white/[0.08] bg-[#0c0d12]';
                 const rankTextColor = isFirst
                   ? 'text-[#facc15]'
                   : isSecond
@@ -470,9 +467,6 @@ export const TrophyLeaderboardView: React.FC<TrophyLeaderboardViewProps> = ({
                         <span className="font-display text-sm sm:text-[15px] font-bold text-white truncate">
                           {item.plot.empireName}
                         </span>
-                        {item.rank <= 3 && (
-                          <Flame className="w-3.5 h-3.5 text-[#fb923c] fill-[#fb923c] shrink-0" />
-                        )}
                       </div>
                       <div className="font-mono text-[11px] text-slate-400 truncate tabular-nums">
                         ${item.plot.ticker} · {item.periodTrades} trades · {item.curvePct}% curve
