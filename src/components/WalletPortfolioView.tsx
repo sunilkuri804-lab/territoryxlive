@@ -160,6 +160,12 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
     isAdmin && (wallet.address ?? '').trim() === OFFICIAL_ADMIN_WALLET;
 
   useEffect(() => {
+    if (initialAction === 'deposit' || initialAction === 'receive') {
+      setPanelMode(initialAction);
+    }
+  }, [initialAction]);
+
+  useEffect(() => {
     const addr = (wallet.address ?? '').trim();
     if (!addr || typeof window === 'undefined' || !window.localStorage) {
       setBioText('');
@@ -1974,6 +1980,32 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
               </div>
             </div>
           ))}
+          {/* Prominent Green Deposit & Dark Receive Buttons at Bottom of Rewards Tab */}
+          <div className="grid grid-cols-2 gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActionMsg(null);
+                setPanelMode((prev) => (prev === 'deposit' ? 'none' : 'deposit'));
+              }}
+              className="h-12 rounded-2xl bg-[#4ade80] hover:brightness-110 text-black font-display font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:scale-95"
+            >
+              <ArrowDownToLine className="w-4 h-4 stroke-[2.5]" />
+              <span>Deposit</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActionMsg(null);
+                setPanelMode((prev) => (prev === 'receive' ? 'none' : 'receive'));
+              }}
+              className="h-12 rounded-2xl bg-[#14161c] hover:bg-[#1b1e26] border border-white/[0.12] text-white font-display font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:scale-95"
+            >
+              <ArrowDownLeft className="w-4 h-4 stroke-[2.4]" />
+              <span>Receive</span>
+            </button>
+          </div>
         </div>
       )}
     </section>

@@ -377,6 +377,7 @@ export default function App() {
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
   const [isProfileDrawerOpen, setIsProfileDrawerOpen] = useState(false);
   const [profileInitialAction, setProfileInitialAction] = useState<'none' | 'deposit'>('none');
+  const [walletPortfolioAction, setWalletPortfolioAction] = useState<'none' | 'deposit' | 'receive'>('none');
   const [isAdminTreasuryModalOpen, setIsAdminTreasuryModalOpen] = useState(false);
 
   const [recentTradeFlash, setRecentTradeFlash] = useState<{
@@ -3022,13 +3023,21 @@ export default function App() {
                 activities={activities}
                 wallet={wallet}
                 holdings={holdings}
+                wars={wars}
+                solUsdPrice={solUsdPrice}
                 onSelectPlot={handleSelectPlot}
+                onWithdrawSol={handleWithdrawSol}
+                onOpenWalletAction={(action) => {
+                  setWalletPortfolioAction(action);
+                  handleSelectTab('wallet');
+                }}
               />
             )}
 
             {activeTab === 'wallet' && (
               <WalletPortfolioView
                 isAdmin={isAdmin}
+                initialAction={walletPortfolioAction}
                 wallet={wallet}
                 solUsdPrice={solUsdPrice}
                 plots={plots}

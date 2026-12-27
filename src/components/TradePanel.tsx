@@ -613,9 +613,12 @@ export const TradePanel: React.FC<TradePanelProps> = ({
   const earnedCreatorUsd = plot.creatorRewardsEarned ?? 0;
   const earnedCreatorSol = hasLiveSolPrice ? earnedCreatorUsd / (solUsdPrice as number) : 0;
   const maxWithdrawRewardSol = Math.max(0, solBalance - MIN_SOL_FOR_GAS);
-  const isCreatorOrAdmin =
-    Boolean(wallet.connected && wallet.address) &&
-    (wallet.address === resolvedCreatorWallet || isAdmin);
+  const isEmpireCreator = Boolean(
+    wallet.connected &&
+      wallet.address &&
+      resolvedCreatorWallet &&
+      wallet.address.trim() === resolvedCreatorWallet.trim()
+  );
   const canSubmitSell =
     !isSubmittingTrade &&
     (!wallet.connected || (userShares > 0 && sellShares > 0 && sellShares <= userShares));
@@ -917,7 +920,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
         </div>
       </header>
 
-      <main className="w-full max-w-7xl mx-auto px-3 sm:px-6 pt-3 flex flex-col gap-3.5">
+      <main className="w-full max-w-4xl mx-auto px-3 sm:px-6 pt-3 flex flex-col gap-3.5">
         {/* Compact Hero Row: 48x48 Warrior avatar with TX badge + Empire Name + copyable address | Bold $MC + % badge */}
         <section className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -1015,19 +1018,18 @@ export const TradePanel: React.FC<TradePanelProps> = ({
           )}
         </section>
 
-        {/* Pump.fun 2-Column Layout: Left (38vh Chart + Sub-tabs), Right (Desktop Trade Card + Bonding Curve) */}
-        <div className="grid grid-cols-1 lg:grid-cols-[1.55fr_0.95fr] gap-4 items-start">
-          {/* LEFT COLUMN: Immediate Chart + Sub-Tabs */}
-          <div className="flex flex-col gap-3.5 min-w-0">
-            {/* Dotted-Grid Candlestick Chart (38vh height) */}
-            <section aria-label="Live Price Chart">
+        {/* Pump.fun Single-Column Stack: Chart -> Buy/Sell -> Trades & Thread -> Bonding Curve -> Founder */}
+        <div className="flex flex-col gap-4">
+          <div className="contents">
+            {/* 1. Dotted-Grid Candlestick Chart */}
+            <section aria-label="Live Price Chart" className="order-1">
               <SvgPriceChart plot={plot} tall recentTrades={liveTrades} />
             </section>
 
-            {/* Sub-Tabs: Thread | Trades | Holders | About */}
+            {/* 3. Sub-Tabs: Thread | Trades | Holders | About (Strictly Below Buy / Sell Panel) */}
             <section
               aria-label="Empire Details"
-              className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] overflow-hidden"
+              className="order-3 rounded-2xl bg-[#0a0b0e] border border-white/[0.08] overflow-hidden"
             >
               <div className="px-3 sm:px-4 pt-2.5 border-b border-white/[0.08] flex items-center justify-between gap-3">
                 <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
@@ -1641,9 +1643,9 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               )}
             </section>
 
-            {/* Quick Empire Switcher Carousel below sub-tabs */}
+            {/* 6. Quick Empire Switcher Carousel below sub-tabs */}
             {allEmpires.length > 1 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <div className="order-6 flex items-center gap-1.5 overflow-x-auto pb-1">
                 {allEmpires.map((emp, idx) => {
                   const isActive = (emp.empireId || emp.id) === (plot.empireId || plot.id);
                   return (
@@ -1677,12 +1679,11 @@ export const TradePanel: React.FC<TradePanelProps> = ({
             )}
           </div>
 
-          {/* RIGHT SIDEBAR: BUY / SELL SHARES + BONDING CURVE + EMPIRE CARD */}
-          <aside className="flex flex-col gap-4 lg:sticky lg:top-16">
-            {/* BUY / SELL Shares Box */}
+          {/* 2. BUY / SELL Shares Box (Directly Under Live Price Chart, Above Trades & Thread) */}
+          <aside className="contents">
             <section
               aria-label="Buy and Sell Shares"
-              className="relative rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-3.5"
+              className="order-2 relative rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-3.5"
             >
               <div className="pointer-events-none absolute -top-3 right-3 left-3 z-20 flex flex-col items-center gap-1">
                 <AnimatePresence>
@@ -1952,8 +1953,8 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               )}
             </section>
 
-            {/* Clean Pump.fun Bonding Curve Progress Card (No Liquidity/Pool labels) */}
-            <div className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-3">
+            {/* 4. Clean Pump.fun Bonding Curve Progress Card (No Liquidity/Pool labels) */}
+            <div className="order-4 rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between font-mono text-xs">
                 <span className="font-bold text-white">
                   Bonding Curve Progress: {poolStats.curveFilledPct.toFixed(2)}%
@@ -1987,8 +1988,8 @@ export const TradePanel: React.FC<TradePanelProps> = ({
               <ContractVerifiedBadge compact />
             </div>
 
-            {/* Empire Creator & 0.3% Creator Rewards Card + Claim / Withdraw */}
-            <div className="rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-3">
+            {/* 5. Empire Creator & 0.3% Creator Rewards Card + Creator-Only Claim / Withdraw */}
+            <div className="order-5 rounded-2xl bg-[#0a0b0e] border border-white/[0.08] p-4 flex flex-col gap-3">
               <div className="flex items-start gap-3">
                 <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-[#111216]">
                   <EmpireAvatar
@@ -2064,7 +2065,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                       </span>
                     </div>
                   </div>
-                  {isCreatorOrAdmin && onWithdrawSol && (
+                  {isEmpireCreator && onWithdrawSol && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2082,7 +2083,7 @@ export const TradePanel: React.FC<TradePanelProps> = ({
                   )}
                 </div>
 
-                {showClaimRewards && isCreatorOrAdmin && onWithdrawSol && (
+                {showClaimRewards && isEmpireCreator && onWithdrawSol && (
                   <form
                     onSubmit={(e) => void handleClaimCreatorRewards(e)}
                     className="rounded-xl bg-[#111216] border border-white/[0.08] p-3 flex flex-col gap-2 font-mono text-[11px]"
