@@ -236,20 +236,52 @@ async function signBroadcastAndConfirmLegacyTx(params: {
 
   let blockhashInfo: { blockhash: Blockhash; lastValidBlockHeight: number | bigint } | null = null;
   let activeRpc = SOLANA_MAINNET_RPCS[0];
+  let lastBhErr: unknown = null;
 
   for (const rpcUrl of SOLANA_MAINNET_RPCS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SOLANA_RPC_TIMEOUT_MS);
     try {
-      const conn = new Connection(rpcUrl, 'confirmed');
-      blockhashInfo = await conn.getLatestBlockhash('confirmed');
-      activeRpc = rpcUrl;
-      break;
-    } catch {
-      // try next RPC
+      const res = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'getLatestBlockhash',
+          params: [{ commitment: 'confirmed' }],
+        }),
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          result?: { value?: { blockhash?: string; lastValidBlockHeight?: number } };
+          error?: { message?: string };
+        };
+        const bh = json.result?.value?.blockhash;
+        const lvbh = json.result?.value?.lastValidBlockHeight;
+        if (bh && typeof lvbh === 'number') {
+          blockhashInfo = {
+            blockhash: bh as Blockhash,
+            lastValidBlockHeight: BigInt(lvbh),
+          };
+          activeRpc = rpcUrl;
+          break;
+        }
+        if (json.error?.message) lastBhErr = new Error(json.error.message);
+      } else {
+        lastBhErr = new Error(`HTTP ${res.status}`);
+      }
+    } catch (err) {
+      lastBhErr = err;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
   if (!blockhashInfo) {
-    throw new Error('Unable to reach Solana Devnet RPC for recent blockhash.');
+    const detail = lastBhErr instanceof Error ? ` (${lastBhErr.message})` : '';
+    throw new Error(`Unable to reach Solana Devnet RPC for recent blockhash${detail}.`);
   }
 
   const tx = await buildTx({ payerPubkey, blockhash: blockhashInfo.blockhash });

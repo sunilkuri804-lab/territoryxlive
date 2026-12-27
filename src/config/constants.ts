@@ -66,21 +66,19 @@ export const PROGRAM_ID = 'Ew2JdYNXXiyFfXmhL8yF5W1icYrdrCcS8jWXbwahFiDa';
 export const TERRITORY_PROGRAM_SHORT = 'Ew2J...FiDa';
 export const PROGRAM_SHORT = TERRITORY_PROGRAM_SHORT;
 export const SOLANA_NETWORK = 'devnet' as const;
-// Primary dedicated Helius Devnet RPC (with VITE_SOLANA_DEV override and official Devnet fallback)
+// Primary dedicated Helius Devnet RPC (with validated VITE_SOLANA_DEV and official Devnet fallback)
 const DEFAULT_SOLANA_DEVNET_RPC = 'https://api.devnet.solana.com';
 const LIVE_HELIUS_DEVNET_RPC =
   'https://devnet.helius-rpc.com/?api-key=6d537a36-6c95-481e-8d79-228f697d3201';
 const ENV_SOLANA_DEV = ((import.meta.env.VITE_SOLANA_DEV as string | undefined) || '').trim();
+const VALID_ENV_SOLANA_DEV =
+  ENV_SOLANA_DEV.startsWith('https://') && ENV_SOLANA_DEV !== DEFAULT_SOLANA_DEVNET_RPC
+    ? ENV_SOLANA_DEV
+    : '';
 
 export const SOLANA_RPC_TIMEOUT_MS = 6_000;
 export const SOLANA_DEVNET_RPCS = Array.from(
-  new Set(
-    [
-      ENV_SOLANA_DEV && ENV_SOLANA_DEV !== DEFAULT_SOLANA_DEVNET_RPC ? ENV_SOLANA_DEV : '',
-      LIVE_HELIUS_DEVNET_RPC,
-      DEFAULT_SOLANA_DEVNET_RPC,
-    ].filter(Boolean)
-  )
+  new Set([LIVE_HELIUS_DEVNET_RPC, VALID_ENV_SOLANA_DEV, DEFAULT_SOLANA_DEVNET_RPC].filter(Boolean))
 );
 export const SOLANA_DEVNET_RPC_URL = SOLANA_DEVNET_RPCS[0];
 export const SOLANA_RPC_URL = SOLANA_DEVNET_RPC_URL;

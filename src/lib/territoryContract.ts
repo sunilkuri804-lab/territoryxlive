@@ -417,22 +417,53 @@ async function sendAnchorTxWithPrivy(params: {
   let connection = new Connection(activeRpcUrl, 'confirmed');
 
   let blockhashInfo: { blockhash: Blockhash; lastValidBlockHeight: number | bigint } | null = null;
+  let lastBlockhashErr: unknown = null;
   for (const candidateUrl of SOLANA_DEVNET_RPCS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SOLANA_RPC_TIMEOUT_MS);
     try {
-      const candidateConn = new Connection(candidateUrl, 'confirmed');
-      blockhashInfo = await withRpcTimeout(
-        candidateConn.getLatestBlockhash('confirmed'),
-        'Devnet getLatestBlockhash'
-      );
-      activeRpcUrl = candidateUrl;
-      connection = candidateConn;
-      break;
-    } catch {
+      const res = await fetch(candidateUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'getLatestBlockhash',
+          params: [{ commitment: 'confirmed' }],
+        }),
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          result?: { value?: { blockhash?: string; lastValidBlockHeight?: number } };
+          error?: { message?: string };
+        };
+        const bh = json.result?.value?.blockhash;
+        const lvbh = json.result?.value?.lastValidBlockHeight;
+        if (bh && typeof lvbh === 'number') {
+          blockhashInfo = {
+            blockhash: bh as Blockhash,
+            lastValidBlockHeight: BigInt(lvbh),
+          };
+          activeRpcUrl = candidateUrl;
+          connection = new Connection(candidateUrl, 'confirmed');
+          break;
+        }
+        if (json.error?.message) lastBlockhashErr = new Error(json.error.message);
+      } else {
+        lastBlockhashErr = new Error(`HTTP ${res.status}`);
+      }
+    } catch (err) {
+      lastBlockhashErr = err;
       // Fall back to next Devnet RPC endpoint
+    } finally {
+      clearTimeout(timer);
     }
   }
   if (!blockhashInfo) {
-    throw new Error('Unable to reach Solana Devnet RPC pool. Please try again in a moment.');
+    const detail =
+      lastBlockhashErr instanceof Error ? ` (${lastBlockhashErr.message})` : '';
+    throw new Error(`Unable to reach Solana Devnet RPC pool${detail}. Please try again in a moment.`);
   }
   const devnetRpcUrl = activeRpcUrl;
 
