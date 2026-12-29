@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ActivityEvent, Plot, WalletState } from '../types/territory';
 import { formatUsdt, shortenAddress } from '../utils/bondingCurve';
+import { DEFAULT_SOL_USD_PRICE } from '../utils/solPrice';
 import { WarriorAvatar } from './WarriorAvatar';
 
 interface HeaderProps {
@@ -54,8 +55,9 @@ export const Header: React.FC<HeaderProps> = ({
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
   const solBalance = wallet.solBalance ?? 0;
-  const solUsdValue =
-    solUsdPrice && solUsdPrice > 0 ? solBalance * solUsdPrice : 0;
+  const effectiveSolPrice =
+    solUsdPrice && solUsdPrice > 0 ? solUsdPrice : DEFAULT_SOL_USD_PRICE;
+  const solUsdValue = solBalance * effectiveSolPrice;
 
   const warriorSeed = wallet.address || wallet.email || wallet.displayName || 'territoryx-warrior';
 

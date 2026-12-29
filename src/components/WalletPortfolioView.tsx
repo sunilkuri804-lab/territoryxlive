@@ -55,6 +55,7 @@ import {
 } from '../utils/jupiterSwap';
 import { EmpireWar } from '../types/war';
 import { getWinnerEmpireWarVolume } from '../utils/warFeeRules';
+import { DEFAULT_SOL_USD_PRICE } from '../utils/solPrice';
 import { getWarriorGamerTag } from '../utils/warriorIdentity';
 import { EmpireAvatar } from './EmpireAvatar';
 import { WarriorAvatar } from './WarriorAvatar';
@@ -395,8 +396,13 @@ export const WalletPortfolioView: React.FC<WalletPortfolioViewProps> = ({
       totalInvested += holding.totalInvestedUsdt || 0;
     }
     const unrealizedPnl = heldValue - totalInvested;
-    const effectiveSolRate = solUsdPrice && solUsdPrice > 0 ? solUsdPrice : spotRate ?? 0;
-    const solUsdValue = effectiveSolRate > 0 ? solBalance * effectiveSolRate : 0;
+    const effectiveSolRate =
+      solUsdPrice && solUsdPrice > 0
+        ? solUsdPrice
+        : spotRate && spotRate > 0
+          ? spotRate
+          : DEFAULT_SOL_USD_PRICE;
+    const solUsdValue = solBalance * effectiveSolRate;
     const cashUsdValue = usdcBalance + solUsdValue;
     const totalEquity = cashUsdValue + heldValue;
     const pnlPct = totalInvested > 0 ? (unrealizedPnl / totalInvested) * 100 : 0;

@@ -3,10 +3,11 @@ import { fetchSolToUsdcSpotRate } from './jupiterSwap';
 
 const CACHE_TTL_MS = 30_000;
 const STORAGE_KEY = 'territory_last_sol_usd_price';
+export const DEFAULT_SOL_USD_PRICE = 85;
 
-let cachedPrice: number | null = readCachedPrice();
+let cachedPrice: number = readCachedPrice() ?? DEFAULT_SOL_USD_PRICE;
 let cachedAt = 0;
-let inFlightPromise: Promise<number | null> | null = null;
+let inFlightPromise: Promise<number> | null = null;
 
 function readCachedPrice(): number | null {
   try {
@@ -21,6 +22,7 @@ function readCachedPrice(): number | null {
 }
 
 function saveCachedPrice(price: number): void {
+  if (!Number.isFinite(price) || price <= 0) return;
   cachedPrice = price;
   cachedAt = Date.now();
   try {
@@ -53,11 +55,11 @@ async function fetchCoinGeckoSolUsd(signal?: AbortSignal): Promise<number | null
 
 /**
  * Fetches live SOL/USD price with a 30-second SWR cache and in-flight deduplication.
- * Order: Coinbase spot -> CoinGecko -> Jupiter SOL/USDC quote.
+ * Order: Coinbase spot -> CoinGecko -> Jupiter SOL/USDC quote -> cached/default ($85).
  */
-export async function fetchLiveSolUsdPrice(forceRefresh = false): Promise<number | null> {
+export async function fetchLiveSolUsdPrice(forceRefresh = false): Promise<number> {
   const now = Date.now();
-  if (!forceRefresh && cachedPrice && now - cachedAt < CACHE_TTL_MS) {
+  if (!forceRefresh && cachedAt > 0 && cachedPrice > 0 && now - cachedAt < CACHE_TTL_MS) {
     return cachedPrice;
   }
   if (inFlightPromise) return inFlightPromise;
@@ -86,27 +88,29 @@ export async function fetchLiveSolUsdPrice(forceRefresh = false): Promise<number
         clearTimeout(timer);
       }
     } catch {
-      // fall through to cached value
+      // fall through to cached/default value
     } finally {
       inFlightPromise = null;
     }
-    return cachedPrice;
+    return cachedPrice > 0 ? cachedPrice : DEFAULT_SOL_USD_PRICE;
   })();
 
   return inFlightPromise;
 }
 
-export function useSolUsdPrice(): number | null {
-  const [price, setPrice] = useState<number | null>(() => cachedPrice);
+export function useSolUsdPrice(): number {
+  const [price, setPrice] = useState<number>(() =>
+    cachedPrice > 0 ? cachedPrice : DEFAULT_SOL_USD_PRICE
+  );
 
   useEffect(() => {
     let active = true;
     void fetchLiveSolUsdPrice().then((live) => {
-      if (active && live && live > 0) setPrice(live);
+      if (active) setPrice(live > 0 ? live : DEFAULT_SOL_USD_PRICE);
     });
     const interval = window.setInterval(() => {
       void fetchLiveSolUsdPrice(true).then((live) => {
-        if (active && live && live > 0) setPrice(live);
+        if (active) setPrice(live > 0 ? live : DEFAULT_SOL_USD_PRICE);
       });
     }, CACHE_TTL_MS);
 
@@ -116,5 +120,5 @@ export function useSolUsdPrice(): number | null {
     };
   }, []);
 
-  return price;
+  return price > 0 ? price : DEFAULT_SOL_USD_PRICE;
 }
