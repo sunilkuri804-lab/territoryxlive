@@ -29,6 +29,50 @@ const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 
 export const SOLANA_MAINNET_RPCS = SOLANA_DEVNET_RPCS;
 
+export function isTransientRpcError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  return (
+    msg.includes('429') ||
+    msg.includes('too many requests') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('aborted') ||
+    msg.includes('503') ||
+    msg.includes('502') ||
+    msg.includes('504')
+  );
+}
+
+/** Retries transient Solana RPC calls up to `retries` times (default: 2 retries, 600ms delay). */
+export async function withRpcRetry<T>(
+  operation: (attempt: number) => Promise<T>,
+  options?: {
+    retries?: number;
+    delayMs?: number;
+    shouldRetry?: (err: unknown) => boolean;
+  }
+): Promise<T> {
+  const retries = options?.retries ?? 2;
+  const delayMs = options?.delayMs ?? 600;
+  const shouldRetry = options?.shouldRetry ?? (() => true);
+  let lastErr: unknown = null;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await operation(attempt);
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= retries || !shouldRetry(err)) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  throw lastErr ?? new Error('Solana RPC request failed.');
+}
+
 export type PrivySignAndSendFn = (txBytes: Uint8Array) => Promise<{ signature: Uint8Array }>;
 
 function ensureBufferPolyfill(): void {
@@ -238,45 +282,58 @@ async function signBroadcastAndConfirmLegacyTx(params: {
   let activeRpc = SOLANA_MAINNET_RPCS[0];
   let lastBhErr: unknown = null;
 
-  for (const rpcUrl of SOLANA_MAINNET_RPCS) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SOLANA_RPC_TIMEOUT_MS);
-    try {
-      const res = await fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'getLatestBlockhash',
-          params: [{ commitment: 'confirmed' }],
-        }),
-        signal: controller.signal,
-      });
-      if (res.ok) {
-        const json = (await res.json()) as {
-          result?: { value?: { blockhash?: string; lastValidBlockHeight?: number } };
-          error?: { message?: string };
-        };
-        const bh = json.result?.value?.blockhash;
-        const lvbh = json.result?.value?.lastValidBlockHeight;
-        if (bh && typeof lvbh === 'number') {
-          blockhashInfo = {
-            blockhash: bh as Blockhash,
-            lastValidBlockHeight: BigInt(lvbh),
-          };
-          activeRpc = rpcUrl;
-          break;
+  try {
+    const fetched = await withRpcRetry(
+      async () => {
+        for (const rpcUrl of SOLANA_MAINNET_RPCS) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), SOLANA_RPC_TIMEOUT_MS);
+          try {
+            const res = await fetch(rpcUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'getLatestBlockhash',
+                params: [{ commitment: 'confirmed' }],
+              }),
+              signal: controller.signal,
+            });
+            if (res.ok) {
+              const json = (await res.json()) as {
+                result?: { value?: { blockhash?: string; lastValidBlockHeight?: number } };
+                error?: { message?: string };
+              };
+              const bh = json.result?.value?.blockhash;
+              const lvbh = json.result?.value?.lastValidBlockHeight;
+              if (bh && typeof lvbh === 'number') {
+                return {
+                  rpcUrl,
+                  info: {
+                    blockhash: bh as Blockhash,
+                    lastValidBlockHeight: BigInt(lvbh),
+                  },
+                };
+              }
+              if (json.error?.message) lastBhErr = new Error(json.error.message);
+            } else {
+              lastBhErr = new Error(`HTTP ${res.status}`);
+            }
+          } catch (err) {
+            lastBhErr = err;
+          } finally {
+            clearTimeout(timer);
+          }
         }
-        if (json.error?.message) lastBhErr = new Error(json.error.message);
-      } else {
-        lastBhErr = new Error(`HTTP ${res.status}`);
-      }
-    } catch (err) {
-      lastBhErr = err;
-    } finally {
-      clearTimeout(timer);
-    }
+        throw lastBhErr ?? new Error('No response from Helius Devnet RPC');
+      },
+      { retries: 2, delayMs: 600 }
+    );
+    activeRpc = fetched.rpcUrl;
+    blockhashInfo = fetched.info;
+  } catch (err) {
+    lastBhErr = err;
   }
 
   if (!blockhashInfo) {
@@ -328,11 +385,15 @@ async function signBroadcastAndConfirmLegacyTx(params: {
     for (const rpcUrl of SOLANA_MAINNET_RPCS) {
       try {
         const connection = new Connection(rpcUrl, 'confirmed');
-        const sig = await connection.sendRawTransaction(rawBytes, {
-          skipPreflight: false,
-          preflightCommitment: 'confirmed',
-          maxRetries: 3n,
-        });
+        const sig = await withRpcRetry(
+          () =>
+            connection.sendRawTransaction(rawBytes, {
+              skipPreflight: false,
+              preflightCommitment: 'confirmed',
+              maxRetries: 3n,
+            }),
+          { retries: 2, delayMs: 600, shouldRetry: isTransientRpcError }
+        );
         await confirmSolanaTransactionOnChain({
           signature: sig,
           blockhash: blockhashInfo.blockhash,

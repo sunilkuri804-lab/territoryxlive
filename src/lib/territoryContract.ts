@@ -12,7 +12,12 @@ import {
   WAR_BOOST_DURATION_SECONDS as CONFIG_WAR_BOOST_DURATION_SECONDS,
 } from '../config/constants';
 import { decodeBase58 } from '../utils/embeddedWallet';
-import { confirmSolanaTransactionOnChain, formatSolanaTxError } from '../utils/solanaSplitTx';
+import {
+  confirmSolanaTransactionOnChain,
+  formatSolanaTxError,
+  isTransientRpcError,
+  withRpcRetry,
+} from '../utils/solanaSplitTx';
 
 export type PrivySignTransactionFn = (
   txBytes: Uint8Array
@@ -218,20 +223,28 @@ export async function checkAccountExistsOnDevnet(address: string): Promise<boole
   });
   for (const rpcUrl of SOLANA_DEVNET_RPCS) {
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (!res.ok) continue;
-      const json = (await res.json()) as { result?: { value?: unknown | null } };
-      return Boolean(json.result?.value);
+      return await withRpcRetry(
+        async () => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          try {
+            const res = await fetch(rpcUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body,
+              signal: controller.signal,
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const json = (await res.json()) as { result?: { value?: unknown | null } };
+            return Boolean(json.result?.value);
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+        { retries: 2, delayMs: 600 }
+      );
     } catch {
-      // try next Devnet RPC
+      // ignore after retries
     }
   }
   return false;
@@ -383,7 +396,7 @@ export async function fetchEmpirePoolState(
 /**
  * Signs with Privy's `signTransaction` (never `signAndSendTransaction`),
  * broadcasts directly via `connection.sendRawTransaction` on Solana Devnet
- * (`https://api.devnet.solana.com`), and extracts real logs via
+ * (`https://devnet.helius-rpc.com`), and extracts real logs via
  * `err.getLogs(connection)` on `SendTransactionError`.
  */
 async function sendAnchorTxWithPrivy(params: {
@@ -418,47 +431,59 @@ async function sendAnchorTxWithPrivy(params: {
 
   let blockhashInfo: { blockhash: Blockhash; lastValidBlockHeight: number | bigint } | null = null;
   let lastBlockhashErr: unknown = null;
-  for (const candidateUrl of SOLANA_DEVNET_RPCS) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SOLANA_RPC_TIMEOUT_MS);
-    try {
-      const res = await fetch(candidateUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'getLatestBlockhash',
-          params: [{ commitment: 'confirmed' }],
-        }),
-        signal: controller.signal,
-      });
-      if (res.ok) {
-        const json = (await res.json()) as {
-          result?: { value?: { blockhash?: string; lastValidBlockHeight?: number } };
-          error?: { message?: string };
-        };
-        const bh = json.result?.value?.blockhash;
-        const lvbh = json.result?.value?.lastValidBlockHeight;
-        if (bh && typeof lvbh === 'number') {
-          blockhashInfo = {
-            blockhash: bh as Blockhash,
-            lastValidBlockHeight: BigInt(lvbh),
-          };
-          activeRpcUrl = candidateUrl;
-          connection = new Connection(candidateUrl, 'confirmed');
-          break;
+  try {
+    const fetched = await withRpcRetry(
+      async () => {
+        for (const candidateUrl of SOLANA_DEVNET_RPCS) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), SOLANA_RPC_TIMEOUT_MS);
+          try {
+            const res = await fetch(candidateUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'getLatestBlockhash',
+                params: [{ commitment: 'confirmed' }],
+              }),
+              signal: controller.signal,
+            });
+            if (res.ok) {
+              const json = (await res.json()) as {
+                result?: { value?: { blockhash?: string; lastValidBlockHeight?: number } };
+                error?: { message?: string };
+              };
+              const bh = json.result?.value?.blockhash;
+              const lvbh = json.result?.value?.lastValidBlockHeight;
+              if (bh && typeof lvbh === 'number') {
+                return {
+                  candidateUrl,
+                  info: {
+                    blockhash: bh as Blockhash,
+                    lastValidBlockHeight: BigInt(lvbh),
+                  },
+                };
+              }
+              if (json.error?.message) lastBlockhashErr = new Error(json.error.message);
+            } else {
+              lastBlockhashErr = new Error(`HTTP ${res.status}`);
+            }
+          } catch (err) {
+            lastBlockhashErr = err;
+          } finally {
+            clearTimeout(timer);
+          }
         }
-        if (json.error?.message) lastBlockhashErr = new Error(json.error.message);
-      } else {
-        lastBlockhashErr = new Error(`HTTP ${res.status}`);
-      }
-    } catch (err) {
-      lastBlockhashErr = err;
-      // Fall back to next Devnet RPC endpoint
-    } finally {
-      clearTimeout(timer);
-    }
+        throw lastBlockhashErr ?? new Error('No response from Helius Devnet RPC');
+      },
+      { retries: 2, delayMs: 600 }
+    );
+    activeRpcUrl = fetched.candidateUrl;
+    connection = new Connection(fetched.candidateUrl, 'confirmed');
+    blockhashInfo = fetched.info;
+  } catch (err) {
+    lastBlockhashErr = err;
   }
   if (!blockhashInfo) {
     const detail =
@@ -566,13 +591,17 @@ async function sendAnchorTxWithPrivy(params: {
     for (const url of orderedUrls) {
       try {
         const conn = url === devnetRpcUrl ? connection : new Connection(url, 'confirmed');
-        const sig = await withRpcTimeout(
-          conn.sendRawTransaction(rawBytes, {
-            skipPreflight: false,
-            preflightCommitment: 'confirmed',
-            maxRetries: 3n,
-          }),
-          'Devnet sendRawTransaction'
+        const sig = await withRpcRetry(
+          () =>
+            withRpcTimeout(
+              conn.sendRawTransaction(rawBytes, {
+                skipPreflight: false,
+                preflightCommitment: 'confirmed',
+                maxRetries: 3n,
+              }),
+              'Devnet sendRawTransaction'
+            ),
+          { retries: 2, delayMs: 600, shouldRetry: isTransientRpcError }
         );
         return { sig, usedRpcUrl: url };
       } catch (err) {
@@ -583,16 +612,16 @@ async function sendAnchorTxWithPrivy(params: {
     throw lastErr ?? new Error('Unable to broadcast transaction to Solana Devnet.');
   };
 
-  // Run Devnet simulation with 6s timeout & automatic RPC fallback before signing
+  // Run Devnet simulation with 6s timeout & 2 automatic retries (600ms delay) before signing
   const runPreflightSimulation = async () => {
     const orderedUrls = [devnetRpcUrl, ...SOLANA_DEVNET_RPCS.filter((u) => u !== devnetRpcUrl)];
     for (let i = 0; i < orderedUrls.length; i++) {
       const url = orderedUrls[i];
       try {
         const conn = url === devnetRpcUrl ? connection : new Connection(url, 'confirmed');
-        const sim = await withRpcTimeout(
-          conn.simulateTransaction(tx),
-          'Devnet simulateTransaction'
+        const sim = await withRpcRetry(
+          () => withRpcTimeout(conn.simulateTransaction(tx), 'Devnet simulateTransaction'),
+          { retries: 2, delayMs: 600, shouldRetry: isTransientRpcError }
         );
         if (sim.value?.err) {
           const simLogs = Array.isArray(sim.value.logs) ? sim.value.logs : [];
@@ -884,9 +913,13 @@ export async function sellSharesOnChain(params: {
   for (const rpcUrl of SOLANA_DEVNET_RPCS) {
     try {
       const conn = new Connection(rpcUrl, 'confirmed');
-      const info = await withRpcTimeout(
-        conn.getAccountInfo(new PublicKeyClass(pdaInfo.pda), 'confirmed'),
-        'Devnet getAccountInfo'
+      const info = await withRpcRetry(
+        () =>
+          withRpcTimeout(
+            conn.getAccountInfo(new PublicKeyClass(pdaInfo.pda), 'confirmed'),
+            'Devnet getAccountInfo'
+          ),
+        { retries: 2, delayMs: 600, shouldRetry: isTransientRpcError }
       );
       if (info) {
         const dataLen = info.data ? info.data.length : 0;

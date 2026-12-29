@@ -2,7 +2,11 @@ import './polyfills';
 import { createRoot } from 'react-dom/client';
 import { PrivyProvider } from '@privy-io/react-auth';
 import { createSolanaRpc, createSolanaRpcSubscriptions, devnet } from '@solana/kit';
-import { PRIVY_APP_ID, SOLANA_DEVNET_RPC_URL } from './config/constants';
+import {
+  LIVE_HELIUS_DEVNET_WSS,
+  PRIVY_APP_ID,
+  SOLANA_DEVNET_RPC_URL,
+} from './config/constants';
 import { GlobalClockProvider } from './context/GlobalClockContext';
 import App from './App.tsx';
 import './index.css';
@@ -36,7 +40,7 @@ createRoot(document.getElementById('root')!).render(
         rpcs: {
           'solana:devnet': {
             rpc: createSolanaRpc(devnet(SOLANA_DEVNET_RPC_URL)),
-            rpcSubscriptions: createSolanaRpcSubscriptions(devnet('wss://api.devnet.solana.com')),
+            rpcSubscriptions: createSolanaRpcSubscriptions(devnet(LIVE_HELIUS_DEVNET_WSS)),
             blockExplorerUrl: 'https://solscan.io?cluster=devnet',
           },
         },

@@ -60,7 +60,9 @@ import {
   executeVerifiedWithdrawSolTx,
   executeVerifiedWithdrawUsdcTx,
   formatSolanaTxError,
+  isTransientRpcError,
   PrivySignAndSendFn,
+  withRpcRetry,
 } from './utils/solanaSplitTx';
 import {
   buildPriceHistoryFromTrades,
@@ -1505,11 +1507,15 @@ export default function App() {
       for (let i = 0; i < SOLANA_DEVNET_RPCS.length; i++) {
         const connection = new Connection(SOLANA_DEVNET_RPCS[i], 'confirmed');
         try {
-          const sig = await connection.sendRawTransaction(signedTransaction, {
-            skipPreflight: false,
-            preflightCommitment: 'confirmed',
-            maxRetries: 3n,
-          });
+          const sig = await withRpcRetry(
+            () =>
+              connection.sendRawTransaction(signedTransaction, {
+                skipPreflight: false,
+                preflightCommitment: 'confirmed',
+                maxRetries: 3n,
+              }),
+            { retries: 2, delayMs: 600, shouldRetry: isTransientRpcError }
+          );
           return { signature: decodeBase58(sig) };
         } catch (err) {
           lastErr = err;
@@ -2654,11 +2660,15 @@ export default function App() {
             for (let i = 0; i < SOLANA_DEVNET_RPCS.length; i++) {
               const connection = new Connection(SOLANA_DEVNET_RPCS[i], 'confirmed');
               try {
-                const sig = await connection.sendRawTransaction(signedTransaction, {
-                  skipPreflight: false,
-                  preflightCommitment: 'confirmed',
-                  maxRetries: 3n,
-                });
+                const sig = await withRpcRetry(
+                  () =>
+                    connection.sendRawTransaction(signedTransaction, {
+                      skipPreflight: false,
+                      preflightCommitment: 'confirmed',
+                      maxRetries: 3n,
+                    }),
+                  { retries: 2, delayMs: 600, shouldRetry: isTransientRpcError }
+                );
                 return { signature: decodeBase58(sig) };
               } catch (err) {
                 lastErr = err;
